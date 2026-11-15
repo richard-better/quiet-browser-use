@@ -478,6 +478,46 @@ test("page calls in browser code fail at once while a dialog blocks the page", a
   }
 });
 
+test("a click whose uncertain result shows the dialog it opened can resolve that dialog without observing again", async () => {
+  const s = await setup(
+    `<button onclick="if(confirm('Submit once?')){window.sent=(window.sent||0)+1;document.querySelector('output').textContent='Received '+window.sent}">Submit</button><output>Waiting</output>`,
+  );
+  try {
+    const clicked = await s.capability.execute("browser_run", {
+      tab: s.tab,
+      code: `await page.getByRole("button", { name: "Submit" }).click();`,
+    });
+    assert.equal(clicked.status, "uncertain", clicked.message);
+    const dialog = clicked.observation!.dialog!;
+    assert.equal(dialog.message, "Submit once?");
+    // Only the dialog the click opened is admitted: other input still needs a fresh observation.
+    const refused = [
+      `await browser.act({ type: "dialog", dialog: "another-dialog", accept: true });`,
+      `await browser.act({ type: "navigate", url: ${JSON.stringify(fixture.origin)} });`,
+    ];
+    for (const code of refused) {
+      const result = await s.capability.execute("browser_run", { tab: s.tab, code });
+      assert.equal(result.status, "failed", code);
+      assert.match(result.message!, /uncertain action requires a fresh observation/, code);
+    }
+    const accepted = await s.capability.execute("browser_run", {
+      tab: s.tab,
+      code: `return await browser.act({ type: "dialog", dialog: ${JSON.stringify(dialog.id)}, accept: true });`,
+    });
+    assert.equal(accepted.status, "succeeded", accepted.message);
+    assert.equal(await s.page.locator("output").textContent(), "Received 1");
+    // The resolved dialog cannot be resolved again.
+    const again = await s.capability.execute("browser_run", {
+      tab: s.tab,
+      code: `await browser.act({ type: "dialog", dialog: ${JSON.stringify(dialog.id)}, accept: true });`,
+    });
+    assert.equal(again.status, "failed");
+    assert.equal(await s.page.locator("output").textContent(), "Received 1");
+  } finally {
+    await s.close();
+  }
+});
+
 test("baseline changes are explicit and unknown baselines request full resynchronization", async () => {
   const s = await setup("<p>Original fact</p><button>Action</button>");
   try {

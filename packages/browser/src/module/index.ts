@@ -100,6 +100,11 @@ function release(target: Target) {
   void target.element?.dispose().catch(() => {});
 }
 
+/** The id of the dialog open now, when it is not the one that was open `before`. */
+function openedSince(tab: Tab, before: Tab["dialog"]) {
+  return tab.dialog && tab.dialog !== before ? tab.dialog.id : undefined;
+}
+
 function batchStepStatus(interruptedBeforeDispatch: boolean, status: BrowserResult["status"]) {
   if (interruptedBeforeDispatch) return "not_run";
   if (status === "succeeded") return "succeeded";
@@ -1765,8 +1770,10 @@ export class BrowserModule {
       name === "browser_act"
         ? browserTools.browser_act.schema.transform(({ action }) => [action]).safeParse(input)
         : browserTools.browser_batch.schema.transform(({ actions }) => actions).safeParse(input);
+    const first = parsed.success && parsed.data.length === 1 ? parsed.data[0] : undefined;
     const blocker = tab.recovery.beforeAction(
       parsed.success && NAVIGATIONS.has(parsed.data[0]!.type),
+      first?.type === "dialog" ? first.dialog : undefined,
     );
     if (blocker) return { ...blocker, tab: id };
     if (!parsed.success) {
@@ -1785,6 +1792,7 @@ export class BrowserModule {
     }
     const action = parsed.data[0]!;
     const before = await this.progress(task, tab);
+    const dialogBefore = tab.dialog;
     const completed =
       name === "browser_act"
         ? this.options.procedures?.prepare(tab.id, action, this.artifacts(task))
@@ -1808,7 +1816,13 @@ export class BrowserModule {
     }
     const after = await this.progress(task, tab);
     completed?.(result);
-    if (observeAfter) tab.recovery.result(result.status, before !== after, result.failureCode);
+    if (observeAfter)
+      tab.recovery.result(
+        result.status,
+        before !== after,
+        result.failureCode,
+        openedSince(tab, dialogBefore),
+      );
     return result;
   }
 
@@ -1994,6 +2008,7 @@ export class BrowserModule {
     let facadeDispatched = false;
     let facadeStatus: BrowserResult["status"] | undefined;
     const facadeBefore = await this.progress(task, tab);
+    const dialogBefore = tab.dialog;
     const generation = tab.generation;
     const execution = await this.code.run(
       `${task.id}:${tab.id}`,
@@ -2111,6 +2126,8 @@ export class BrowserModule {
       tab.recovery.result(
         latest?.status === "uncertain" ? "uncertain" : facadeStatus,
         facadeChanged || facadeBefore !== after,
+        undefined,
+        openedSince(tab, dialogBefore),
       );
     }
     const errorMessage =

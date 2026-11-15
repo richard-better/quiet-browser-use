@@ -216,8 +216,10 @@ function quietCode(task: Task, outputs: string[], image: string | undefined): st
     case "dialog": {
       if (step === 0)
         return `await page.getByRole("button", { name: "Submit request" }).click();\nreturn "clicked";`;
+      // As gpt-6.1-sol did (2026-11-15 batch): it accepts the dialog the click's result shows,
+      // without observing first, so the run fails if Quiet refuses that.
       const dialog = /"dialog":\{"id":"([^"]+)"/.exec(outputs.at(-1)!)?.[1];
-      return step === 2 && dialog
+      return step === 1 && dialog
         ? [
             `await browser.act({ type: "dialog", dialog: ${literal(dialog)}, accept: true });`,
             waitForReceipt,
