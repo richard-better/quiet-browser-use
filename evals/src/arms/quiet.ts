@@ -1,0 +1,86 @@
+/**
+ * Quiet: the browser service from `packages/browser` behind its three model tools, driven by the
+ * same tool loop Track A's `journey` backend uses (`runToolJourney`), with the model reached
+ * through the benchmark proxy as an api.openai.com Responses model.
+ */
+import { appendFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { createOpenAI } from "@ai-sdk/openai";
+import { wrapLanguageModel } from "ai";
+import { startTestBrowserService } from "@quietlabs/browser/testing/service";
+import browserPackage from "../../../packages/browser/package.json" with { type: "json" };
+import patchrightPackage from "patchright/package.json" with { type: "json" };
+import { runToolJourney } from "../../../packages/browser/evals/shared/tool-journey";
+import type { JourneyTrace } from "../../../packages/browser/evals/shared/gemini";
+import type { Arm, ArmResult, ArmRun } from "./arm";
+
+function model(run: ArmRun) {
+  const provider = createOpenAI({ baseURL: run.endpoint.responsesUrl, apiKey: run.endpoint.token });
+  // The Codex backend stores nothing, so the SDK must send reasoning back inline rather than by
+  // reference; the effort is set here as the other arms set theirs.
+  return wrapLanguageModel({
+    model: provider.responses(run.model),
+    middleware: {
+      specificationVersion: "v4",
+      async transformParams({ params }) {
+        return {
+          ...params,
+          providerOptions: {
+            ...params.providerOptions,
+            openai: {
+              ...params.providerOptions?.openai,
+              store: false,
+              reasoningEffort: run.reasoningEffort,
+              reasoningSummary: "auto",
+            },
+          },
+        };
+      },
+    },
+  });
+}
+
+export const quietArm: Arm = {
+  name: "quiet",
+  async version() {
+    return `@quietlabs/browser ${browserPackage.version} at this checkout's revision, patchright ${patchrightPackage.version}`;
+  },
+  async check() {},
+  async run(run) {
+    const tracePath = join(run.traceDirectory, "quiet-trace.jsonl");
+    await writeFile(tracePath, "", { mode: 0o600 });
+    const service = await startTestBrowserService({
+      stateDirectory: run.directory,
+      identities: ["temporary"],
+      headless: run.chromium.headless,
+      executablePath: run.chromium.executablePath,
+    });
+    try {
+      const browser = service.capability("benchmark");
+      const result = await runToolJourney({
+        model: model(run),
+        modelId: run.model,
+        prompt: run.task,
+        browser,
+        maxTurns: run.maxSteps,
+        signal: AbortSignal.timeout(run.timeoutMs),
+        onStep: async (step: JourneyTrace) => {
+          await appendFile(tracePath, JSON.stringify(step) + "\n");
+        },
+      });
+      await browser.finish();
+      const outcome: ArmResult = { final: result.final, steps: result.steps };
+      if (result.failure) {
+        outcome.status = result.failure;
+        outcome.error = result.error;
+        outcome.failure = result.failure === "interrupted" ? "timeout" : "agent-error";
+      } else if (result.steps >= run.maxSteps && !result.final.trim()) {
+        outcome.failure = "step-limit";
+        outcome.status = "max_steps";
+      }
+      return outcome;
+    } finally {
+      await service.close();
+    }
+  },
+};

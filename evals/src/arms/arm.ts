@@ -1,0 +1,44 @@
+/** What every arm gets and returns, so the runner treats Quiet and its competitors alike. */
+export const ARMS = ["quiet", "browser-use", "browser-use-pi"] as const;
+export type ArmName = (typeof ARMS)[number];
+
+export type ArmRun = {
+  /** The task text, the same for every arm (`scenarios.ts`). */
+  task: string;
+  model: string;
+  reasoningEffort: string;
+  /** Model requests the agent may make. */
+  maxSteps: number;
+  /** The agent's own time limit; the runner stops it a little after. */
+  timeoutMs: number;
+  endpoint: { responsesUrl: string; codexBaseUrl: string; token: string };
+  chromium: { executablePath: string; headless: boolean };
+  /** An empty directory for this run alone: browser profile, workspace, home. */
+  directory: string;
+  /** Where the arm keeps its own log and result. */
+  traceDirectory: string;
+};
+
+export type ArmResult = {
+  /** The agent's final text, from which the grader reads the JSON answer. */
+  final: string;
+  /**
+   * Why the agent did not finish, if it did not: `step-limit`, `timeout`, `agent-error`,
+   * `agent-crash`. A run that finished has none, whatever its answer.
+   */
+  failure?: "step-limit" | "timeout" | "agent-error" | "agent-crash";
+  /** The agent's own word for how it stopped, and its error message. */
+  status?: string;
+  error?: string;
+  /** Model turns the agent counted. */
+  steps?: number;
+};
+
+export interface Arm {
+  readonly name: ArmName;
+  /** The exact version that runs, for the manifest. */
+  version(): Promise<string>;
+  /** Fails with the setup command when the arm is not installed as pinned. */
+  check(): Promise<void>;
+  run(run: ArmRun): Promise<ArmResult>;
+}
