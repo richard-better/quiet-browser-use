@@ -180,7 +180,7 @@ test("unknown tokens, other models and unknown routes are refused without a call
   ).toBe(401);
   const other = await ask(scope.responsesUrl, scope.token, { model: "gpt-6-luna", input: "x" });
   expect(other.status).toBe(400);
-  expect(await other.text()).toContain("uses gpt-6.1-sol for every arm");
+  expect(await other.text()).toContain("scope uses gpt-6.1-sol");
   const chat = await fetch(`${scope.responsesUrl}/chat/completions`, {
     method: "POST",
     headers: { authorization: `Bearer ${scope.token}` },
@@ -188,6 +188,34 @@ test("unknown tokens, other models and unknown routes are refused without a call
   });
   expect(chat.status).toBe(404);
   expect(codex.received).toHaveLength(0);
+});
+
+test("a scope can use its own model, priced as that model, and looks before each request", async () => {
+  const codex = await upstream();
+  const { proxy, ledger, directory } = await proxyFor(codex.url, 5);
+  const looked: number[] = [];
+  const judge = proxy.open(
+    { run: "r1-judge", arm: "judge", scenario: "invoice-table", repetition: 1 },
+    join(directory, "judge"),
+    {
+      model: "gpt-6-luna",
+      beforeForward: async (request) => {
+        looked.push(request);
+        expect(codex.received).toHaveLength(0);
+      },
+    },
+  );
+  const refused = await ask(judge.responsesUrl, judge.token, { model: "gpt-6.1-sol", input: "x" });
+  expect(await refused.text()).toContain("scope uses gpt-6-luna");
+  const response = await ask(judge.responsesUrl, judge.token, { model: "gpt-6-luna", input: "x" });
+  expect(response.status).toBe(200);
+  expect(looked).toEqual([2]);
+  const entry = (await ledger()).find((line) => line.outcome === "ok")!;
+  expect(entry).toMatchObject({ arm: "judge", model: "gpt-6-luna", inputTokens: 26 });
+  // gpt-6-luna's list price: $0.10 input and $0.50 output per million.
+  expect(entry.usd).toBeCloseTo((26 * 0.1 + 5 * 0.5) / 1_000_000, 12);
+  // The recorded reply is a message, not a tool call: no actions.
+  expect(judge.close()).toMatchObject({ calls: 2, actions: [] });
 });
 
 test("a refused access token is reported, so the runner stops", async () => {

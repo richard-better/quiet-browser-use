@@ -23,6 +23,7 @@ import {
 } from "@quietlabs/development-support/spend-guard";
 import { ARMS, type Arm, type ArmName, type ArmResult } from "./arms/arm";
 import { stopLeftovers } from "./arms/child";
+import { writeChromiumWrapper } from "./chromium";
 import { browserUseArm, browserUsePiArm } from "./arms/competitors";
 import { quietArm } from "./arms/quiet";
 import { CODEX_BASE_URL, codexCredential, type CodexCredential } from "./codex/protocol";
@@ -160,18 +161,8 @@ const proxy = await startProxy({
     console.error(`${error.message} The proxy refused the call; no further runs start.`),
 });
 
-/**
- * Every arm launches the same pinned Chromium through this wrapper, which keeps it off the
- * owner's login keychain. Quiet (Patchright) and browser-use pass `--use-mock-keychain`
- * themselves; browser-use-pi 0.1.0 does not, and Chrome for Testing's default profile then waits
- * on a keychain prompt before it loads any page.
- */
-const chromiumWrapper = join(batch, "chromium");
-await writeFile(
-  chromiumWrapper,
-  `#!/bin/sh\nexec '${chromiumPath.replaceAll("'", `'\\''`)}' --use-mock-keychain "$@"\n`,
-  { mode: 0o700 },
-);
+// Every arm launches the same pinned Chromium through this wrapper (`chromium.ts`).
+const chromiumWrapper = (await writeChromiumWrapper(batch, chromiumPath, { observe: false })).path;
 
 const git = (...args: string[]) => {
   try {

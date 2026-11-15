@@ -74,6 +74,8 @@ export type ScopeSummary = {
   upstreamErrors: string[];
   /** Every text the environment put in front of the model (`evidence.ts`). */
   environment: string[];
+  /** The tool calls each reply made, by the request's sequence number: the agent's actions. */
+  actions: { request: number; calls: string[] }[];
 };
 
 export type ProxyScope = {
@@ -86,9 +88,23 @@ export type ProxyScope = {
   close(): ScopeSummary;
 };
 
+/** What a scope may change about how its requests are handled. */
+export type ScopeOptions = {
+  /** The one model this scope may ask for; the proxy's own by default. */
+  model?: string;
+  /**
+   * Awaited before each request is forwarded, with its sequence number: while the arm waits on
+   * the model, its browser is still, so a look taken here shows what the model is deciding on.
+   */
+  beforeForward?: (request: number) => Promise<unknown>;
+};
+
 type Scope = {
   identity: RunIdentity;
   traceDirectory: string;
+  model: string;
+  price: ModelPrice;
+  beforeForward?: ScopeOptions["beforeForward"];
   summary: Omit<ScopeSummary, "efforts" | "environment"> & {
     efforts: Set<string>;
     environment: Set<string>;
@@ -136,6 +152,27 @@ const effortOf = z
   .object({ reasoning: z.object({ effort: z.string().nullish() }).nullish() })
   .transform((body) => body.reasoning?.effort ?? null);
 
+const toolCall = z.union([
+  z.object({ type: z.literal("function_call"), name: z.string(), arguments: z.string() }).loose(),
+  z.object({ type: z.literal("custom_tool_call"), name: z.string(), input: z.string() }).loose(),
+]);
+
+/** The tool calls a finished reply made, each as its name and its arguments as sent. */
+function toolCallsOf(stream: ResponseStream): string[] {
+  let completed: unknown;
+  try {
+    completed = stream.completed();
+  } catch {
+    return [];
+  }
+  const output = z.object({ output: z.array(z.unknown()) }).safeParse(completed).data?.output;
+  return (output ?? []).flatMap((item) => {
+    const call = toolCall.safeParse(item).data;
+    if (!call) return [];
+    return [`${call.name} ${call.type === "function_call" ? call.arguments : call.input}`];
+  });
+}
+
 export async function startProxy(options: {
   /** The Codex backend: `https://chatgpt.com/backend-api/codex`, or a fake one. */
   upstream: string;
@@ -148,9 +185,12 @@ export async function startProxy(options: {
   onCapReached?: (error: SpendCapReached) => void;
 }) {
   const scopes = new Map<string, Scope>();
-  const listed = priceOf(options.model);
-  if (!listed) throw new Error(`No list price for ${options.model} in the spend guard's table.`);
-  const price: ModelPrice = listed;
+  const listedPrice = (model: string): ModelPrice => {
+    const listed = priceOf(model);
+    if (!listed) throw new Error(`No list price for ${model} in the spend guard's table.`);
+    return listed;
+  };
+  const defaultPrice = listedPrice(options.model);
   let sequence = 0;
   let capReached = false;
   let upstreamAuthFailed = false;
@@ -206,7 +246,7 @@ export async function startProxy(options: {
       ledger(scope, {
         sequence: number,
         route,
-        model: options.model,
+        model: scope.model,
         effort: null,
         outcome: "bad-request",
         status,
@@ -230,11 +270,11 @@ export async function startProxy(options: {
       refuse(400, "invalid_request", `Not a Responses API request body: ${String(error)}`);
       return;
     }
-    if (parsed.model !== options.model) {
+    if (parsed.model !== scope.model) {
       refuse(
         400,
         "model_not_allowed",
-        `This benchmark run uses ${options.model} for every arm; the request asked for ${parsed.model}.`,
+        `This benchmark scope uses ${scope.model}; the request asked for ${parsed.model}.`,
       );
       return;
     }
@@ -244,21 +284,22 @@ export async function startProxy(options: {
     const effort = effortOf.safeParse(body).data ?? null;
     if (effort) scope.summary.efforts.add(effort);
     for (const text of environmentText(body)) scope.summary.environment.add(text);
+    await scope.beforeForward?.(number).catch(() => {});
     const model = join(scope.traceDirectory, "model");
     mkdirSync(model, { recursive: true, mode: 0o700 });
     writeFileSync(join(model, `${number}-request.json`), upstreamText, { mode: 0o600 });
 
-    const bound = boundOf(options.model, Buffer.byteLength(upstreamText));
+    const bound = boundOf(scope.model, Buffer.byteLength(upstreamText));
     let reservation: Awaited<ReturnType<SpendMeter["reserve"]>>;
     try {
-      reservation = await options.meter.reserve(options.model, bound);
+      reservation = await options.meter.reserve(scope.model, bound);
     } catch (error) {
       if (!(error instanceof SpendCapReached)) throw error;
       scope.summary.refusedForCap = true;
       ledger(scope, {
         sequence: number,
         route,
-        model: options.model,
+        model: scope.model,
         effort,
         outcome: "refused-cap",
         status: 402,
@@ -303,13 +344,13 @@ export async function startProxy(options: {
       ledger(scope, {
         sequence: number,
         route,
-        model: options.model,
+        model: scope.model,
         effort,
         outcome,
         status,
         ...counted,
         usageReported: usage !== undefined,
-        usd: costOf(price, counted),
+        usd: costOf(scope.price, counted),
         reservedUsd,
         milliseconds: Date.now() - started,
         requestBytes,
@@ -385,6 +426,8 @@ export async function startProxy(options: {
       return;
     }
     writeFileSync(join(model, `${number}-response.sse`), Buffer.concat(raw), { mode: 0o600 });
+    const calls = toolCallsOf(stream);
+    if (calls.length) scope.summary.actions.push({ request: number, calls });
     if (clientStreams) {
       settle(stream.usage ? "ok" : "stream-error", 200, stream.usage);
       response.end();
@@ -428,11 +471,19 @@ export async function startProxy(options: {
       return upstreamAuthFailed;
     },
     /** Opens a run's scope: its token, its endpoints and where its model trace goes. */
-    open(identity: RunIdentity, traceDirectory: string): ProxyScope {
+    open(
+      identity: RunIdentity,
+      traceDirectory: string,
+      scopeOptions: ScopeOptions = {},
+    ): ProxyScope {
       const token = scopeToken(identity.run);
+      const model = scopeOptions.model ?? options.model;
       const scope: Scope = {
         identity,
         traceDirectory,
+        model,
+        price: model === options.model ? defaultPrice : listedPrice(model),
+        ...(scopeOptions.beforeForward ? { beforeForward: scopeOptions.beforeForward } : {}),
         summary: {
           calls: 0,
           usd: 0,
@@ -443,6 +494,7 @@ export async function startProxy(options: {
           refusedForCap: false,
           upstreamErrors: [],
           environment: new Set(),
+          actions: [],
         },
       };
       scopes.set(token, scope);
