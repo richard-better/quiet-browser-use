@@ -1,0 +1,26 @@
+{
+  "name": "@quietlabs/benchmark",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Runs the same browser tasks through Quiet's browser and competing browser agents, on one model, and grades every run the same way.",
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "test": "bun test ./src"
+  },
+  "dependencies": {
+    "@ai-sdk/openai": "4.0.107",
+    "@quietlabs/browser": "workspace:*",
+    "@quietlabs/browser-contract": "workspace:*",
+    "@quietlabs/development-support": "workspace:*",
+    "@quietlabs/evals": "workspace:*",
+    "ai": "7.0.161",
+    "patchright": "1.64.2",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@quietlabs/tsconfig": "workspace:*",
+    "@types/bun": "^1.4.4",
+    "@types/node": "^24.19.2"
+  }
+}

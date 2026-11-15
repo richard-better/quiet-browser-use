@@ -1,0 +1,5 @@
+{
+  "extends": "@quietlabs/tsconfig/tsconfig.base.json",
+  "compilerOptions": { "noEmit": true, "lib": ["ESNext", "DOM"], "types": ["node", "bun"] },
+  "include": ["src/**/*.ts"]
+}

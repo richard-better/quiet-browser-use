@@ -1,0 +1,3 @@
+# Installed by `mise run bench:setup` from the lock files beside them.
+arms/browser-use/.venv/
+arms/browser-use-pi/node_modules/
