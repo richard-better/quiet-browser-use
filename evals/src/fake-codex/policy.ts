@@ -11,6 +11,7 @@
  * fails if Quiet's loop stops showing the model its screenshots. The competitors' scripts find
  * it in the canvas's pixels.
  */
+import { answerFormatRule } from "../../../packages/browser/evals/shared/gemini";
 import { decodePng } from "./png";
 import { scenarioOfText, type ScenarioName } from "../scenarios";
 
@@ -237,6 +238,16 @@ function quietCode(task: Task, outputs: string[], image: string | undefined): st
   }
 }
 
+/**
+ * The answer as Quiet's model wrote it: told how to fill a placeholder, the value alone; else,
+ * as gpt-6.1-sol did on 2026-11-15, the page's whole receipt line ("Receipt: DONE-910. Recorded
+ * submissions: 1."), so the run fails if the rule stops reaching the model.
+ */
+function filled(instructions: string, value: string, seen: string) {
+  if (instructions.includes(answerFormatRule)) return value;
+  return new RegExp(`Receipt: ${value}[^"\\n]*`).exec(seen)?.[0] ?? value;
+}
+
 /** Quiet: open (which observes), act through `browser_run`, observe again when it has to. */
 function quiet(request: RequestView, task: Task): FakeTurn {
   const [opened] = request.outputs;
@@ -251,7 +262,7 @@ function quiet(request: RequestView, task: Task): FakeTurn {
   if (!tab) return { message: `No tab in the open result: ${opened.slice(0, 500)}` };
   const seen = request.outputs.map(textOf).join("\n");
   const value = answerFrom(task, seen);
-  if (value) return { message: answer(value) };
+  if (value) return { message: answer(filled(request.instructions, value, seen)) };
   // The canvas has no text to act on: look at it first.
   if (task.family === "canvas" && request.outputs.length === 1)
     return { call: { name: "browser_observe", arguments: { tab, screenshot: true } } };
