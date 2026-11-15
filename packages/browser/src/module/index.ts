@@ -1891,11 +1891,16 @@ export class BrowserModule {
         changed: false,
       };
     };
-    if (request.method === "title") return read(this.redact(task, await tab.page.title()));
     if (request.method === "waitForTimeout") {
       await sleep(request.timeout, undefined, { signal });
       return read(null);
     }
+    // An open dialog blocks the page's scripts, so a locator read or action would wait forever.
+    if (tab.dialog)
+      throw new BrowserFailure(
+        "Resolve the observed dialog with browser.act({type:'dialog'}) before further page calls.",
+      );
+    if (request.method === "title") return read(this.redact(task, await tab.page.title()));
     if (!("selectors" in request)) {
       let action: BrowserAction;
       if (request.method === "goto") action = { type: "navigate", url: request.url };

@@ -453,6 +453,31 @@ test("dialogs are observed and explicitly resolved without repeating the trigger
   }
 });
 
+test("page calls in browser code fail at once while a dialog blocks the page", async () => {
+  const s = await setup(
+    `<button onclick="confirm('Submit once?')">Submit</button><output>Waiting</output>`,
+  );
+  try {
+    const state = await s.capability.execute("browser_observe", { tab: s.tab });
+    await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "click", target: state.observation!.elements[0]!.ref },
+    });
+    assert.ok((await s.capability.execute("browser_observe", { tab: s.tab })).observation!.dialog);
+    for (const code of [
+      `return await page.locator("output").textContent();`,
+      `await page.getByRole("button", { name: "Submit" }).click();`,
+      `return await page.title();`,
+    ]) {
+      const result = await s.capability.execute("browser_run", { tab: s.tab, code });
+      assert.equal(result.status, "failed", code);
+      assert.match(result.message!, /Resolve the observed dialog/, code);
+    }
+  } finally {
+    await s.close();
+  }
+});
+
 test("baseline changes are explicit and unknown baselines request full resynchronization", async () => {
   const s = await setup("<p>Original fact</p><button>Action</button>");
   try {
