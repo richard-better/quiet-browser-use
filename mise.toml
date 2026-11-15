@@ -21,3 +21,7 @@ run = "bun --no-env-file evals/src/online-mind2web/fetch.ts"
 [tasks."bench:test"]
 description = "Test the benchmark harness against the fake Codex backend (no paid calls)"
 run = "bun test ./evals/src"
+
+[tasks."bench:report"]
+description = "Combine the records of several benchmark batches, such as a suite's parts, into one report"
+run = "bun --no-env-file evals/src/report-batches.ts"

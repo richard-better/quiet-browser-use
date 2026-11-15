@@ -6,12 +6,13 @@ import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { z } from "zod";
 import { gitBlobId, readSelection } from "./online-mind2web/dataset";
 import type { Look } from "./online-mind2web/observer";
 import type { LedgerEntry } from "./proxy/proxy";
 import type { RunRecord } from "./record";
+import { combineBatches } from "./report-batches";
 import { SCENARIOS } from "./scenarios";
 
 const ROOT = new URL("../../", import.meta.url).pathname;
@@ -400,6 +401,75 @@ test("every arm runs a live task, WebJudge grades it on the harness's screenshot
       expect.objectContaining({ task: "wall-task", challenge: "HTTP 403" }),
     ]);
     expect(run.stdout).toContain("Left out, blocked for every arm in every run: wall-task.");
+  } finally {
+    await fixture.close();
+  }
+}, 600_000);
+
+// timeout-justified: two parts of three agent runs each and their preflights, each launching Chromium.
+test("a suite run in parts gives fair parts that combine into one report of every run", async () => {
+  const fixture = await onlineFixture();
+  try {
+    const first = await bench(...fixture.args, "--part=1/2", "--max-spend-usd=5");
+    const second = await bench(...fixture.args, "--part=2/2", "--max-spend-usd=5");
+    expect([first.code, second.code]).toEqual([0, 0]);
+    expect(first.stderr).toContain(
+      "Planned: 3 runs (2 Online-Mind2Web tasks x quiet, browser-use, browser-use-pi x 1 repetitions; part 1 of 2)",
+    );
+    // Each part runs every arm on its tasks, and the parts' runs never share a name.
+    expect((await readdir(join(first.batch!, "runs"))).toSorted()).toEqual([
+      "001-shop-task-quiet-r1",
+      "002-shop-task-browser-use-r1",
+      "003-shop-task-browser-use-pi-r1",
+    ]);
+    expect((await readdir(join(second.batch!, "runs"))).toSorted()).toEqual([
+      "004-wall-task-quiet-r1",
+      "005-wall-task-browser-use-r1",
+      "006-wall-task-browser-use-pi-r1",
+    ]);
+    const firstReport = JSON.parse(await readFile(join(first.batch!, "report.json"), "utf8"));
+    const secondReport = JSON.parse(await readFile(join(second.batch!, "report.json"), "utf8"));
+    expect(firstReport.parts).toBe("part 1 of 2");
+
+    const combine = Bun.spawn(
+      ["bun", "--no-env-file", "evals/src/report-batches.ts", first.batch!, second.batch!],
+      { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
+    );
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(combine.stdout).text(),
+      new Response(combine.stderr).text(),
+      combine.exited,
+    ]);
+    expect(code).toBe(0);
+    const directory = /Wrote (\S+)\/report\.md/.exec(stderr)?.[1];
+    const combined = JSON.parse(await readFile(join(ROOT, directory!, "report.json"), "utf8"));
+    expect(combined).toMatchObject({ notRun: 0, stoppedBecause: null, parts: "parts 1, 2 of 2" });
+    expect(combined.spentUsd).toBeCloseTo(firstReport.spentUsd + secondReport.spentUsd, 10);
+    expect(combined.comparison.excluded).toEqual(["wall-task"]);
+    expect(combined.comparison.arms).toEqual(
+      ["quiet", "browser-use", "browser-use-pi"].map((arm) =>
+        expect.objectContaining({ arm, runs: 1, successes: 1, blocked: 0 }),
+      ),
+    );
+    expect(stdout).toContain("6 of 6 planned runs (parts 1, 2 of 2).");
+    expect(stdout).toContain(
+      `Batches: \`${relative(ROOT, first.batch!)}\`, \`${relative(ROOT, second.batch!)}\`.`,
+    );
+
+    // A part named twice, or a batch measuring something else, does not combine.
+    await expect(combineBatches([first.batch!, first.batch!])).rejects.toThrow(
+      "Part 1 of 2 is named twice.",
+    );
+    const other = await mkdtemp(join(tmpdir(), "bench-other-"));
+    try {
+      const manifest = JSON.parse(await readFile(join(second.batch!, "manifest.json"), "utf8"));
+      await writeFile(join(other, "manifest.json"), JSON.stringify({ ...manifest, maxSteps: 25 }));
+      await expect(combineBatches([first.batch!, other])).rejects.toThrow(
+        "in its step limit: 25 against 40",
+      );
+    } finally {
+      await rm(other, { recursive: true, force: true });
+    }
   } finally {
     await fixture.close();
   }

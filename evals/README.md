@@ -68,6 +68,33 @@ an `interrupted.json` note but no `run.json`; then the report and the ledger row
 the runs done so far, and the runner exits with 143 or 130. A second signal exits at once without
 them.
 
+### Running a suite in parts
+
+A sitting that must end by a deadline runs one part of the schedule: `--part=k/n` deals the
+schedule's blocks (a scenario in a repetition, with every arm once) to the n parts in turn, and
+rotates the arms' order over the part's own blocks, so each part runs every arm on its tasks,
+interleaved, and is a fair comparison on its own. The split depends only on the scenarios, arms
+and repetitions, and a run keeps its index in the whole schedule, so parts never share a run name
+and together are every run. `--scenarios` names tasks outright instead.
+
+The first Online-Mind2Web batch took 97 s per run on average, judge and preflight included, so
+size parts at about 55 runs for 90 minutes; at one repetition, three parts of 30 runs take about
+50 minutes each. Each part writes its own batch, report and ledger row. One report of all of them:
+
+```sh
+mise run bench -- --suite=online-mind2web --reps=1 --part=1/3 --max-spend-usd=<approved cap>
+mise run bench -- --suite=online-mind2web --reps=1 --part=2/3 --max-spend-usd=<approved cap>
+mise run bench -- --suite=online-mind2web --reps=1 --part=3/3 --max-spend-usd=<approved cap>
+mise run bench:report -- .quiet/evaluations/benchmark/<part 1> <part 2> <part 3>
+```
+
+`bench:report` (`src/report-batches.ts`) refuses batches that differ in what they measure
+(suite, revision, model, effort, limits, arms and their versions, scenarios, judge, number of
+parts), a part named twice and a run in two batches, and writes the combined `report.md` and
+`report.json` under `.quiet/evaluations/benchmark/combined-<timestamp>/` from every graded run. A
+part stopped by a signal, or killed before its report, adds the runs it finished, and the report
+says which parts are missing. It writes no ledger row: each part wrote its own.
+
 ## The arms
 
 Every arm gets the same task text, the same fixture URL, a fresh browser profile, the same
