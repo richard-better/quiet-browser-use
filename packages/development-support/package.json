@@ -1,0 +1,34 @@
+{
+  "name": "@quietlabs/development-support",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./fake-server": "./src/fake-server.ts",
+    "./native-helper": "./src/native-helper.ts",
+    "./file-lock": "./src/file-lock.ts",
+    "./owned-command": "./src/commands/owned-command.ts",
+    "./process-group": "./src/commands/signal-process-group.ts",
+    "./ports": "./src/ports.ts",
+    "./settled-test": "./src/settled-test.ts",
+    "./source-checks": "./src/source-checks.ts",
+    "./spend-guard": "./src/spend-guard/index.ts",
+    "./sqlite-snapshot": "./src/sqlite-snapshot.ts",
+    "./target": "./src/target.ts",
+    "./model-budget-scope": "./src/model-budget-scope.ts",
+    "./private-snapshot": "./src/private-snapshot.ts"
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit && tsc -p tsconfig.spend-guard.json",
+    "test": "bun test src"
+  },
+  "dependencies": {
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@quietlabs/tsconfig": "workspace:*",
+    "@types/bun": "^1.4.4",
+    "@typescript/native": "npm:typescript@^7.0.2"
+  }
+}

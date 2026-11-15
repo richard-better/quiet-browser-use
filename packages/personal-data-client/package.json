@@ -1,0 +1,24 @@
+{
+  "name": "@quietlabs/personal-data-client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/client.ts"
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@quietlabs/contract": "workspace:*",
+    "@quietlabs/vault": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@quietlabs/tsconfig": "workspace:*",
+    "@types/bun": "^1.4.4",
+    "@typescript/native": "npm:typescript@^7.0.2"
+  }
+}

@@ -1,0 +1,142 @@
+/**
+ * What a browser helper's page tools share with the model: how an action's outcome and the
+ * page after it read, how an action is described for Jev and approval, and which actions a site
+ * might keep. Every action result ends with the page's snapshot, and only the newest snapshot is
+ * sent to the model.
+ */
+import { findSnapshotRef, type AriaElement } from "@quietlabs/browser-contract";
+import { z } from "zod";
+import type { BrowserAction, Snapshot } from "./actions";
+
+/** Separates an action's outcome from the page snapshot after it in a tool result. */
+export const SNAPSHOT_MARKER = "\n--- page snapshot ---\n";
+/** What an older snapshot is cut down to, so the model sees one page at a time. */
+export const SUPERSEDED = "[Older page snapshot removed; the latest one is further down.]";
+
+const MUTATIONS = new Set<BrowserAction["type"]>(["click", "type", "select", "check"]);
+
+/** Whether the site might keep what `action` does: a click, typing, a choice, or Enter. */
+export function mayCommit(action: BrowserAction) {
+  return MUTATIONS.has(action.type) || (action.type === "press" && action.key === "Enter");
+}
+
+/**
+ * Controls whose click changes only what the page shows or what a form holds: following a link,
+ * switching a tab, or picking an option. Submitting is a button's or Enter's job.
+ */
+const VIEW_ROLES = new Set([
+  "link",
+  "tab",
+  "menuitem",
+  "menuitemcheckbox",
+  "menuitemradio",
+  "option",
+  "treeitem",
+  "radio",
+  "checkbox",
+  "switch",
+  "combobox",
+  "searchbox",
+  "textbox",
+  "spinbutton",
+  "slider",
+]);
+
+/**
+ * Labels of controls that commit something: buying, booking, sending, signing up or in, posting,
+ * deleting. English and Hungarian, the languages of the sites the owner uses most.
+ */
+const COMMITS =
+  /\b(buy|order|checkout|check out|pay|purchase|book|reserve|rent|subscribe|sign ?up|register|log ?in|sign ?in|submit|send|post|publish|confirm|delete|remove|cancel|donate|apply|vote|rate|review|comment|share|follow|join|save|upload|add to)\b|kosár|vásárl|megrendel|rendel|fizet|foglal|küld|regisztr|feliratkoz|bejelentkez|belép|törl|jelentkez|vásárol|lefoglal/iu;
+
+/**
+ * Labels of cookie and consent banner controls. A consent choice is stored on the visitor's own
+ * browser and commits nothing on the site, even when its label says "Save settings".
+ */
+const CONSENT =
+  /\b(cookies?|consent|gdpr|tracking)\b|\b(save|confirm|apply|accept)\b[\w ]{0,20}\b(settings|preferences|choices|selection)\b|süti/iu;
+
+/** Fields a search goes into, judged by role or by name. */
+const SEARCH_FIELD = /search|find|query|keyword|where|destination|location|keres|hol|úti ?cél/iu;
+
+/**
+ * Whether `action` plainly keeps nothing on the site: filling a field without submitting it,
+ * choosing an option, running a search, or clicking one of the {@link VIEW_ROLES} controls or a
+ * button whose label commits nothing ("Search", "Show more", "Next", "Accept cookies"). Only a
+ * public helper, which holds nothing of the owner's, skips the step check on this.
+ */
+export function keepsNothing(action: BrowserAction, element?: AriaElement) {
+  switch (action.type) {
+    case "type":
+      return (
+        !action.submit ||
+        (element !== undefined &&
+          (element.role === "searchbox" ||
+            ((element.role === "combobox" || element.role === "textbox") &&
+              SEARCH_FIELD.test(element.name))))
+      );
+    case "select":
+    case "check":
+      return true;
+    case "click":
+      return (
+        element !== undefined &&
+        (VIEW_ROLES.has(element.role) ||
+          (element.name.trim() !== "" &&
+            (CONSENT.test(element.name) || !COMMITS.test(element.name))))
+      );
+    default:
+      return false;
+  }
+}
+
+/** The action in words: `click button "Place order"`, `type "77449" into textbox "From ZIP"`. */
+export function describeBrowserAction(action: BrowserAction, element?: AriaElement) {
+  let target = "";
+  if (element) target = `${element.role} "${element.name}"`;
+  else if ("ref" in action) target = action.ref;
+  switch (action.type) {
+    case "type":
+      return `type ${JSON.stringify(action.text)} into ${target}${action.submit ? " and press Enter" : ""}`;
+    case "select":
+      return `select ${JSON.stringify(action.values.join(", "))} in ${target}`;
+    case "check":
+      return `${action.checked ? "check" : "uncheck"} ${target}`;
+    case "press":
+      return `press ${action.key}`;
+    default:
+      return `${action.type} ${target}`.trim();
+  }
+}
+
+/**
+ * Models copy refs as they appear in the snapshot, `[ref=k3:e12]` or `ref=e12`; take the id,
+ * frame prefix (`f7e42`) and tag included.
+ */
+export const snapshotRef = z.string().transform((value) => findSnapshotRef(value) ?? value);
+
+/** An action's outcome as the model reads it: what happened, the page and tabs, then the page. */
+export function renderActResult(result: { ok: boolean; message?: string; snapshot: Snapshot }) {
+  const tabs = result.snapshot.tabs
+    .map((tab) => `${tab.active ? "*" : " "} [${tab.index}] ${tab.title} <${tab.url}>`)
+    .join("\n");
+  return [
+    result.ok ? "Done." : `Failed: ${result.message}`,
+    `Page: ${result.snapshot.title} <${result.snapshot.url}>`,
+    `Tabs:\n${tabs}`,
+    ...(result.snapshot.failedRequests?.length
+      ? [
+          `The site's own requests for this page failed, so missing content may not mean it is empty:\n${result.snapshot.failedRequests.map((line) => `- ${line}`).join("\n")}`,
+        ]
+      : []),
+  ]
+    .join("\n")
+    .concat(SNAPSHOT_MARKER, result.snapshot.text);
+}
+
+const ARIA_REF_MARK = / ?\[ref=[^\]]+\]/g;
+
+/** Text with refs removed and whitespace collapsed, for comparing a quote with the page. */
+export function squeeze(text: string) {
+  return text.replace(ARIA_REF_MARK, "").replace(/\s+/g, " ").trim();
+}

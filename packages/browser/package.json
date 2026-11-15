@@ -1,0 +1,55 @@
+{
+  "name": "@quietlabs/browser",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./quiet-service": {
+      "types": "./src/local/service-api.d.ts",
+      "default": "./src/local/service.ts"
+    },
+    "./settings": "./src/local/settings.ts",
+    "./sandbox-chromium": "./src/local/sandbox-chromium.ts",
+    "./cloudflare": "./src/cloudflare/index.ts",
+    "./cloudflare/container": "./src/cloudflare/container.ts",
+    "./bundling": "./src/bundling/index.ts",
+    "./testing/service": {
+      "types": "./src/testing/service-api.d.ts",
+      "default": "./src/testing/service.ts"
+    }
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit && tsc --noEmit -p evals/tsconfig.json",
+    "test": "node --import tsx --test 'evals/**/*.test.ts' 'src/!(bundling|cloudflare)/**/!(*.browser).test.ts' && bun test ./src/bundling ./src/cloudflare",
+    "test:file": "node --import tsx --test --test-concurrency=1",
+    "test:browser": "node --import tsx --test --test-concurrency=1 'src/**/*.browser.test.ts' && bun run test:library",
+    "test:library": "bun test src/service/index.browser.test.ts",
+    "test:sandbox": "bun test ./src/local/sandbox-online.sandbox-test.ts"
+  },
+  "dependencies": {
+    "@ghostery/adblocker-playwright": "2.20.3",
+    "@quietlabs/browser-contract": "workspace:*",
+    "@quietlabs/cloudflare": "workspace:*",
+    "@quietlabs/contract": "workspace:*",
+    "@quietlabs/credential-scrub": "workspace:*",
+    "@quietlabs/personal-data-client": "workspace:*",
+    "@quietlabs/sandbox-client": "workspace:*",
+    "@quietlabs/telemetry": "workspace:*",
+    "mediabunny": "1.65.0",
+    "patchright": "1.64.2",
+    "quickjs-emscripten": "0.32.0",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@ai-sdk/gateway": "4.0.134",
+    "@quietlabs/browser-actions": "workspace:*",
+    "@quietlabs/development-support": "workspace:*",
+    "@quietlabs/tsconfig": "workspace:*",
+    "@types/bun": "^1.4.4",
+    "@typesafe-ai/sdk": "0.7.0",
+    "@typescript/native": "npm:typescript@^7.0.2",
+    "ai": "7.0.161",
+    "dotenv": "catalog:",
+    "tsx": "^4.23.15"
+  }
+}

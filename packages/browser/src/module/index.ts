@@ -1,0 +1,2646 @@
+import { CredentialRedaction, type CredentialKind } from "./credential-redaction";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import type {
+  BrowserContext,
+  Dialog,
+  Download,
+  ElementHandle,
+  Frame,
+  Page,
+  Request,
+  Response,
+} from "patchright";
+import { errors } from "patchright";
+import { z } from "zod";
+import type { LocalTracing } from "@quietlabs/telemetry/local-tracing";
+import { BrowserRecovery } from "./recovery";
+import { BrowserCode } from "./code/code";
+import {
+  codeLocatorSchema,
+  locatorReads,
+  resolveCodeLocator,
+  type CodeLocatorRequest,
+} from "./code/code-locators";
+import { BrowserTimings } from "./timing";
+import type { SiteProcedures } from "./site-procedures";
+import { LiveView } from "./live/live-view";
+import { Screencast } from "./live/screencast";
+import { EvidenceRecorder, type EvidenceEncoder, type EvidenceWindow } from "./evidence/recorder";
+import { OwnerControls } from "./live/owner-controls";
+import type { LiveFramePreview, OwnerInput } from "@quietlabs/browser-contract";
+import { targetFingerprint } from "./target";
+import { currentObservedIdentity, sameObservedIdentity } from "./target-identity";
+import { ariaObservation } from "./observation/aria-observation";
+import { keepObservedElements, observedElement } from "./observation/observed-elements";
+import { clickVerification } from "./observation/verification";
+import { blockedBy, blockedReason, interceptedByCanvasOrGrid, linkOf } from "./actionability";
+import { captureVisual, validateVisual } from "./observation/visual";
+import { failedRequestLines, recordNetworkError, recordResponse } from "./failed-requests";
+import { PageShields, type PlaywrightBlocker } from "./page-shields";
+import {
+  BrowserFailure,
+  BrowserTimeout,
+  MAX_ARTIFACT_BYTES,
+  MAX_TABS_PER_TASK,
+  MAX_TABS_TOTAL,
+  DOCUMENT_PARSE_MAX_MILLISECONDS,
+  SETTLE_MAX_MILLISECONDS,
+  SETTLE_QUIET_MILLISECONDS,
+  SETTLING_REQUESTS,
+  ownerHeld,
+  pageKey,
+  type Artifact,
+  type Tab,
+  type Target,
+  type Task,
+} from "./task";
+import { checkFieldFormat, documentOf, findUsernameField } from "./pages";
+import {
+  clickAt,
+  clickElement,
+  hoverElement,
+  move,
+  pointerOf,
+  typeText,
+  wheel,
+} from "./human-input";
+
+export { BrowserFailure } from "./task";
+import {
+  browserTools,
+  tagSnapshotRefs,
+  type BrowserAccount,
+  type BrowserLoginTarget,
+  type BrowserNearbyAccount,
+  type BrowserAction,
+  type BrowserAccountScope,
+  type BrowserHandoff,
+  type BrowserArtifact,
+  type BrowserCapability,
+  type BrowserEvidenceKind,
+  type BrowserIdentity,
+  type BrowserPaymentCredential,
+  type BrowserInput,
+  type BrowserObservation,
+  type BrowserObserveOptions,
+  type BrowserResult,
+  type BrowserTab,
+  type BrowserToolName,
+} from "@quietlabs/browser-contract";
+
+/** Actions that load another document; they stay allowed when a page has stopped making progress. */
+const NAVIGATIONS = new Set(["navigate", "back", "forward", "reload"]);
+/** Failure evidence is saved within this time; a save that takes longer leaves its result alone. */
+const EVIDENCE_TIMEOUT_MS = 60_000;
+
+function release(target: Target) {
+  void target.element?.dispose().catch(() => {});
+}
+
+function batchStepStatus(interruptedBeforeDispatch: boolean, status: BrowserResult["status"]) {
+  if (interruptedBeforeDispatch) return "not_run";
+  if (status === "succeeded") return "succeeded";
+  return status === "uncertain" ? "uncertain" : "failed";
+}
+
+function formatIdentity(identity: { role: string; name: string } | null) {
+  if (!identity) return "<no accessible element>";
+  const name = identity.name.length > 120 ? `${identity.name.slice(0, 117)}...` : identity.name;
+  return `${identity.role} ${JSON.stringify(name)}`;
+}
+
+/** A listed login; `revision` stays with the host and the runtime, not the model. */
+export type ListedAccount = BrowserAccount & { revision: string };
+export type AccountRecord = ListedAccount & {
+  password: string;
+  origin: string;
+  login?: { username: string; password: string; submit: string };
+  verification?: { selector: string; text: string };
+};
+/** What the model sees of a login: its handle, name, username and level. */
+const modelAccount = ({ id, label, username, access }: BrowserAccount): BrowserAccount => ({
+  id,
+  label,
+  username,
+  access,
+});
+export type CredentialAccess = {
+  list(taskId: string, identity: BrowserIdentity, origin: string): Promise<ListedAccount[]>;
+  /** Logins saved for another address of this site, which never fill here. */
+  nearby?(
+    taskId: string,
+    identity: BrowserIdentity,
+    origin: string,
+  ): Promise<BrowserNearbyAccount[]>;
+  read(
+    taskId: string,
+    identity: BrowserIdentity,
+    origin: string,
+    accountId: string,
+    revision: string,
+  ): Promise<AccountRecord>;
+};
+/**
+ * How a context the task opens is set up. `timeZone` is the owner's IANA zone, which the
+ * context's pages run in; undefined, they run in the browser host's own zone.
+ */
+export type BrowserContextOptions = { timeZone?: string };
+/**
+ * Where a task's pages live: the browser context for an identity on a site, held for the task
+ * until it is released. `options` apply when the context is opened; a context the task already
+ * holds keeps the options it was opened with.
+ */
+export type BrowserSessions = {
+  acquire(
+    taskId: string,
+    identity: BrowserIdentity,
+    scope: BrowserAccountScope,
+    options?: BrowserContextOptions,
+  ): Promise<BrowserContext>;
+  /** Ends every context the task holds. */
+  release(taskId: string): Promise<void>;
+};
+export type BrowserModuleOptions = {
+  localTracing?: LocalTracing;
+  procedures?: SiteProcedures;
+  sessions: BrowserSessions;
+  credentials: CredentialAccess;
+  artifactDirectory: string;
+  onHandoff(request: BrowserHandoff): Promise<void>;
+  timeoutMs?: number;
+  /** Blocks ads and trackers in the sessions' contexts; the owner's own Chrome is never filtered. */
+  adBlocker?: PlaywrightBlocker;
+  /**
+   * Moves the pointer and types the way a person does (curved paths, paced keys, eased scrolls).
+   * Off, actions use Playwright's direct input, which is faster but easier for sites to flag.
+   */
+  humanInput?: boolean;
+  /** Encodes failure recordings. Tests substitute it to read the frames a recording was made from. */
+  evidenceEncoder?: EvidenceEncoder;
+};
+
+/** Owns task authority and browser behavior; callers never receive a driver object. */
+export class BrowserModule {
+  private readonly code = new BrowserCode();
+  private readonly timings: BrowserTimings;
+  private readonly screencast = new Screencast();
+  private readonly live = new LiveView(this.screencast);
+  private readonly recorder: EvidenceRecorder<Task>;
+  private readonly ownerControls = new OwnerControls();
+  private readonly pageOwners = new WeakMap<Page, string>();
+  private readonly shields: PageShields;
+  private readonly tasks = new Map<string, Task>();
+  private readonly observationPolicies = new WeakMap<BrowserObservation, number>();
+  private readonly codePolicies = new WeakMap<NonNullable<BrowserResult["code"]>, number>();
+  private readonly timeout: number;
+  /**
+   * How long an element must take to become usable before an action gives up. Most that are not
+   * usable within 2 s never will be: they sit in a closed menu or under a banner, and failing
+   * fast with the reason lets the model open the menu instead. Page loads keep `timeout`.
+   */
+  private readonly actionability: number;
+  private readonly humanInput: boolean;
+
+  constructor(private readonly options: BrowserModuleOptions) {
+    this.timeout = options.timeoutMs ?? 5000;
+    this.actionability = Math.min(this.timeout, 2000);
+    this.humanInput = options.humanInput ?? true;
+    this.shields = new PageShields(options);
+    this.timings = new BrowserTimings(options.localTracing);
+    this.recorder = new EvidenceRecorder<Task>({
+      screencast: this.screencast,
+      sessions: options.sessions,
+      store: (task, file) => this.keep(task, file),
+      discard: (task, artifact) => this.discardEvidence(task, artifact),
+      documentOf: (page) => documentOf(page, this.timeout),
+      encode: options.evidenceEncoder,
+    });
+  }
+
+  bind(
+    taskId: string,
+    identities: readonly BrowserIdentity[],
+    options: BrowserContextOptions = {},
+  ): BrowserCapability {
+    if (this.tasks.has(taskId)) throw new Error("Task browser is already bound.");
+    const task: Task = {
+      id: taskId,
+      identities: new Set(identities),
+      timeZone: options.timeZone,
+      tabs: new Map(),
+      artifacts: new Map(),
+      downloads: new Set(),
+      downloadErrors: [],
+      secrets: new CredentialRedaction(),
+      closed: false,
+      disposing: false,
+      evidence: new Map(),
+    };
+    this.tasks.set(taskId, task);
+    return {
+      execute: async (name, input, signal) =>
+        this.publish(
+          task,
+          await this.timings.run(() => this.execute(task, name, input, signal), name, signal),
+        ),
+    };
+  }
+
+  private publish(task: Task, result: BrowserResult): BrowserResult {
+    const staleObservation =
+      result.observation !== undefined &&
+      this.observationPolicies.get(result.observation) !== task.secrets.revision;
+    const staleCode =
+      result.code !== undefined && this.codePolicies.get(result.code) !== task.secrets.revision;
+    const shown: BrowserResult = { ...result };
+    if (shown.message) shown.message = this.redact(task, shown.message);
+    if (shown.batch)
+      shown.batch = {
+        ...shown.batch,
+        steps: shown.batch.steps.map((step) => ({
+          ...step,
+          message: step.message === undefined ? undefined : this.redact(task, step.message),
+        })),
+      };
+    if (shown.artifacts)
+      shown.artifacts = shown.artifacts.map((artifact) => ({
+        ...artifact,
+        name: this.redact(task, artifact.name),
+      }));
+    if (shown.tabs)
+      shown.tabs = shown.tabs.map((tab) => ({
+        ...tab,
+        title: this.redact(task, tab.title),
+        url: this.redact(task, tab.url),
+      }));
+    if (shown.handoff)
+      shown.handoff = {
+        ...shown.handoff,
+        url: this.redact(task, shown.handoff.url),
+        reason: this.redact(task, shown.handoff.reason),
+      };
+    if (staleObservation || staleCode) {
+      shown.observation = staleObservation ? undefined : result.observation;
+      shown.code = staleCode ? undefined : result.code;
+      shown.message =
+        "Credential policy changed before results were returned. Observe the tab again.";
+    }
+    if (task.secrets.size > 0 && ["failed", "uncertain", "needs_owner"].includes(shown.status))
+      shown.message = [shown.message, "Browser evidence is unavailable after credential entry."]
+        .filter(Boolean)
+        .join(" ");
+    return shown;
+  }
+
+  private captured(task: Task, observation: BrowserObservation) {
+    this.observationPolicies.set(observation, task.secrets.revision);
+    return observation;
+  }
+
+  async close() {
+    await Promise.all([...this.tasks.keys()].map((id) => this.dispose(id)));
+    await this.recorder.close();
+  }
+
+  private ownedArtifact(taskId: string, artifactId: string) {
+    const task = this.tasks.get(taskId);
+    const artifact = task?.artifacts.get(artifactId);
+    if (!task || !artifact) throw new BrowserFailure("Artifact is not owned by this task.");
+    if (artifact.evidence && artifact.credentialRevision !== task.secrets.revision)
+      throw new BrowserFailure("Evidence predates the current credential policy.");
+    return { task, artifact };
+  }
+
+  async readArtifact(taskId: string, artifactId: string): Promise<Buffer> {
+    const { artifact } = this.ownedArtifact(taskId, artifactId);
+    const bytes = await readFile(artifact.path);
+    this.ownedArtifact(taskId, artifactId);
+    return bytes;
+  }
+
+  artifactMetadata(taskId: string, artifactId: string) {
+    const { task, artifact } = this.ownedArtifact(taskId, artifactId);
+    return {
+      artifact: {
+        id: artifact.id,
+        kind: artifact.evidence ?? ("download" as const),
+        size: artifact.size,
+      },
+      evidenceRevoked: task.secrets.size > 0,
+    };
+  }
+
+  /**
+   * Fills an approved one-use card through a trusted internal caller. Card data
+   * is never accepted by a model-facing browser action or returned in a result.
+   */
+  async fillPaymentCredential(
+    taskId: string,
+    tabId: string,
+    expectedOrigin: string,
+    credential: BrowserPaymentCredential,
+  ): Promise<void> {
+    const task = this.requireTask(taskId);
+    const tab = this.requireTab(task, tabId);
+    await this.exclusive(tab, async () => {
+      this.checkControl(task, tab);
+      let origin: string;
+      try {
+        const expected = new URL(expectedOrigin);
+        if (
+          expected.protocol !== "https:" &&
+          !(
+            expected.protocol === "http:" &&
+            ["127.0.0.1", "localhost", "[::1]"].includes(expected.hostname)
+          )
+        )
+          throw new Error();
+        origin = expected.origin;
+      } catch {
+        throw new BrowserFailure("Payment destination is invalid.");
+      }
+      if (new URL(tab.page.url()).origin !== origin)
+        throw new BrowserFailure("Payment destination changed.");
+      if (
+        credential.type !== "card" ||
+        !/^\d{12,19}$/.test(credential.number) ||
+        !/^\d{3,4}$/.test(credential.cvc) ||
+        !Number.isInteger(credential.exp_month) ||
+        credential.exp_month < 1 ||
+        credential.exp_month > 12 ||
+        !Number.isInteger(credential.exp_year) ||
+        credential.exp_year < 2000 ||
+        credential.exp_year > 9999
+      )
+        throw new BrowserFailure("Payment credential is invalid.");
+      const required = [
+        tab.page.locator(
+          'input[autocomplete="cc-number"]:visible,input[name*="cardnumber" i]:visible,input[id*="cardnumber" i]:visible',
+        ),
+        tab.page.locator(
+          'input[autocomplete="cc-exp"]:visible,input[name*="exp" i]:visible,input[id*="exp" i]:visible',
+        ),
+        tab.page.locator(
+          'input[autocomplete="cc-csc"]:visible,input[name*="cvc" i]:visible,input[name*="cvv" i]:visible,input[id*="cvc" i]:visible,input[id*="cvv" i]:visible',
+        ),
+      ];
+      if ((await Promise.all(required.map((field) => field.count()))).some((count) => count !== 1))
+        throw new BrowserFailure("Payment fields were not uniquely identified.");
+      this.registerSecret(task, credential.number, "pan");
+      this.registerSecret(task, credential.cvc);
+      this.registerSecret(
+        task,
+        `${String(credential.exp_month).padStart(2, "0")}/${credential.exp_year}`,
+        "expiry",
+      );
+      this.registerSecret(
+        task,
+        `${String(credential.exp_month).padStart(2, "0")}/${String(credential.exp_year).slice(-2)}`,
+        "expiry",
+      );
+      const values = [
+        credential.number,
+        `${String(credential.exp_month).padStart(2, "0")}/${credential.exp_year}`,
+        credential.cvc,
+      ];
+      const sensitive = this.recorder.beginSensitive(tab);
+      try {
+        for (let index = 0; index < required.length; index++) {
+          this.checkControl(task, tab);
+          if (new URL(tab.page.url()).origin !== origin)
+            throw new BrowserFailure("Payment destination changed.");
+          await required[index]!.fill(values[index]!);
+          await sensitive.typed();
+        }
+        const billing = credential.billing_address;
+        if (billing) {
+          const optional: Array<[string, string | undefined]> = [
+            ['input[autocomplete="cc-name"]:visible', billing.name],
+            ['input[autocomplete="postal-code"]:visible', billing.postal_code],
+            ['select[autocomplete="country"]:visible', billing.country],
+          ];
+          for (const [selector, value] of optional) {
+            if (!value) continue;
+            const field = tab.page.locator(selector);
+            if ((await field.count()) === 1) {
+              this.registerSecret(task, value);
+              this.checkControl(task, tab);
+              if (new URL(tab.page.url()).origin !== origin)
+                throw new BrowserFailure("Payment destination changed.");
+              if (selector.startsWith("select")) await field.selectOption(value);
+              else await field.fill(value);
+              await sensitive.typed();
+            }
+          }
+        }
+        this.checkControl(task, tab);
+        if (new URL(tab.page.url()).origin !== origin)
+          throw new BrowserFailure("Payment destination changed.");
+      } finally {
+        sensitive.release();
+      }
+    });
+  }
+
+  /** Writes a finished evidence file as a task artifact, in the same directory and mode as downloads. */
+  private async keep(
+    task: Task,
+    file: { name: string; bytes: Buffer; mediaType: string; evidence: BrowserEvidenceKind },
+  ): Promise<BrowserArtifact> {
+    if (task.closed) throw new BrowserFailure("Task browser is closed.");
+    const id = randomUUID();
+    await mkdir(this.options.artifactDirectory, { recursive: true, mode: 0o700 });
+    const path = join(this.options.artifactDirectory, id);
+    await writeFile(path, file.bytes, { mode: 0o600, flag: "wx" });
+    if (task.closed) {
+      await rm(path, { force: true });
+      throw new BrowserFailure("Task browser is closed.");
+    }
+    const artifact: Artifact = {
+      id,
+      name: file.name,
+      size: file.bytes.length,
+      path,
+      mediaType: file.mediaType,
+      evidence: file.evidence,
+      credentialRevision: task.secrets.revision,
+    };
+    task.artifacts.set(id, artifact);
+    return {
+      id,
+      name: artifact.name,
+      size: artifact.size,
+      mediaType: artifact.mediaType,
+      evidence: artifact.evidence,
+    };
+  }
+
+  /** Removes an evidence file that was stored for a save its caller had already abandoned. */
+  private async discardEvidence(task: Task, artifact: BrowserArtifact): Promise<void> {
+    const stored = task.artifacts.get(artifact.id);
+    task.artifacts.delete(artifact.id);
+    if (stored) await rm(stored.path, { force: true });
+  }
+
+  async importArtifact(
+    taskId: string,
+    input: { id: string; name: string; bytes: Buffer },
+  ): Promise<BrowserArtifact> {
+    const task = this.requireTask(taskId);
+    if (task.closed) throw new BrowserFailure("Task browser is closed.");
+    const id = z.string().uuid().parse(input.id);
+    const name = z.string().min(1).max(1000).parse(input.name);
+    if (input.bytes.length > MAX_ARTIFACT_BYTES)
+      throw new BrowserFailure("Upload exceeds artifact size limit.");
+    const existing = task.artifacts.get(id);
+    if (existing) {
+      if (existing.name !== name || !(await readFile(existing.path)).equals(input.bytes))
+        throw new BrowserFailure("Artifact identity is already used for different content.");
+      return { id, name, size: existing.size };
+    }
+    await mkdir(this.options.artifactDirectory, { recursive: true, mode: 0o700 });
+    const path = join(
+      this.options.artifactDirectory,
+      createHash("sha256")
+        .update(JSON.stringify([taskId, id]))
+        .digest("hex"),
+    );
+    await writeFile(path, input.bytes, { mode: 0o600, flag: "wx" });
+    if (task.closed) {
+      await rm(path, { force: true });
+      throw new BrowserFailure("Task browser is closed.");
+    }
+    const artifact = { id, name, size: input.bytes.length, path };
+    task.artifacts.set(id, artifact);
+    return { id, name, size: artifact.size };
+  }
+
+  async liveTabs(taskId: string) {
+    const task = this.requireTask(taskId);
+    const tabs = await Promise.all(
+      [...task.tabs.values()]
+        .filter((tab) => !tab.page.isClosed() && tab.control !== "released")
+        .map(async (tab) => ({
+          id: tab.id,
+          title: await tab.page.title().catch(() => tab.title),
+          url: tab.page.url(),
+          identity: tab.identity,
+          control: tab.control,
+          generation: tab.generation,
+          active: task.activeTab === tab.id,
+        })),
+    );
+    return { tabs, handoffs: this.handoffs(taskId) };
+  }
+
+  async liveFrame(taskId: string, tabId: string, after?: string, preview?: LiveFramePreview) {
+    const task = this.requireTask(taskId);
+    const tab = this.requireTab(task, tabId);
+    const available = () =>
+      !task.closed &&
+      !tab.page.isClosed() &&
+      tab.control !== "released" &&
+      this.pageOwners.get(tab.page) === task.id;
+    if (!available()) throw new BrowserFailure("Tab is unavailable.");
+    const frame = preview
+      ? await this.live.preview(tab.page, () => tab.generation, preview)
+      : await this.live.frame(tab.page, () => tab.generation, after);
+    if (!available()) throw new BrowserFailure("Tab is unavailable.");
+    return frame;
+  }
+
+  takeControl(taskId: string, tabId: string) {
+    return this.takeover(taskId, tabId, "Owner took control from the live browser view.");
+  }
+
+  async liveInput(
+    taskId: string,
+    tabId: string,
+    generation: number,
+    frame: string,
+    input: OwnerInput,
+  ) {
+    const task = this.requireTask(taskId);
+    const tab = this.requireTab(task, tabId);
+    return this.exclusive(tab, () => {
+      // Before dispatch: a refused input may still have reached the page.
+      this.recorder.ownerInput(tab);
+      return this.live.input(tab.page, generation, frame, input, () =>
+        this.checkOwner(task, tab, generation),
+      );
+    });
+  }
+
+  async ownerSnapshot(taskId: string, tabId: string, generation: number) {
+    const task = this.requireTask(taskId);
+    const tab = this.requireTab(task, tabId);
+    return this.exclusive(tab, () =>
+      this.ownerControls.snapshot(tab.page, () => this.checkOwner(task, tab, generation)),
+    );
+  }
+
+  async ownerInput(
+    taskId: string,
+    tabId: string,
+    generation: number,
+    snapshot: string,
+    input: OwnerInput,
+  ) {
+    const task = this.requireTask(taskId);
+    const tab = this.requireTab(task, tabId);
+    return this.exclusive(tab, () => {
+      // Before dispatch: a refused input may still have reached the page.
+      this.recorder.ownerInput(tab);
+      return this.ownerControls.input(tab.page, snapshot, input, () =>
+        this.checkOwner(task, tab, generation),
+      );
+    });
+  }
+
+  private checkOwner(task: Task, tab: Tab, generation: number) {
+    if (
+      task.closed ||
+      tab.page.isClosed() ||
+      tab.control !== "owner" ||
+      tab.generation !== generation
+    )
+      throw new BrowserFailure("Owner control is unavailable or stale.");
+  }
+
+  async resume(taskId: string, tabId: string, generation?: number) {
+    const task = this.requireTask(taskId);
+    const tab = this.requireTab(task, tabId);
+    const observation = await this.exclusive(tab, async () => {
+      if (generation !== undefined && generation !== tab.generation)
+        throw new BrowserFailure("Owner control generation is stale.");
+      if (tab.control !== "owner") throw new BrowserFailure("Tab is not held by the owner.");
+      this.invalidate(tab);
+      tab.control = "agent";
+      try {
+        const observation = await this.observe(task, tab);
+        tab.handoff = undefined;
+        tab.recovery.resume();
+        this.recorder.track(task, tab);
+        await this.recorder.resume(tab);
+        return observation;
+      } catch (error) {
+        // A tab that closed, or a task that finished, while resuming stays released.
+        if (tab.control === "agent" && !task.closed && !tab.page.isClosed()) {
+          tab.control = "owner";
+          this.invalidate(tab);
+        }
+        throw error;
+      }
+    });
+    if (this.observationPolicies.get(observation) !== task.secrets.revision)
+      throw new BrowserFailure(
+        "Credential policy changed before observation returned. Observe again.",
+      );
+    return observation;
+  }
+
+  async takeover(taskId: string, tabId: string, reason: string): Promise<BrowserHandoff> {
+    const task = this.requireTask(taskId);
+    const tab = this.requireTab(task, tabId);
+    if (task.closed || tab.control === "released") throw new BrowserFailure("Tab is unavailable.");
+    if (tab.handoff) return tab.handoff;
+    tab.control = "pausing";
+    this.invalidate(tab);
+    this.recorder.pause(tab);
+    const handoff: BrowserHandoff = {
+      id: randomUUID(),
+      generation: ++tab.generation,
+      taskId,
+      tab: tabId,
+      url: tab.page.url(),
+      identity: tab.identity,
+      accountScope: tab.accountScope,
+      reason,
+    };
+    tab.handoff = handoff;
+    // Completes in the tab's queue, after the agent's work drains, and only if nothing released
+    // the tab or replaced this handoff meanwhile.
+    return await this.exclusive(tab, async () => {
+      if (
+        task.closed ||
+        tab.page.isClosed() ||
+        tab.control !== "pausing" ||
+        tab.handoff !== handoff
+      ) {
+        if (tab.handoff === handoff) tab.handoff = undefined;
+        throw new BrowserFailure("Tab was released during takeover.");
+      }
+      tab.control = "owner";
+      await tab.page.bringToFront();
+      await this.options.onHandoff(handoff);
+      return handoff;
+    });
+  }
+
+  /**
+   * Takes back a tab the owner holds, whether or not they used it. Runs in the tab's queue, so
+   * owner input that arrived first lands completely before it, and owner input after it finds a
+   * new generation under agent control and is refused as not dispatched.
+   */
+  private async reclaim(task: Task, tab: Tab): Promise<BrowserResult> {
+    return await this.exclusive(tab, async () => {
+      if (task.closed) throw new BrowserFailure("Task browser is closed.");
+      if (tab.page.isClosed()) throw new BrowserFailure("Tab was closed.");
+      if (tab.control === "agent")
+        throw new BrowserFailure(
+          `Quiet already controls tab ${tab.id}; there is nothing to reclaim.`,
+        );
+      if (tab.control === "released")
+        throw new BrowserFailure("Tab is not available to this task.");
+      if (tab.control === "pausing")
+        throw new BrowserFailure(`Tab ${tab.id} is still being handed to the owner.`);
+      this.invalidate(tab);
+      tab.control = "agent";
+      // Owner views and input bound to the handoff are now stale.
+      tab.generation++;
+      tab.handoff = undefined;
+      tab.recovery.resume();
+      task.activeTab = tab.id;
+      this.recorder.track(task, tab);
+      await this.recorder.resume(tab);
+      const taken = `Quiet took back tab ${tab.id} from the owner. Agent actions on it are available again.`;
+      try {
+        const observation = await this.observe(task, tab);
+        return { status: "succeeded", tab: tab.id, observation, message: taken };
+      } catch (error) {
+        return {
+          status: "succeeded",
+          tab: tab.id,
+          message: `${taken} Its page could not be read yet (${error instanceof BrowserFailure ? this.redact(task, error.message) : "observation failed"}); observe it before acting.`,
+        };
+      }
+    });
+  }
+
+  handoffs(taskId: string): BrowserHandoff[] {
+    return [...this.requireTask(taskId).tabs.values()].flatMap((tab) =>
+      tab.handoff ? [tab.handoff] : [],
+    );
+  }
+
+  async finish(taskId: string) {
+    const task = this.requireTask(taskId);
+    task.closed = true;
+    for (const tab of task.tabs.values()) {
+      // A tab still being handed over never reaches the owner once the task has ended.
+      if (tab.control === "pausing") tab.handoff = undefined;
+      if (tab.control === "agent" || tab.control === "pausing") tab.control = "released";
+      this.invalidate(tab);
+      await this.live.forget(tab.page);
+      await this.recorder.forget(tab.page);
+    }
+    await Promise.all(
+      [...task.tabs.values()].map((tab) => this.code.dispose(`${task.id}:${tab.id}`)),
+    );
+    await Promise.all([...task.tabs.values()].map((tab) => tab.tail));
+    await Promise.all(
+      [...task.tabs.values()]
+        .filter((tab) => tab.control === "released")
+        .map((tab) => tab.page.close().catch(() => {})),
+    );
+    await Promise.all(task.downloads);
+    if (![...task.tabs.values()].some((tab) => tab.control === "owner" && !tab.page.isClosed())) {
+      await this.options.sessions.release(taskId);
+    }
+  }
+
+  async dispose(taskId: string) {
+    const task = this.requireTask(taskId);
+    task.disposing = true;
+    for (const controller of task.evidence.values())
+      controller.abort(new Error("Task browser is being discarded."));
+    // Closing its pages first ends what still runs in them, such as a navigation to a server
+    // that never answers, which finishing would otherwise wait out.
+    await Promise.all([...task.tabs.values()].map((tab) => tab.page.close().catch(() => {})));
+    if (!task.closed) await this.finish(taskId);
+    for (const tab of task.tabs.values()) {
+      tab.detachListeners?.();
+      if (this.pageOwners.get(tab.page) === task.id) {
+        this.ownerControls.forget(tab.page);
+        await this.live.forget(tab.page);
+        this.pageOwners.delete(tab.page);
+      }
+    }
+    await this.options.sessions.release(taskId);
+    await Promise.allSettled(task.evidence.keys());
+    for (const artifact of task.artifacts.values()) await rm(artifact.path, { force: true });
+    for (const tab of task.tabs.values()) this.options.procedures?.forget(tab.id);
+    task.secrets.clear();
+    this.tasks.delete(taskId);
+  }
+
+  private requireTask(id: string) {
+    const task = this.tasks.get(id);
+    if (!task) throw new BrowserFailure("Task browser is unavailable.");
+    return task;
+  }
+
+  /**
+   * Closes the least recently used tabs so one more can open within the per-task and service-wide
+   * limits. Each tab is a renderer process holding a page's memory, and a task that opens page
+   * after page without closing any would otherwise grow the browser until its machine fails. Only
+   * idle tabs the agent controls are closed; the owner's and busy ones stay.
+   */
+  private async makeRoom(task: Task) {
+    const open = (candidate: Task) =>
+      [...candidate.tabs.values()].filter(
+        (tab) => !tab.page.isClosed() && tab.control !== "released",
+      );
+    const closable = (tab: Tab) =>
+      tab.control === "agent" && tab.running === 0 && tab.id !== task.activeTab;
+    const evicted: string[] = [];
+    const evict = async (candidates: Tab[], excess: number) => {
+      for (const tab of candidates
+        .filter(closable)
+        .sort((a, b) => a.usedAt - b.usedAt)
+        .slice(0, Math.max(0, excess))) {
+        evicted.push(tab.id);
+        await tab.page.close().catch(() => {});
+      }
+    };
+    await evict(open(task), open(task).length + 1 - MAX_TABS_PER_TASK);
+    const all = [...this.tasks.values()].flatMap(open);
+    await evict(all, all.length + 1 - MAX_TABS_TOTAL);
+    return evicted;
+  }
+
+  private requireTab(task: Task, id: string) {
+    const tab = task.tabs.get(id);
+    if (!tab || tab.page.isClosed()) throw new BrowserFailure("Tab is not available to this task.");
+    this.timings.browser(tab.page.context().browser()?.version());
+    return tab;
+  }
+
+  private invalidate(tab: Tab, keepTag = false) {
+    if (!keepTag) tab.tag = undefined;
+    tab.revision++;
+    tab.visual = undefined;
+    for (const target of tab.targets.values()) release(target);
+    tab.targets.clear();
+  }
+
+  /**
+   * After the page may have changed within its document, as after an action: refs stay, since
+   * each names the same element for the document's life and its next use checks the element
+   * still has the role and name it was observed with. Held element handles, scroll regions and
+   * screenshots do not stay.
+   */
+  private unsettle(tab: Tab) {
+    tab.revision++;
+    tab.visual = undefined;
+    for (const [ref, target] of tab.targets) {
+      if (target.kind === "region" || !target.aria) {
+        release(target);
+        tab.targets.delete(ref);
+      } else {
+        release(target);
+        Object.assign(target, { element: undefined, fingerprint: null, revision: tab.revision });
+      }
+    }
+  }
+
+  private checkControl(task: Task, tab: Tab, signal?: AbortSignal) {
+    if (task.closed) throw new BrowserFailure("Task browser is closed.");
+    if (signal?.aborted)
+      throw new BrowserFailure("Browser operation was cancelled before dispatch.");
+    if (tab.control !== "agent") throw new BrowserFailure(ownerHeld(tab));
+    if (tab.page.isClosed()) throw new BrowserFailure("Tab was closed.");
+  }
+
+  private async exclusive<T>(tab: Tab, operation: () => Promise<T>): Promise<T> {
+    const previous = tab.tail;
+    let release = () => {};
+    tab.tail = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await this.timings.measure("queue", () => previous);
+    tab.running++;
+    tab.usedAt = Date.now();
+    try {
+      return await operation();
+    } finally {
+      tab.running--;
+      tab.usedAt = Date.now();
+      release();
+    }
+  }
+
+  private async context(task: Task, identity: BrowserIdentity, scope: BrowserAccountScope) {
+    if (!task.identities.has(identity))
+      throw new BrowserFailure("This task is not authorized for that identity.");
+    if (scope.account) {
+      const accounts = await this.options.credentials.list(task.id, identity, scope.origin);
+      if (identity === "temporary" || !accounts.some((account) => account.id === scope.account))
+        throw new BrowserFailure("Account is not authorized for this identity and site.");
+    }
+    const context = await this.options.sessions.acquire(task.id, identity, scope, {
+      timeZone: task.timeZone,
+    });
+    await this.shields.protect(context);
+    return context;
+  }
+
+  private register(
+    task: Task,
+    page: Page,
+    identity: BrowserIdentity,
+    accountScope?: BrowserAccountScope,
+    opener?: string,
+  ): Tab {
+    const owner = this.pageOwners.get(page);
+    if (owner && owner !== task.id) throw new BrowserFailure("This tab belongs to another task.");
+    this.pageOwners.set(page, task.id);
+    this.timings.browser(page.context().browser()?.version());
+    const existing = [...task.tabs.values()].find((tab) => tab.page === page);
+    if (existing) {
+      if (
+        existing.identity !== identity ||
+        existing.accountScope?.origin !== accountScope?.origin ||
+        existing.accountScope?.account !== accountScope?.account
+      )
+        throw new BrowserFailure("This tab already has different identity or account metadata.");
+      return existing;
+    }
+    const tab: Tab = {
+      id: randomUUID(),
+      page,
+      identity,
+      accountScope,
+      recovery: new BrowserRecovery(),
+      generation: 0,
+      title: "",
+      control: "agent",
+      revision: 0,
+      targets: new Map(),
+      tail: Promise.resolve(),
+      accountProof: null,
+      network: {
+        pending: new Map(),
+        activity: 0,
+        responded: new Map(),
+        committed: 0,
+        failed: new Map(),
+      },
+      regionScrolls: 0,
+      opener,
+      usedAt: Date.now(),
+      running: 0,
+    };
+    task.tabs.set(tab.id, tab);
+    task.activeTab = tab.id;
+    page.setDefaultTimeout(this.timeout);
+    page.setDefaultNavigationTimeout(this.timeout);
+    const navigated = (frame: Frame) => {
+      // Ad and widget frames navigate on their own all the time. A ref in a frame that did is
+      // caught when it is used, since the element it names is gone from the fresh snapshot.
+      if (frame !== page.mainFrame()) return;
+      // A new document drops the tag when it is next observed or a ref is used.
+      tab.network.committed = performance.now();
+      this.unsettle(tab);
+      if (tab.accountProof && new URL(frame.url()).origin !== tab.accountProof.origin)
+        tab.accountProof = null;
+    };
+    const closed = () => {
+      this.invalidate(tab);
+      tab.control = "released";
+      tab.handoff = undefined;
+      this.pageOwners.delete(page);
+      void this.recorder.forget(page);
+      if (task.activeTab === tab.id)
+        task.activeTab = [...task.tabs.values()].find(
+          (other) => !other.page.isClosed() && other.control !== "released",
+        )?.id;
+      void this.live.forget(page);
+      void this.code.dispose(`${task.id}:${tab.id}`);
+    };
+    const popupOpened = (popup: Page) => {
+      this.unsettle(tab);
+      if (task.closed || tab.control !== "agent") {
+        void popup.close().catch(() => {});
+        return;
+      }
+      this.register(task, popup, identity, accountScope, tab.id);
+    };
+    const downloaded = (download: Download) => {
+      this.invalidate(tab);
+      if (task.closed || tab.control !== "agent") {
+        void download.cancel();
+        return;
+      }
+      const origin = new URL(tab.page.url()).origin;
+      const account = this.currentAccount(tab);
+      const save = (async () => {
+        const id = randomUUID();
+        const path = join(this.options.artifactDirectory, id);
+        const deadline = setTimeout(() => {
+          void download.cancel();
+        }, this.timeout * 6);
+        try {
+          await mkdir(this.options.artifactDirectory, { recursive: true, mode: 0o700 });
+          await download.saveAs(path);
+          const { size } = await stat(path);
+          if (size > MAX_ARTIFACT_BYTES)
+            throw new BrowserFailure("Download exceeds artifact size limit.");
+          const provenance = {
+            tab: tab.id,
+            origin,
+            account: await account,
+            sha256: createHash("sha256")
+              .update(await readFile(path))
+              .digest("hex"),
+          };
+          task.artifacts.set(id, {
+            id,
+            name: download.suggestedFilename(),
+            size,
+            path,
+            provenance,
+          });
+        } catch {
+          await rm(path, { force: true }).catch(() => {});
+          task.downloadErrors.push("A task download could not be saved.");
+        } finally {
+          clearTimeout(deadline);
+        }
+      })();
+      task.downloads.add(save);
+      void save.finally(() => task.downloads.delete(save));
+    };
+    const dialogOpened = (value: Dialog) => {
+      this.invalidate(tab);
+      tab.dialog = { id: randomUUID(), value };
+    };
+    const requested = (request: Request) => {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame())
+        tab.network.failed.clear();
+      if (!SETTLING_REQUESTS.has(request.resourceType())) return;
+      tab.network.activity = performance.now();
+      tab.network.pending.set(request, tab.network.activity);
+    };
+    const responded = (response: Response) => {
+      const request = response.request();
+      if (tab.network.pending.has(request)) tab.network.responded.set(request, performance.now());
+      recordResponse(tab.network.failed, request, response.status());
+    };
+    const answered = (request: Request) => {
+      tab.network.responded.delete(request);
+      if (tab.network.pending.delete(request)) tab.network.activity = performance.now();
+    };
+    const failed = (request: Request) => {
+      answered(request);
+      recordNetworkError(tab.network.failed, request, request.failure()?.errorText);
+    };
+    page.on("framenavigated", navigated);
+    page.on("request", requested);
+    page.on("response", responded);
+    page.on("requestfinished", answered);
+    page.on("requestfailed", failed);
+    page.on("close", closed);
+    page.on("popup", popupOpened);
+    page.on("download", downloaded);
+    page.on("dialog", dialogOpened);
+    tab.detachListeners = () => {
+      page.off("framenavigated", navigated);
+      page.off("close", closed);
+      page.off("popup", popupOpened);
+      page.off("download", downloaded);
+      page.off("dialog", dialogOpened);
+      page.off("request", requested);
+      page.off("requestfinished", answered);
+      page.off("requestfailed", answered);
+    };
+    this.recorder.track(task, tab);
+    return tab;
+  }
+
+  private redact(task: Task, value: string) {
+    return task.secrets.redact(value);
+  }
+
+  private registerSecret(task: Task, value: string, kind: CredentialKind = "text") {
+    if (!task.secrets.add(value, kind)) return;
+    for (const tab of task.tabs.values()) {
+      tab.previousText = undefined;
+      tab.visual = undefined;
+      tab.title = this.redact(task, tab.title);
+    }
+    this.recorder.credentialsChanged(task);
+  }
+
+  private async drainDownloads(task: Task, tab: Tab, signal?: AbortSignal) {
+    let settledRevision = tab.revision;
+    for (;;) {
+      this.checkControl(task, tab, signal);
+      const saves = Promise.all(task.downloads);
+      if (signal) {
+        let onAbort: (() => void) | undefined;
+        const aborted = new Promise<never>((_, reject) => {
+          onAbort = () => reject(new BrowserFailure("Browser action was interrupted."));
+          signal.addEventListener("abort", onAbort, { once: true });
+        });
+        try {
+          await Promise.race([saves, aborted]);
+        } finally {
+          if (onAbort) signal.removeEventListener("abort", onAbort);
+        }
+      } else await saves;
+      this.checkControl(task, tab, signal);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      if (settledRevision === tab.revision && task.downloads.size === 0) return;
+      settledRevision = tab.revision;
+    }
+  }
+
+  /**
+   * Gives an action's effect a moment to land before the page is read: a receipt written by a fetch
+   * the click started is not on the page the instant the click returns. Waits until no document,
+   * script, fetch or XHR request is outstanding and nothing has started or ended for a quiet window, and
+   * never longer than the cap, so a page that polls forever costs one cap rather than a hang. A
+   * request already open for longer than the cap before the action is a long poll, not its effect.
+   */
+  private async settle(tab: Tab, signal?: AbortSignal) {
+    const started = performance.now();
+    for (const [request, began] of tab.network.pending)
+      if (
+        ["fetch", "xhr"].includes(request.resourceType()) &&
+        started - began > SETTLE_MAX_MILLISECONDS
+      )
+        tab.network.pending.delete(request);
+    for (;;) {
+      const now = performance.now();
+      const quiet =
+        tab.network.pending.size === 0 &&
+        now - Math.max(started, tab.network.activity) >= SETTLE_QUIET_MILLISECONDS;
+      if (quiet || tab.dialog || tab.page.isClosed() || signal?.aborted) return;
+      if (now - started >= SETTLE_MAX_MILLISECONDS) return;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+
+  private async describe(task: Task, tab: Tab): Promise<BrowserTab> {
+    return {
+      id: tab.id,
+      identity: tab.identity,
+      accountScope: tab.accountScope,
+      url: this.redact(task, tab.page.url()),
+      title: tab.dialog ? tab.title : this.redact(task, await tab.page.title()),
+      control: tab.control,
+      active: task.activeTab === tab.id,
+      opener: tab.opener,
+    };
+  }
+
+  private async observe(
+    task: Task,
+    tab: Tab,
+    options = browserTools.browser_observe.schema.parse({ tab: tab.id }),
+  ): Promise<BrowserObservation> {
+    this.checkControl(task, tab);
+    // A target narrows the snapshot to one element's subtree; it must be a current ref.
+    const aria = options.target ? this.current(tab, options.target).aria : undefined;
+    if (options.target && !aria)
+      throw new BrowserFailure("Target is not an element of the page. Observe the tab again.");
+    const root = aria;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        if (!tab.dialog) {
+          await this.timings.measure("documentReady", () => this.documentReady(task, tab));
+          // DOMContentLoaded handlers can start the fetch that renders the result.
+          await this.timings.measure("settle", () => this.settle(tab));
+        }
+        const observation = await this.timings.measure("observation", () =>
+          this.captureObservation(task, tab, options, root),
+        );
+        if (this.observationPolicies.get(observation) !== task.secrets.revision)
+          throw new BrowserFailure("Credential policy changed while observing. Observe again.");
+        this.options.procedures?.observe(tab.id, observation);
+        return observation;
+      } catch (error) {
+        this.invalidate(tab);
+        this.checkControl(task, tab);
+        if (tab.page.isClosed() || attempt === 2 || root) throw error;
+      }
+    }
+    throw new BrowserFailure("Page could not be observed.");
+  }
+
+  /**
+   * Waits until the main frame shows the document a navigation is loading, never the previous
+   * one, and for that document to be parsed. A document that is committed but never finishes
+   * (a body that keeps streaming, a parser-blocking script that hangs) is observed as it stands
+   * after a short grace instead of failing the observation.
+   */
+  private async documentReady(task: Task, tab: Tab) {
+    // A same-URL submission can still be awaiting its new document when the action settles.
+    const deadline = performance.now() + this.timeout;
+    const uncommitted = () =>
+      [...tab.network.pending.keys()].some((request) => {
+        if (!request.isNavigationRequest() || request.frame() !== tab.page.mainFrame())
+          return false;
+        const answered = tab.network.responded.get(request);
+        return answered === undefined || tab.network.committed < answered;
+      });
+    while (uncommitted()) {
+      this.checkControl(task, tab);
+      if (performance.now() >= deadline)
+        throw new BrowserTimeout("The new document is still loading. Observe again.");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    await this.parsed(tab);
+  }
+
+  /**
+   * Waits for the main frame's document to be parsed, but only until a short grace after it
+   * committed. Heavy pages hold DOMContentLoaded back for long and some never reach it (a body
+   * that keeps streaming, a parser-blocking script that hangs); the settle and observation that
+   * follow read whatever has loaded. The grace is anchored at the commit, so the waits of one
+   * operation do not add up.
+   */
+  private async parsed(tab: Tab) {
+    const remaining = tab.network.committed + DOCUMENT_PARSE_MAX_MILLISECONDS - performance.now();
+    await tab.page
+      .waitForLoadState("domcontentloaded", { timeout: Math.max(1, remaining) })
+      .catch((error) => {
+        if (!(error instanceof errors.TimeoutError)) throw error;
+      });
+  }
+
+  /** Waits for a navigation to reach the new page, then for its document to be parsed. */
+  private async loaded(tab: Tab, navigation: Promise<unknown>) {
+    await navigation;
+    await this.parsed(tab).catch(() => {});
+  }
+
+  private async captureObservation(
+    task: Task,
+    tab: Tab,
+    options: BrowserObserveOptions,
+    /** The aria ref of an element to read only the subtree of. */
+    root?: string,
+  ): Promise<BrowserObservation> {
+    const id = randomBytes(12).toString("base64url");
+    if (tab.dialog)
+      return this.captured(task, {
+        id,
+        url: this.redact(task, tab.page.url()),
+        title: tab.title,
+        text: "Browser dialog requires a grounded dialog action or owner help.",
+        elements: [],
+        dialog: {
+          id: tab.dialog.id,
+          type: tab.dialog.value.type(),
+          message: this.redact(task, tab.dialog.value.message()),
+          defaultValue: this.redact(task, tab.dialog.value.defaultValue()),
+        },
+      });
+    // The tag stands while the document does, so the refs the model holds stay valid alongside the
+    // new ones; a new document starts a new tag and the old refs go with it.
+    const document = await documentOf(tab.page, this.timeout);
+    if (tab.tag && document !== tab.document) this.invalidate(tab);
+    const fresh = !tab.tag;
+    if (fresh) this.invalidate(tab);
+    const revision = tab.revision;
+    const credentialRevision = task.secrets.revision;
+    const { refs, verification, ...captured } = await ariaObservation(
+      tab.page,
+      options,
+      root,
+      (value) => this.redact(task, value),
+    );
+    await keepObservedElements(tab.page);
+    const url = this.redact(task, tab.page.url());
+    const title = this.redact(task, await tab.page.title());
+    tab.title = title;
+    if (options.screenshot) tab.visual = await captureVisual(tab.page, task.secrets.patterns());
+    this.checkControl(task, tab);
+    if (credentialRevision !== task.secrets.revision)
+      throw new BrowserFailure("Credential policy changed while observing. Observe again.");
+    if (tab.revision !== revision)
+      throw new BrowserFailure("Page changed while observing. Observe again.");
+    const scope = JSON.stringify([options.page, options.target, options.search]);
+    const previous = tab.previousText;
+    const comparable = previous?.url === url && previous.scope === scope;
+    const baselineMatches = comparable && options.baseline === previous.id;
+    // Text identity is comparable only while the same refs remain actionable.
+    const textUnchangedFrom =
+      !fresh &&
+      !options.full &&
+      (!options.baseline || baselineMatches) &&
+      comparable &&
+      previous.text === captured.text
+        ? previous.id
+        : undefined;
+    let changes: BrowserObservation["changes"];
+    if (baselineMatches) {
+      const before = previous.text.split("\n"),
+        after = captured.text.split("\n");
+      let prefix = 0,
+        suffix = 0;
+      while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix])
+        prefix++;
+      while (
+        suffix < before.length - prefix &&
+        suffix < after.length - prefix &&
+        before[before.length - 1 - suffix] === after[after.length - 1 - suffix]
+      )
+        suffix++;
+      changes = {
+        baseline: previous.id,
+        added: after.slice(prefix, after.length - suffix),
+        removed: before.slice(prefix, before.length - suffix),
+      };
+    }
+    if (!textUnchangedFrom) tab.previousText = { id, url, scope, text: captured.text };
+    // Refs carry a tag naming the tab and document they were read in, so one only acts there. A
+    // new document, a handoff or a release drops the tag; actions and observations keep it, so
+    // every ref the model holds stays usable while its element does.
+    const tag = tab.tag ?? randomBytes(3).toString("base64url");
+    tab.tag = tag;
+    tab.document = document;
+    const widgets = new Map(verification.map((widget) => [widget.ref, widget.provider]));
+    for (const { ref, role, name } of refs) {
+      const replaced = tab.targets.get(`${tag}:${ref}`);
+      if (replaced) release(replaced);
+      tab.targets.set(`${tag}:${ref}`, {
+        verification: widgets.get(ref),
+        aria: widgets.has(ref) ? undefined : ref,
+        observed: widgets.has(ref) ? undefined : { role, name },
+        revision,
+        fingerprint: null,
+        kind: "control",
+      });
+    }
+    const tagged = (text: string) => tagSnapshotRefs(text, tag);
+    return this.captured(task, {
+      ...captured,
+      id,
+      url,
+      title,
+      elements: captured.elements.map((element) => ({ ...element, ref: `${tag}:${element.ref}` })),
+      screenshot: tab.visual?.screenshot,
+      failedRequests: tab.network.failed.size
+        ? failedRequestLines(tab.network.failed).map((line) => this.redact(task, line))
+        : undefined,
+      text: tagged(captured.text),
+      textUnchangedFrom,
+      changes: changes && {
+        ...changes,
+        added: changes.added.map(tagged),
+        removed: changes.removed.map(tagged),
+      },
+      resyncRequired: options.baseline ? !baselineMatches : undefined,
+    });
+  }
+
+  private destination(url: string) {
+    const parsed = new URL(url);
+    if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password)
+      throw new BrowserFailure("Use an HTTP(S) URL without embedded credentials.");
+    return parsed.href;
+  }
+
+  /** The ref's record, when it belongs to the tab's latest observation. */
+  private current(tab: Tab, ref: string) {
+    const target = tab.targets.get(ref);
+    if (!target || target.revision !== tab.revision)
+      throw new BrowserFailure("Target is stale. Observe the tab again.", "stale_target");
+    return target;
+  }
+
+  private async target(tab: Tab, ref: string) {
+    const target = this.current(tab, ref);
+    // A new document numbers its elements afresh, so an old ref could name a different one.
+    if (tab.document === undefined || (await documentOf(tab.page, this.timeout)) !== tab.document) {
+      this.invalidate(tab);
+      throw new BrowserFailure(
+        "Target is stale: the page loaded anew. Observe the tab again.",
+        "stale_target",
+      );
+    }
+    if (!target.element) {
+      // An aria ref is resolved on first use from the elements the observation recorded, and then
+      // held, so a later check sees the same node.
+      const element = target.aria ? await observedElement(tab.page, target.aria) : null;
+      if (!element || target.revision !== tab.revision) {
+        await element?.dispose().catch(() => {});
+        throw new BrowserFailure(
+          "Target is no longer on the page. Observe the tab again.",
+          "stale_target",
+        );
+      }
+      // A page can reuse an element for something else, as virtualized lists do: the ref must
+      // still name what the model saw.
+      if (target.observed) {
+        const now = await currentObservedIdentity(tab.page, element);
+        if (!now || !sameObservedIdentity(target.observed, now)) {
+          await element.dispose().catch(() => {});
+          throw new BrowserFailure(
+            `Target changed since it was observed: observed ${formatIdentity(target.observed)}; current ${formatIdentity(now)}. Observe the tab again.`,
+            "stale_target",
+          );
+        }
+      }
+      target.element = element;
+      target.fingerprint = await targetFingerprint(element);
+      if (target.fingerprint === null)
+        throw new BrowserFailure(
+          "Target is no longer on the page. Observe the tab again.",
+          "stale_target",
+        );
+      return element;
+    }
+    if (
+      (await targetFingerprint(target.element)) !== target.fingerprint ||
+      target.fingerprint === null
+    )
+      throw new BrowserFailure("Target is stale. Observe the tab again.", "stale_target");
+    return target.element;
+  }
+
+  private async perform(
+    task: Task,
+    tab: Tab,
+    action: BrowserAction,
+    signal?: AbortSignal,
+    observeAfter = true,
+  ): Promise<BrowserResult> {
+    const page = tab.page;
+    const revision = tab.revision;
+    if ("screenshot" in action) {
+      try {
+        await validateVisual(
+          page,
+          tab.visual,
+          action.screenshot,
+          action.type === "visual_click" ? [action] : [action.from, action.to],
+        );
+      } catch (error) {
+        throw new BrowserFailure(
+          error instanceof Error ? this.redact(task, error.message) : "Screenshot is stale.",
+        );
+      }
+      if (revision !== tab.revision)
+        throw new BrowserFailure("Screenshot is stale. Observe again.");
+    }
+    if (tab.dialog && action.type !== "dialog")
+      throw new BrowserFailure("Resolve the observed dialog before further actions.");
+    if (action.type === "dialog" && tab.dialog?.id !== action.dialog)
+      throw new BrowserFailure("Dialog is stale. Observe again.");
+    let target: ElementHandle | undefined;
+    // A verification widget has no element to resolve: its click is one real click on its box.
+    const verification =
+      "target" in action && action.target
+        ? this.current(tab, action.target).verification
+        : undefined;
+    if (verification) {
+      if (action.type !== "click")
+        throw new BrowserFailure("A verification widget can only be clicked.");
+      if (tab.document === undefined || (await documentOf(page, this.timeout)) !== tab.document) {
+        this.invalidate(tab);
+        throw new BrowserFailure(
+          "Target is stale: the page loaded anew. Observe the tab again.",
+          "stale_target",
+        );
+      }
+    }
+    /** Where a click on a covered link goes instead of clicking. */
+    let followLink: string | undefined;
+    let dispatchCoveredClick = false;
+    if ("target" in action && action.target && !verification) {
+      const reference = action.target;
+      target = await this.timings.measure("actionability", async () => {
+        const target = await this.target(tab, reference);
+        if (tab.targets.get(reference)?.kind === "region" && action.type !== "scroll")
+          throw new BrowserFailure(
+            "This reference is for inspection or scrolling. For visual controls, observe screenshot:true and use visual_click with screenshot, x and y.",
+          );
+        try {
+          // Trial performs visibility, enabled, stability and hit-target checks without input.
+          if (action.type !== "upload" && action.type !== "scroll")
+            await target.click({ trial: true, timeout: this.actionability });
+          if (action.type === "fill")
+            await target.waitForElementState("editable", { timeout: this.actionability });
+        } catch (thrown) {
+          const error = thrown instanceof Error ? thrown : new Error(String(thrown));
+          // An item in a menu that opens on hover is covered or hidden, but a link goes where
+          // the click would have gone.
+          // Only when the element is covered or hidden: a slow page is no reason to open a link
+          // in this tab that would have opened a popup.
+          const blocked = blockedBy(error);
+          if (
+            action.type === "click" &&
+            blocked === "covered" &&
+            (await interceptedByCanvasOrGrid(target))
+          ) {
+            dispatchCoveredClick = true;
+          }
+          const link =
+            !dispatchCoveredClick &&
+            action.type === "click" &&
+            (blocked === "covered" || blocked === "hidden")
+              ? await linkOf(target, page.url())
+              : undefined;
+          if (!link && !dispatchCoveredClick) throw new BrowserFailure(blockedReason(error));
+          if (link) followLink = this.destination(link);
+        }
+        await this.target(tab, reference);
+        return target;
+      });
+    }
+    this.checkControl(task, tab, signal);
+    let artifact: Artifact | undefined;
+    if (action.type === "upload") {
+      artifact = task.artifacts.get(action.artifact);
+      if (!artifact) throw new BrowserFailure("Artifact is not owned by this task.");
+    }
+    if (action.type === "navigate") this.destination(action.url);
+    if (action.type === "fill") await checkFieldFormat(target!, action.text);
+    const filledFingerprint =
+      !observeAfter && action.type === "fill"
+        ? await targetFingerprint(target!, action.text)
+        : undefined;
+    const upload = artifact
+      ? {
+          name: artifact.name,
+          mimeType: "application/octet-stream",
+          buffer: await this.readArtifact(task.id, artifact.id),
+        }
+      : undefined;
+    this.checkControl(task, tab, signal);
+    if (revision !== tab.revision)
+      throw new BrowserFailure("Page changed before dispatch. Observe again.", "stale_target");
+    if ("target" in action && action.target && !verification) await this.target(tab, action.target);
+    this.checkControl(task, tab, signal);
+    const guard = () => this.checkControl(task, tab, signal);
+    try {
+      await this.timings.measure(
+        ["navigate", "back", "forward", "reload"].includes(action.type) ? "navigation" : "action",
+        async () => {
+          switch (action.type) {
+            case "navigate":
+              await this.loaded(tab, page.goto(action.url, { waitUntil: "commit" }));
+              break;
+            case "back":
+              await this.loaded(tab, page.goBack({ waitUntil: "commit" }));
+              break;
+            case "forward":
+              await this.loaded(tab, page.goForward({ waitUntil: "commit" }));
+              break;
+            case "reload":
+              await this.loaded(tab, page.reload({ waitUntil: "commit" }));
+              break;
+            case "click":
+              if (verification) {
+                if (!(await clickVerification(page, verification)))
+                  throw new BrowserFailure(
+                    "The verification widget is no longer on the page. Observe the tab again.",
+                    "stale_target",
+                  );
+              } else if (followLink)
+                await this.loaded(tab, page.goto(followLink, { waitUntil: "commit" }));
+              // The click is dispatched either way; waiting here for a navigation it started
+              // (a popup's, say) only turns a slow page into an uncertain result. The settle and
+              // the observation after it are what verify the effect.
+              else if (dispatchCoveredClick)
+                await target!.evaluate((node) => {
+                  if (node instanceof HTMLElement) node.click();
+                });
+              else if (this.humanInput) await clickElement(page, target!, guard, signal);
+              else await target!.click({ noWaitAfter: true });
+              break;
+            case "fill":
+              if (!(this.humanInput && (await typeText(page, target!, action.text, guard, signal))))
+                await target!.fill(action.text);
+              break;
+            case "select":
+              await target!.selectOption(action.values);
+              break;
+            case "hover":
+              if (this.humanInput) await hoverElement(page, target!, guard, signal);
+              else await target!.hover();
+              break;
+            case "press":
+              // Like a click, the key's effect is checked afterwards; waiting here for a page it
+              // started loading would fail a slow search as if the key had not been pressed.
+              if (target) await target.press(action.key, { noWaitAfter: true });
+              else await page.keyboard.press(action.key);
+              break;
+            case "upload":
+              await target!.setInputFiles(upload!);
+              break;
+            case "visual_click":
+              if (this.humanInput) await clickAt(page, action, guard, signal);
+              else await page.mouse.click(action.x, action.y);
+              break;
+            case "visual_drag":
+              if (this.humanInput) await move(page, pointerOf(page), action.from, guard, signal);
+              else await page.mouse.move(action.from.x, action.from.y);
+              this.checkControl(task, tab, signal);
+              await page.mouse.down();
+              try {
+                this.checkControl(task, tab, signal);
+                if (this.humanInput) await move(page, action.from, action.to, guard, signal);
+                else await page.mouse.move(action.to.x, action.to.y, { steps: 10 });
+                this.checkControl(task, tab, signal);
+              } finally {
+                await page.mouse.up();
+              }
+              break;
+            case "dialog": {
+              const dialog = tab.dialog!;
+              if (action.accept) await dialog.value.accept(action.promptText);
+              else await dialog.value.dismiss();
+              if (tab.dialog === dialog) tab.dialog = undefined;
+              break;
+            }
+            case "scroll":
+              if (target) {
+                const moved = await target.evaluate(
+                  (node, delta) => {
+                    if (!(node instanceof Element)) return false;
+                    const before = node.scrollTop;
+                    node.scrollBy({ top: delta, behavior: "instant" });
+                    return node.scrollTop !== before;
+                  },
+                  action.direction === "down" ? action.pixels : -action.pixels,
+                );
+                if (moved) tab.regionScrolls++;
+                break;
+              }
+              if (this.humanInput) {
+                await move(page, pointerOf(page), { x: 1, y: 1 }, guard, signal);
+                await wheel(
+                  page,
+                  { x: 0, y: action.direction === "down" ? action.pixels : -action.pixels },
+                  guard,
+                  signal,
+                );
+                break;
+              }
+              await page.mouse.move(1, 1);
+              this.checkControl(task, tab, signal);
+              await page.mouse.wheel(
+                0,
+                action.direction === "down" ? action.pixels : -action.pixels,
+              );
+              break;
+            case "wait":
+              await page
+                .getByText(action.text, { exact: false })
+                .first()
+                .waitFor({ state: "visible" });
+              break;
+          }
+        },
+      );
+      this.checkControl(task, tab, signal);
+      if (observeAfter) this.unsettle(tab);
+      else {
+        tab.visual = undefined;
+        if (action.type === "fill" && filledFingerprint && tab.revision === revision) {
+          const reference = tab.targets.get(action.target);
+          if (reference) reference.fingerprint = filledFingerprint;
+        }
+      }
+      await this.drainDownloads(task, tab, signal);
+      if (observeAfter) await this.timings.measure("settle", () => this.settle(tab, signal));
+      const observation = observeAfter ? await this.observe(task, tab) : undefined;
+      await this.drainDownloads(task, tab, signal);
+      const downloadError = task.downloadErrors.splice(0).join(" ");
+      return {
+        status: downloadError ? "uncertain" : "succeeded",
+        tab: tab.id,
+        observation,
+        artifacts: this.artifacts(task),
+        message: downloadError || undefined,
+      };
+    } catch {
+      this.invalidate(tab);
+      return {
+        status: "uncertain",
+        tab: tab.id,
+        message:
+          "The operation was dispatched but completion could not be verified. Observe its effects before deciding whether to retry.",
+      };
+    }
+  }
+
+  private async performBatch(
+    task: Task,
+    tab: Tab,
+    actions: BrowserAction[],
+    signal?: AbortSignal,
+  ): Promise<BrowserResult> {
+    const deadline = AbortSignal.timeout(60_000);
+    const batchSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    const batch: NonNullable<BrowserResult["batch"]> = {
+      completed: 0,
+      steps: actions.map((_, index) => ({ index, status: "not_run" })),
+    };
+    let status: BrowserResult["status"] = "succeeded";
+    let message: string | undefined;
+    const batchRevision = tab.revision;
+    for (const [index, action] of actions.entries()) {
+      const revision = batchRevision;
+      const artifactCount = task.artifacts.size;
+      const completed = this.options.procedures?.prepare(tab.id, action, this.artifacts(task));
+      let result: BrowserResult;
+      let interruptedBeforeDispatch = false;
+      try {
+        this.checkControl(task, tab, batchSignal);
+        if (tab.revision !== batchRevision)
+          throw new BrowserFailure(
+            "The page changed after the preceding step. Observe fresh state before continuing.",
+          );
+        result = await this.perform(task, tab, action, batchSignal, false);
+      } catch (error) {
+        interruptedBeforeDispatch =
+          batchSignal.aborted ||
+          task.closed ||
+          tab.control !== "agent" ||
+          tab.revision !== batchRevision;
+        result = {
+          status: "failed",
+          message:
+            error instanceof BrowserFailure
+              ? this.redact(task, error.message)
+              : "Browser action failed before dispatch. Observe current state.",
+        };
+      }
+      completed?.(result);
+      const stepStatus = batchStepStatus(interruptedBeforeDispatch, result.status);
+      batch.steps[index] = { index, status: stepStatus, message: result.message };
+      if (stepStatus !== "succeeded") {
+        status = stepStatus === "uncertain" ? "uncertain" : "failed";
+        message = `Batch stopped at step ${index + 1}. ${result.message ?? "Action failed."} Later steps were not run.`;
+        break;
+      }
+      batch.completed++;
+      if (
+        index + 1 < actions.length &&
+        (tab.revision !== revision || task.artifacts.size !== artifactCount)
+      ) {
+        status = "failed";
+        message = `Batch stopped after step ${index + 1} because navigation, a popup, a dialog or a download requires fresh state. Later steps were not run.`;
+        break;
+      }
+    }
+    // Never race the sequence with a timeout: retain its lock until dispatched input settles.
+    this.unsettle(tab);
+    let observation: BrowserObservation | undefined;
+    try {
+      this.checkControl(task, tab, batchSignal);
+      await this.timings.measure("settle", () => this.settle(tab, batchSignal));
+      this.checkControl(task, tab, batchSignal);
+      observation = await this.observe(task, tab);
+      await this.drainDownloads(task, tab, batchSignal);
+    } catch {
+      if (status === "succeeded") {
+        status = "uncertain";
+        message =
+          "The actions completed, but final state could not be observed. Inspect their effects before further input.";
+      }
+    }
+    return { status, message, tab: tab.id, batch, observation, artifacts: this.artifacts(task) };
+  }
+
+  private async groundedAction(
+    task: Task,
+    tab: Tab,
+    name: "browser_act" | "browser_batch",
+    input: BrowserInput,
+    signal?: AbortSignal,
+    observeAfter = true,
+  ): Promise<BrowserResult> {
+    const id = tab.id;
+    const parsed =
+      name === "browser_act"
+        ? browserTools.browser_act.schema.transform(({ action }) => [action]).safeParse(input)
+        : browserTools.browser_batch.schema.transform(({ actions }) => actions).safeParse(input);
+    const blocker = tab.recovery.beforeAction(
+      parsed.success && NAVIGATIONS.has(parsed.data[0]!.type),
+    );
+    if (blocker) return { ...blocker, tab: id };
+    if (!parsed.success) {
+      tab.recovery.result("failed", false);
+      return {
+        status: "failed",
+        tab: id,
+        message: this.redact(
+          task,
+          parsed.error.issues
+            .map((issue) => issue.message)
+            .join(" ")
+            .slice(0, 1000),
+        ),
+      };
+    }
+    const action = parsed.data[0]!;
+    const before = await this.progress(task, tab);
+    const completed =
+      name === "browser_act"
+        ? this.options.procedures?.prepare(tab.id, action, this.artifacts(task))
+        : undefined;
+    let result: BrowserResult;
+    try {
+      result =
+        name === "browser_act"
+          ? await this.perform(task, tab, action, signal, observeAfter)
+          : await this.performBatch(task, tab, parsed.data, signal);
+    } catch (error) {
+      result = {
+        status: "failed",
+        tab: id,
+        failureCode: error instanceof BrowserFailure ? error.failureCode : undefined,
+        message:
+          error instanceof BrowserFailure
+            ? this.redact(task, error.message)
+            : "Browser action failed before dispatch. Observe current state.",
+      };
+    }
+    const after = await this.progress(task, tab);
+    completed?.(result);
+    if (observeAfter) tab.recovery.result(result.status, before !== after, result.failureCode);
+    return result;
+  }
+
+  /**
+   * The task's tab already showing this page under the same identity and account, preferring the
+   * active tab. A tab counts while it still shows the page it was opened for, even after a redirect.
+   */
+  private openPage(task: Task, identity: BrowserIdentity, scope: BrowserAccountScope, url: string) {
+    const requested = pageKey(url);
+    const matches = [...task.tabs.values()].filter((tab) => {
+      if (tab.page.isClosed() || tab.control === "released") return false;
+      if (
+        tab.identity !== identity ||
+        tab.accountScope?.origin !== scope.origin ||
+        tab.accountScope?.account !== scope.account
+      )
+        return false;
+      const current = pageKey(tab.page.url());
+      return (
+        current === requested ||
+        (tab.opened?.requested === requested && tab.opened.landed === current)
+      );
+    });
+    return matches.find((tab) => tab.id === task.activeTab) ?? matches[0];
+  }
+
+  /** Opening a page that is already open continues in its tab instead of loading a duplicate. */
+  private async continueOpen(task: Task, tab: Tab, signal?: AbortSignal): Promise<BrowserResult> {
+    return await this.exclusive(tab, async () => {
+      task.activeTab = tab.id;
+      if (tab.control !== "agent")
+        return {
+          status: "needs_owner",
+          tab: tab.id,
+          handoff: tab.handoff,
+          message: `This page is already open in tab ${tab.id}; do not open another copy unless the owner asks for one. ${ownerHeld(tab)}`,
+        };
+      this.checkControl(task, tab, signal);
+      await tab.page.bringToFront();
+      const observation = await this.observe(task, tab);
+      tab.recovery.observed();
+      return {
+        status: "succeeded",
+        tab: tab.id,
+        observation,
+        artifacts: this.artifacts(task),
+        message: `This page was already open, so this continues in tab ${tab.id} where it was left. Use newTab:true only if a separate copy is needed.`,
+      };
+    });
+  }
+
+  /**
+   * What an action must change to count as progress. A document observation reads the same text
+   * wherever the page is scrolled, so the scroll position is part of it. Page scripts cannot run
+   * while a dialog is open, and the dialog itself is the change then.
+   */
+  private async progress(task: Task, tab: Tab) {
+    const offset = tab.dialog
+      ? tab.dialog.id
+      : await tab.page.evaluate(() => [window.scrollX, window.scrollY]).catch(() => null);
+    return JSON.stringify([
+      tab.page.url(),
+      tab.previousText?.text,
+      task.artifacts.size,
+      offset,
+      tab.regionScrolls,
+    ]);
+  }
+
+  private async codeLocator(
+    task: Task,
+    tab: Tab,
+    request: CodeLocatorRequest,
+    signal: AbortSignal,
+  ): Promise<{ result: BrowserResult; changed: boolean }> {
+    const read = (output: BrowserInput) => {
+      this.checkControl(task, tab, signal);
+      return {
+        result: { status: "succeeded" as const, tab: tab.id, code: { output, calls: [] } },
+        changed: false,
+      };
+    };
+    if (request.method === "title") return read(this.redact(task, await tab.page.title()));
+    if (request.method === "waitForTimeout") {
+      await sleep(request.timeout, undefined, { signal });
+      return read(null);
+    }
+    if (!("selectors" in request)) {
+      let action: BrowserAction;
+      if (request.method === "goto") action = { type: "navigate", url: request.url };
+      else if (request.method === "goBack") action = { type: "back" };
+      else if (request.method === "goForward") action = { type: "forward" };
+      else action = { type: "reload" };
+      const before = tab.page.url();
+      const result = await this.groundedAction(
+        task,
+        tab,
+        "browser_act",
+        { tab: tab.id, action },
+        signal,
+        false,
+      );
+      return { result, changed: before !== tab.page.url() };
+    }
+    const locator = resolveCodeLocator(tab.page, request.selectors);
+    const count = await locator.count();
+    this.checkControl(task, tab, signal);
+    if (request.method === "count") return read(count);
+    if (request.method === "allTextContents") {
+      if (count > 2000)
+        throw new BrowserFailure("Narrow this locator before reading more than 2000 elements.");
+      return read(task.secrets.redactParts(await locator.allTextContents()));
+    }
+    if (count !== 1)
+      throw new BrowserFailure(
+        "Locator must resolve to exactly one element; matched " +
+          count +
+          ". Refine the locator before acting.",
+      );
+    if (request.method === "textContent") {
+      const value = await locator.textContent();
+      return read(value === null ? null : this.redact(task, value));
+    }
+    const revision = tab.revision;
+    const element = await locator.elementHandle({ timeout: this.timeout });
+    if (!element) throw new BrowserFailure("Locator target is no longer available.");
+    const target = randomBytes(12).toString("base64url") + ".l";
+    try {
+      const fingerprint = await targetFingerprint(element);
+      this.checkControl(task, tab, signal);
+      if (revision !== tab.revision || fingerprint === null)
+        throw new BrowserFailure("Page changed during locator resolution. Observe again.");
+      tab.targets.set(target, { element, revision, fingerprint, kind: "control" });
+      let action: BrowserAction;
+      if (request.method === "fill") action = { type: "fill", target, text: request.text };
+      else if (request.method === "press") action = { type: "press", target, key: request.key };
+      else if (request.method === "selectOption")
+        action = { type: "select", target, values: request.values };
+      else action = { type: "click", target };
+      const result = await this.groundedAction(
+        task,
+        tab,
+        "browser_act",
+        { tab: tab.id, action },
+        signal,
+        false,
+      );
+      const after = await targetFingerprint(element).catch(() => null);
+      return { result, changed: result.status === "succeeded" && fingerprint !== after };
+    } finally {
+      tab.targets.delete(target);
+      await element.dispose().catch(() => {});
+    }
+  }
+
+  private async runCode(
+    task: Task,
+    tab: Tab,
+    source: string,
+    signal?: AbortSignal,
+    includeObservation = false,
+  ): Promise<BrowserResult> {
+    const credentialRevision = task.secrets.revision;
+    const checkPolicy = () => {
+      if (credentialRevision !== task.secrets.revision)
+        throw new BrowserFailure("Credential policy changed during browser code. Observe again.");
+    };
+    const deadline = AbortSignal.timeout(60_000);
+    const runSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+    const calls: NonNullable<BrowserResult["code"]>["calls"] = [];
+    let actions = 0,
+      reads = 0;
+    let latest: BrowserResult | undefined;
+    let latestObservation: BrowserObservation | undefined;
+    let halted = false;
+    let facadeDirty = false;
+    let facadeChanged = false;
+    let facadeDispatched = false;
+    let facadeStatus: BrowserResult["status"] | undefined;
+    const facadeBefore = await this.progress(task, tab);
+    const generation = tab.generation;
+    const execution = await this.code.run(
+      `${task.id}:${tab.id}`,
+      source,
+      async (name, input) => {
+        checkPolicy();
+        this.checkControl(task, tab, runSignal);
+        if (halted || tab.generation !== generation)
+          throw new BrowserFailure("Browser code stopped. Inspect its receipts before continuing.");
+        if (
+          name !== "browser_observe" &&
+          name !== "browser_act" &&
+          name !== "browser_batch" &&
+          name !== "browser_locator"
+        )
+          throw new BrowserFailure("Browser code can only observe and act on its selected tab.");
+        const options = z.record(z.string(), z.json()).parse(input);
+        if (Object.hasOwn(options, "tab"))
+          throw new BrowserFailure("Browser code cannot select another tab.");
+        const scoped = { ...options, tab: tab.id };
+        let result: BrowserResult;
+        if (name === "browser_locator") {
+          const request = codeLocatorSchema.parse(options);
+          if (locatorReads.has(request.method)) {
+            if (++reads > 40) throw new BrowserFailure("Browser code exceeded its 40-read budget.");
+          } else {
+            if (++actions > 20)
+              throw new BrowserFailure("Browser code exceeded its 20-action budget.");
+            facadeDirty = true;
+          }
+          try {
+            const executed = await this.codeLocator(task, tab, request, runSignal);
+            result = executed.result;
+            facadeChanged ||= executed.changed;
+          } catch (failure) {
+            result = {
+              status: "failed",
+              tab: tab.id,
+              message:
+                failure instanceof Error
+                  ? this.redact(task, failure.message)
+                  : "Locator resolution failed before dispatch.",
+            };
+          }
+          if (!locatorReads.has(request.method)) {
+            facadeStatus = result.status;
+            facadeDispatched ||= result.status === "succeeded" || result.status === "uncertain";
+          }
+        } else if (name === "browser_observe") {
+          const parsed = browserTools.browser_observe.schema.parse(scoped);
+          if (++reads > 40) throw new BrowserFailure("Browser code exceeded its 40-read budget.");
+          result = {
+            status: "succeeded",
+            tab: tab.id,
+            observation: await this.observe(task, tab, parsed),
+          };
+          tab.recovery.observed();
+          facadeDirty = false;
+        } else {
+          let count = 1;
+          if (name === "browser_batch")
+            count = browserTools.browser_batch.schema.parse(scoped).actions.length;
+          else browserTools.browser_act.schema.parse(scoped);
+          actions += count;
+          if (actions > 20) throw new BrowserFailure("Browser code exceeded its 20-action budget.");
+          result = await this.groundedAction(task, tab, name, scoped, runSignal);
+        }
+        checkPolicy();
+        calls.push({ name, status: result.status, batch: result.batch, message: result.message });
+        latest = result;
+        if (result.observation) {
+          latestObservation = result.observation;
+          facadeDirty = false;
+        }
+        if (result.status !== "succeeded") {
+          halted = true;
+          throw new BrowserFailure(
+            result.message ?? "Browser operation stopped. Inspect the execution receipt.",
+          );
+        }
+        return result;
+      },
+      {
+        signal: runSignal,
+        url: () => {
+          checkPolicy();
+          this.checkControl(task, tab, runSignal);
+          if (halted || tab.generation !== generation)
+            throw new BrowserFailure(
+              "Browser code stopped. Inspect its receipts before continuing.",
+            );
+          return this.redact(task, tab.page.url());
+        },
+      },
+    );
+    if (facadeDirty || (includeObservation && !latestObservation)) {
+      try {
+        checkPolicy();
+        this.checkControl(task, tab, runSignal);
+        latestObservation = await this.observe(task, tab);
+      } catch {
+        latestObservation = undefined;
+        if (!latest || latest.status === "succeeded")
+          latest = {
+            ...latest,
+            status: facadeDispatched ? "uncertain" : "failed",
+            message: facadeDispatched
+              ? "Facade actions completed but final state could not be observed."
+              : "Requested final state could not be observed.",
+          };
+      }
+    }
+    if (facadeStatus) {
+      const after = await this.progress(task, tab);
+      tab.recovery.result(
+        latest?.status === "uncertain" ? "uncertain" : facadeStatus,
+        facadeChanged || facadeBefore !== after,
+      );
+    }
+    const errorMessage =
+      execution.message ?? (latest?.status !== "succeeded" ? latest?.message : undefined);
+    const error = errorMessage ? this.redact(task, errorMessage) : undefined;
+    let status: BrowserResult["status"] = error ? "failed" : "succeeded";
+    if (latest && latest.status !== "succeeded") status = latest.status;
+    const code = { output: execution.output, calls, error };
+    this.codePolicies.set(code, credentialRevision);
+    return {
+      status,
+      message: error,
+      tab: tab.id,
+      observation: latestObservation,
+      artifacts: this.artifacts(task),
+      code,
+    };
+  }
+
+  private artifacts(task: Task): BrowserArtifact[] {
+    const listed = [...task.artifacts.values()].filter((artifact) => !artifact.evidence);
+    return listed.map(({ id, name, size, provenance, mediaType }) => {
+      const artifact: BrowserArtifact = { id, name: this.redact(task, name), size, provenance };
+      if (mediaType) artifact.mediaType = mediaType;
+      return artifact;
+    });
+  }
+
+  private async currentAccount(tab: Tab) {
+    const proof = tab.accountProof;
+    if (!proof || new URL(tab.page.url()).origin !== proof.origin) return null;
+    try {
+      const marker = tab.page.locator(proof.selector);
+      return (await marker.isVisible()) && (await marker.innerText()).trim() === proof.text
+        ? proof.id
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async nearbyAccounts(task: Task, tab: Tab) {
+    if (tab.identity === "temporary") return [];
+    const origin = new URL(this.destination(tab.page.url())).origin;
+    return (await this.options.credentials.nearby?.(task.id, tab.identity, origin)) ?? [];
+  }
+
+  private async accounts(task: Task, tab: Tab) {
+    const origin = new URL(this.destination(tab.page.url())).origin;
+    if (tab.identity === "temporary") return [];
+    const scope = tab.accountScope;
+    if (scope && scope.origin !== origin) return [];
+    const accounts = await this.options.credentials.list(task.id, tab.identity, origin);
+    return scope?.account ? accounts.filter((account) => account.id === scope.account) : accounts;
+  }
+
+  /**
+   * The login a sign-in on this tab would use, for the runtime to approve. Without a single login
+   * it answers what the agent should do next, and no approval is needed for that.
+   */
+  private async loginTarget(task: Task, tab: Tab, accountId?: string): Promise<BrowserResult> {
+    const accounts = await this.accounts(task, tab);
+    let account: (typeof accounts)[number] | undefined;
+    if (accountId) account = accounts.find((item) => item.id === accountId);
+    else if (accounts.length === 1) account = accounts[0];
+    if (!account) {
+      if (accountId)
+        throw new BrowserFailure("Account is not authorized for this site and identity.");
+      return accounts.length
+        ? { status: "account_selection_required", accounts: accounts.map(modelAccount) }
+        : { status: "needs_owner", message: "No account is available for this site and identity." };
+    }
+    if (tab.accountScope?.account && tab.accountScope.account !== account.id)
+      throw new BrowserFailure("Open a separate tab for the selected account.");
+    const loginTarget: BrowserLoginTarget = {
+      account: account.id,
+      label: account.label,
+      username: account.username,
+      access: account.access,
+      origin: new URL(tab.page.url()).origin,
+      revision: account.revision,
+    };
+    return { status: "succeeded", tab: tab.id, loginTarget };
+  }
+
+  /** Fills exactly the target the runtime had approved, or nothing. */
+  private async fillLogin(
+    task: Task,
+    tab: Tab,
+    target: { account: string; origin: string; revision: string },
+    signal?: AbortSignal,
+  ): Promise<BrowserResult> {
+    const origin = new URL(tab.page.url()).origin;
+    if (origin !== target.origin) throw new BrowserFailure("Authentication destination changed.");
+    const current = async () =>
+      (await this.accounts(task, tab)).find(
+        (item) => item.id === target.account && item.revision === target.revision,
+      );
+    const account = await current();
+    if (!account) throw new BrowserFailure("This login changed since it was approved. Ask again.");
+    if (tab.accountScope?.account && tab.accountScope.account !== account.id)
+      throw new BrowserFailure("Open a separate tab for the selected account.");
+    const record = await this.options.credentials.read(
+      task.id,
+      tab.identity,
+      origin,
+      account.id,
+      target.revision,
+    );
+    if (record.origin !== origin || new URL(tab.page.url()).origin !== origin)
+      throw new BrowserFailure("Authentication destination changed.");
+    if (record.id !== account.id || record.username !== account.username)
+      throw new BrowserFailure("Account identity changed. Discover accounts again.");
+    if (tab.accountScope) tab.accountScope.account = account.id;
+    if (record.verification) {
+      tab.accountProof = { id: account.id, origin, ...record.verification };
+      if (await this.currentAccount(tab))
+        return {
+          status: "succeeded",
+          tab: tab.id,
+          signedInAs: account.id,
+          observation: await this.observe(task, tab),
+        };
+    }
+    this.registerSecret(task, record.password);
+    const password = tab.page.locator(record.login?.password ?? 'input[type="password"]:visible');
+    // A sign-in page may still be rendering its form when the fill is asked for; give the
+    // password field a moment to appear before deciding the flow needs the owner.
+    await password
+      .first()
+      .waitFor({ state: "visible", timeout: this.actionability })
+      .catch(() => {});
+    const username = record.login
+      ? tab.page.locator(record.login.username)
+      : await findUsernameField(tab.page, password);
+    const submit = record.login
+      ? tab.page.locator(record.login.submit)
+      : tab.page.getByRole("button", { name: /^(sign in|log in|login)$/i });
+    if (
+      (await username.count()) !== 1 ||
+      (await password.count()) !== 1 ||
+      (await submit.count()) !== 1
+    )
+      return { status: "needs_owner", message: "This sign-in flow needs owner assistance." };
+    const [usernameField, passwordField, submitButton] = await Promise.all([
+      username.elementHandle(),
+      password.elementHandle(),
+      submit.elementHandle(),
+    ]);
+    const handles = [usernameField, passwordField, submitButton];
+    const sensitive = this.recorder.beginSensitive(tab);
+    try {
+      if (!usernameField || !passwordField || !submitButton)
+        throw new BrowserFailure("Sign-in fields changed. Observe again.");
+      await this.timings.measure("actionability", async () => {
+        await usernameField.click({ trial: true });
+        await passwordField.click({ trial: true });
+        await submitButton.click({ trial: true });
+      });
+      // The form can take a while to respond, and the owner can change the login meanwhile.
+      const stillApproved = async () => {
+        if (!(await current()))
+          throw new BrowserFailure("This login changed since it was approved. Ask again.");
+      };
+      await stillApproved();
+      this.checkControl(task, tab, signal);
+      if (new URL(tab.page.url()).origin !== origin)
+        throw new BrowserFailure("Authentication destination changed.");
+      // Typing stops when the tab is taken or the page leaves the origin, not only between fields.
+      const typingGuard = () => {
+        this.checkControl(task, tab, signal);
+        if (new URL(tab.page.url()).origin !== origin)
+          throw new BrowserFailure("Authentication destination changed.");
+      };
+      const enter = async (field: ElementHandle, text: string) => {
+        if (!(this.humanInput && (await typeText(tab.page, field, text, typingGuard, signal))))
+          await field.fill(text);
+        await sensitive.typed();
+      };
+      try {
+        await this.timings.measure("action", () => enter(usernameField, record.username));
+        this.checkControl(task, tab, signal);
+        if (new URL(tab.page.url()).origin !== origin)
+          throw new BrowserFailure("Authentication destination changed.");
+        await stillApproved();
+        await this.timings.measure("action", () => enter(passwordField, record.password));
+        this.checkControl(task, tab, signal);
+        if (new URL(tab.page.url()).origin !== origin)
+          throw new BrowserFailure("Authentication destination changed.");
+        await this.timings.measure("action", () =>
+          this.humanInput
+            ? clickElement(tab.page, submitButton, typingGuard, signal, { noWaitAfter: false })
+            : submitButton.click(),
+        );
+        this.invalidate(tab);
+        if (!record.verification)
+          return {
+            status: "uncertain",
+            tab: tab.id,
+            message:
+              "Sign-in was submitted, but account identity has not been verified. Observe the page or request owner help.",
+            signedInAs: null,
+          };
+        const expected = record.verification;
+        const verified = await this.timings.measure("verification", async () => {
+          const verification = tab.page.locator(expected.selector);
+          await verification.waitFor({ state: "visible" });
+          return (
+            new URL(tab.page.url()).origin === origin &&
+            (await verification.innerText()).trim() === expected.text
+          );
+        });
+        if (!verified)
+          return {
+            status: "uncertain",
+            tab: tab.id,
+            signedInAs: null,
+            message: "The expected account identity was not verified.",
+          };
+        tab.accountProof = { id: account.id, origin, ...record.verification };
+        return {
+          status: "succeeded",
+          tab: tab.id,
+          signedInAs: account.id,
+          observation: await this.observe(task, tab),
+        };
+      } catch {
+        this.invalidate(tab);
+        const challenge = await tab.page
+          .locator('input[autocomplete="one-time-code"],input[name="otp"]')
+          .first()
+          .isVisible()
+          .catch(() => false);
+        if (challenge)
+          return {
+            status: "needs_owner",
+            tab: tab.id,
+            signedInAs: null,
+            message:
+              "Complete the site's verification code in the owner view, then return control to Quiet.",
+          };
+        return {
+          status: "uncertain",
+          tab: tab.id,
+          signedInAs: null,
+          message:
+            "Sign-in was interrupted or requires additional verification. Observe the page before continuing.",
+        };
+      }
+    } finally {
+      sensitive.release();
+      await Promise.all(handles.map((handle) => handle?.dispose().catch(() => {})));
+    }
+  }
+
+  private async execute(
+    task: Task,
+    name: BrowserToolName,
+    input: BrowserInput,
+    signal?: AbortSignal,
+  ): Promise<BrowserResult> {
+    return this.withEvidence(task, await this.dispatch(task, name, input, signal));
+  }
+
+  /**
+   * Saves the failure evidence of a tab-scoped result and returns the result with the new artifacts.
+   * A handoff passes the window it froze before control moved, since the owner may hold the tab by
+   * the time the save runs. Evidence never changes the outcome: a save that throws or runs past
+   * `EVIDENCE_TIMEOUT_MS` leaves the result as it was.
+   */
+  private async withEvidence(
+    task: Task,
+    result: BrowserResult,
+    frozen?: EvidenceWindow,
+  ): Promise<BrowserResult> {
+    const failed = result.status === "failed" || result.status === "uncertain";
+    const tab = result.tab ? task.tabs.get(result.tab) : undefined;
+    if (!tab || task.disposing || (!frozen && !failed)) return result;
+    let reason: "handoff" | "uncertain" | "failed" = "failed";
+    if (frozen) reason = "handoff";
+    else if (result.status === "uncertain") reason = "uncertain";
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error("Failure evidence timed out."));
+      }, EVIDENCE_TIMEOUT_MS);
+    });
+    const saved = this.recorder.save(task, tab, frozen, reason, controller.signal);
+    task.evidence.set(saved, controller);
+    try {
+      const artifacts = await Promise.race([saved, timeout]);
+      return artifacts.length
+        ? { ...result, artifacts: [...(result.artifacts ?? []), ...artifacts] }
+        : result;
+    } catch {
+      return result;
+    } finally {
+      clearTimeout(timer);
+      void saved.catch(() => {}).finally(() => task.evidence.delete(saved));
+    }
+  }
+
+  private async dispatch(
+    task: Task,
+    name: BrowserToolName,
+    input: BrowserInput,
+    signal?: AbortSignal,
+  ): Promise<BrowserResult> {
+    try {
+      if (task.closed) throw new BrowserFailure("Task browser is closed.");
+      if (signal?.aborted)
+        throw new BrowserFailure("Browser operation was cancelled before dispatch.");
+      const requestedTab = z.object({ tab: z.string() }).safeParse(input);
+      if (requestedTab.success && task.tabs.has(requestedTab.data.tab))
+        task.activeTab = requestedTab.data.tab;
+      if (name === "browser_open") {
+        const { identity, url, account, newTab } = browserTools.browser_open.schema.parse(input);
+        this.destination(url);
+        const accountScope = { origin: new URL(url).origin, account };
+        const open = newTab ? undefined : this.openPage(task, identity, accountScope, url);
+        if (open) return await this.continueOpen(task, open, signal);
+        const context = await this.timings.measure("acquisition", () =>
+          this.context(task, identity, accountScope),
+        );
+        if (task.closed || signal?.aborted)
+          throw new BrowserFailure("Browser operation was cancelled before dispatch.");
+        const evicted = await this.makeRoom(task);
+        const page = await this.timings.measure("acquisition", async () => {
+          const page = await context.newPage();
+          await this.shields.ready(page);
+          return page;
+        });
+        if (task.closed || signal?.aborted) {
+          await page.close();
+          throw new BrowserFailure("Browser operation was cancelled before dispatch.");
+        }
+        const tab = this.register(task, page, identity, accountScope);
+        const result = await this.exclusive(tab, async () => {
+          const result = await this.perform(task, tab, { type: "navigate", url }, signal);
+          tab.opened = { requested: pageKey(url), landed: pageKey(tab.page.url()) };
+          return result;
+        });
+        return evicted.length
+          ? {
+              ...result,
+              message: [
+                result.message,
+                `Closed the least recently used tab${evicted.length > 1 ? "s" : ""} ${evicted.join(", ")} to stay within the browser's tab limit; open the page again if you still need it.`,
+              ]
+                .filter(Boolean)
+                .join(" "),
+            }
+          : result;
+      }
+      if (name === "browser_tabs") {
+        browserTools.browser_tabs.schema.parse(input);
+        await Promise.all(task.downloads);
+        const tabs = await Promise.all(
+          [...task.tabs.values()]
+            .filter((tab) => !tab.page.isClosed())
+            .map((tab) => this.describe(task, tab)),
+        );
+        const message = task.downloadErrors.splice(0).join(" ");
+        return {
+          status: message ? "failed" : "succeeded",
+          tabs,
+          artifacts: this.artifacts(task),
+          message,
+        };
+      }
+      if (name === "browser_reclaim") {
+        const { tab: id } = browserTools.browser_reclaim.schema.parse(input);
+        return await this.reclaim(task, this.requireTab(task, id));
+      }
+      if (name === "browser_handoff") {
+        const { tab: id, reason } = browserTools.browser_handoff.schema.parse(input);
+        const tab = this.requireTab(task, id);
+        this.checkControl(task, tab, signal);
+        // The owner is told what the reason says the page shows, so the agent must have seen it.
+        if (!tab.tag)
+          throw new BrowserFailure(
+            `Tab ${tab.id} has not been observed since its page last changed, so nothing was handed over. Observe it with browser_observe, then hand it over again with a reason that says what the page shows and what the owner must do.`,
+          );
+        // Frozen before takeover changes control, so the window is the agent's own.
+        const frozen = this.recorder.freeze(tab);
+        const handoff = await this.takeover(task.id, tab.id, reason);
+        return this.withEvidence(
+          task,
+          {
+            status: "needs_owner",
+            tab: tab.id,
+            message: "Owner control was requested. Agent actions are paused.",
+            handoff,
+          },
+          frozen,
+        );
+      }
+      const { tab: id } = z.object({ tab: z.string() }).parse(input);
+      const tab = this.requireTab(task, id);
+      const result = await this.exclusive<BrowserResult>(tab, async () => {
+        this.checkControl(task, tab, signal);
+        switch (name) {
+          case "browser_observe": {
+            const options = browserTools.browser_observe.schema.parse(input);
+            const observation = await this.observe(task, tab, options);
+            tab.recovery.observed();
+            return { status: "succeeded", tab: id, observation };
+          }
+          case "browser_act":
+          case "browser_batch":
+            return await this.groundedAction(task, tab, name, input, signal);
+          case "browser_run":
+            return await this.runCode(
+              task,
+              tab,
+              browserTools.browser_run.schema.parse(input).code,
+              signal,
+              browserTools.browser_run.schema.parse(input).includeObservation,
+            );
+          case "browser_procedure": {
+            const request = browserTools.browser_procedure.schema.parse(input);
+            const procedures = this.options.procedures;
+            const account = await this.currentAccount(tab);
+            if (
+              !procedures ||
+              !account ||
+              !(await this.accounts(task, tab)).some((item) => item.id === account)
+            )
+              return {
+                status: "failed",
+                tab: id,
+                message:
+                  "Procedures require an available store and a currently verified, granted account. Authenticate before reusing site knowledge.",
+              };
+            if (request.operation === "lookup")
+              return {
+                status: "succeeded",
+                tab: id,
+                procedure: await procedures.lookup(
+                  id,
+                  tab.accountScope ? { ...tab.accountScope, identity: tab.identity } : undefined,
+                  account,
+                  request.name,
+                ),
+              };
+            const artifact = task.artifacts.get(request.artifact);
+            if (!artifact)
+              return {
+                status: "failed",
+                tab: id,
+                message: "Completion artifact is not owned by this task.",
+              };
+            return {
+              status: "succeeded",
+              tab: id,
+              procedure: await procedures.record(
+                task.id,
+                id,
+                tab.accountScope ? { ...tab.accountScope, identity: tab.identity } : undefined,
+                account,
+                request.name,
+                artifact,
+              ),
+            };
+          }
+          case "browser_accounts":
+            browserTools.browser_accounts.schema.parse(input);
+            return {
+              status: "succeeded",
+              accounts: (await this.accounts(task, tab)).map(modelAccount),
+              nearbyAccounts: await this.nearbyAccounts(task, tab),
+              signedInAs: await this.currentAccount(tab),
+            };
+          case "browser_login_target":
+            return await this.loginTarget(
+              task,
+              tab,
+              browserTools.browser_login_target.schema.parse(input).account,
+            );
+          case "browser_authenticate": {
+            // A sign-in fills only through `browser_fill_login`, with an approved target.
+            const { account } = browserTools.browser_authenticate.schema.parse(input);
+            const answer = await this.loginTarget(task, tab, account);
+            return answer.loginTarget
+              ? { status: "failed", tab: id, message: "This sign-in was not approved." }
+              : answer;
+          }
+          case "browser_fill_login":
+            return await this.fillLogin(
+              task,
+              tab,
+              browserTools.browser_fill_login.schema.parse(input).target,
+              signal,
+            );
+          case "browser_release": {
+            const { disposition } = browserTools.browser_release.schema.parse(input);
+            if (disposition === "deliverable")
+              return { status: "needs_owner", tab: id, message: "Task deliverable" };
+            tab.control = "released";
+            this.invalidate(tab);
+            await tab.page.close();
+            return { status: "succeeded", tab: id };
+          }
+        }
+      });
+      if (result.status === "needs_owner") {
+        const frozen = this.recorder.freeze(tab);
+        const handoff = await this.takeover(
+          task.id,
+          tab.id,
+          result.message ?? "Owner assistance required",
+        );
+        return this.withEvidence(
+          task,
+          {
+            ...result,
+            status: name === "browser_release" ? "succeeded" : result.status,
+            handoff,
+          },
+          frozen,
+        );
+      }
+      return result;
+    } catch (error) {
+      this.timings.failed(error);
+      return {
+        status: "failed",
+        failureCode: error instanceof BrowserFailure ? error.failureCode : undefined,
+        message:
+          error instanceof BrowserFailure
+            ? this.redact(task, error.message)
+            : "Browser operation could not be completed. Observe the page and use current targets.",
+      };
+    }
+  }
+}

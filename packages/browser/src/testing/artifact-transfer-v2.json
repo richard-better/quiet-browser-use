@@ -1,0 +1,98 @@
+{
+  "capture": "Actual local HTTP service responses from pinned Chromium and BrowserModule. Synthetic fixture; oversized synthetic codec output is discarded, retaining actual HAR, ordinary upload named .har; no owner data or external providers.",
+  "result": {
+    "timing": {
+      "startedAt": 1794269808286,
+      "durationMilliseconds": 91.14850000000001,
+      "driver": {
+        "name": "patchright",
+        "version": "1.64.2"
+      },
+      "browserVersions": ["156.0.8078.4"],
+      "observationBytes": null,
+      "observationTokens": null,
+      "spans": [
+        {
+          "stage": "queue",
+          "offsetMilliseconds": 0.10416599999996379,
+          "durationMilliseconds": 0.006500000000073669,
+          "outcome": "completed"
+        }
+      ]
+    },
+    "status": "failed",
+    "failureCode": "stale_target",
+    "message": "Target is stale. Observe the tab again.",
+    "tab": "a481d03c-0bd5-4687-9642-f225c8b11a29",
+    "artifacts": [
+      {
+        "id": "98c14680-e992-4476-81d3-c594f195996c",
+        "name": "browser-network-a481d03c-0bd5-4687-9642-f225c8b11a29-2026-11-10T00-16-48-288Z.har",
+        "mediaType": "application/json",
+        "evidence": "network-log",
+        "size": 1930
+      }
+    ]
+  },
+  "evidence": {
+    "version": 2,
+    "data": "eyJsb2ciOnsidmVyc2lvbiI6IjEuMiIsImNyZWF0b3IiOnsibmFtZSI6IlF1aWV0IiwidmVyc2lvbiI6IjEifSwicGFnZXMiOltdLCJlbnRyaWVzIjpbeyJzdGFydGVkRGF0ZVRpbWUiOiIyMDI2LTExLTEwVDAwOjE2OjQ4LjAyMFoiLCJ0aW1lIjoxLjE0MiwicmVxdWVzdCI6eyJtZXRob2QiOiJHRVQiLCJ1cmwiOiJodHRwOi8vMTI3LjAuMC4xOjY0MDcxLyIsImh0dHBWZXJzaW9uIjoidW5rbm93biIsImNvb2tpZXMiOltdLCJoZWFkZXJzIjpbeyJuYW1lIjoiYWNjZXB0IiwidmFsdWUiOiJ0ZXh0L2h0bWwsYXBwbGljYXRpb24veGh0bWwreG1sLGFwcGxpY2F0aW9uL3htbDtxPTAuOSxpbWFnZS9qeGwsaW1hZ2UvYXZpZixpbWFnZS93ZWJwLGltYWdlL2FwbmcsKi8qO3E9MC44LGFwcGxpY2F0aW9uL3NpZ25lZC1leGNoYW5nZTt2PWIzO3E9MC43In0seyJuYW1lIjoiYWNjZXB0LWVuY29kaW5nIiwidmFsdWUiOiJnemlwLCBkZWZsYXRlLCBiciwgenN0ZCJ9LHsibmFtZSI6ImFjY2VwdC1sYW5ndWFnZSIsInZhbHVlIjoiZW4tVVMsZW47cT0wLjkifSx7Im5hbWUiOiJjb25uZWN0aW9uIiwidmFsdWUiOiJrZWVwLWFsaXZlIn0seyJuYW1lIjoiaG9zdCIsInZhbHVlIjoiMTI3LjAuMC4xOjY0MDcxIn0seyJuYW1lIjoic2VjLWZldGNoLWRlc3QiLCJ2YWx1ZSI6ImRvY3VtZW50In0seyJuYW1lIjoic2VjLWZldGNoLW1vZGUiLCJ2YWx1ZSI6Im5hdmlnYXRlIn0seyJuYW1lIjoic2VjLWZldGNoLXNpdGUiLCJ2YWx1ZSI6Im5vbmUifSx7Im5hbWUiOiJzZWMtZmV0Y2gtdXNlciIsInZhbHVlIjoiPzEifSx7Im5hbWUiOiJ1cGdyYWRlLWluc2VjdXJlLXJlcXVlc3RzIiwidmFsdWUiOiIxIn0seyJuYW1lIjoidXNlci1hZ2VudCIsInZhbHVlIjoiTW96aWxsYS81LjAgKE1hY2ludG9zaDsgSW50ZWwgTWFjIE9TIFggMTBfMTVfNykgQXBwbGVXZWJLaXQvNTM3LjM2IChLSFRNTCwgbGlrZSBHZWNrbykgSGVhZGxlc3NDaHJvbWUvMTU2LjAuMC4wIFNhZmFyaS81MzcuMzYifSx7Im5hbWUiOiJzZWMtY2gtdWEiLCJ2YWx1ZSI6IlwiTm90OkEtQnJhbmRcIjt2PVwiOFwiLCBcIkNocm9taXVtXCI7dj1cIjE1NlwiIn0seyJuYW1lIjoic2VjLWNoLXVhLW1vYmlsZSIsInZhbHVlIjoiPzAifSx7Im5hbWUiOiJzZWMtY2gtdWEtcGxhdGZvcm0iLCJ2YWx1ZSI6IlwibWFjT1NcIiJ9XSwicXVlcnlTdHJpbmciOltdLCJoZWFkZXJzU2l6ZSI6LTEsImJvZHlTaXplIjotMX0sInJlc3BvbnNlIjp7InN0YXR1cyI6MjAwLCJzdGF0dXNUZXh0IjoiT0siLCJodHRwVmVyc2lvbiI6InVua25vd24iLCJjb29raWVzIjpbXSwiaGVhZGVycyI6W3sibmFtZSI6ImNvbm5lY3Rpb24iLCJ2YWx1ZSI6ImtlZXAtYWxpdmUifSx7Im5hbWUiOiJjb250ZW50LWxlbmd0aCIsInZhbHVlIjoiMzE2In0seyJuYW1lIjoiZGF0ZSIsInZhbHVlIjoiVHVlLCAxMCBOb3YgMjAyNiAwMDoxNjo0OCBHTVQifSx7Im5hbWUiOiJrZWVwLWFsaXZlIiwidmFsdWUiOiJ0aW1lb3V0PTUifSx7Im5hbWUiOiJjb250ZW50LXR5cGUiLCJ2YWx1ZSI6InRleHQvaHRtbDsgY2hhcnNldD11dGYtOCJ9XSwiY29udGVudCI6eyJzaXplIjozMTYsIm1pbWVUeXBlIjoidGV4dC9odG1sOyBjaGFyc2V0PXV0Zi04In0sInJlZGlyZWN0VVJMIjoiIiwiaGVhZGVyc1NpemUiOi0xLCJib2R5U2l6ZSI6MzE2fSwiY2FjaGUiOnt9LCJ0aW1pbmdzIjp7ImJsb2NrZWQiOi0xLCJkbnMiOi0xLCJjb25uZWN0IjotMSwic3NsIjotMSwic2VuZCI6MC4xNDQsIndhaXQiOjAuNTYwOTk5OTk5OTk5OTk5OSwicmVjZWl2ZSI6MC40MzY5OTk5OTk5OTk5OTk5NH0sIl9yZXNvdXJjZVR5cGUiOiJkb2N1bWVudCJ9XSwiY29tbWVudCI6IlNhdmVkIGFmdGVyIGZhaWxlZC4gUmVxdWVzdHMgZnJvbSB0aGUgbGFzdCA2MCBzOyAwIGRyb3BwZWQgYnkgdGhlIGVudHJ5IG9yIHNpemUgbGltaXRzLiJ9fQ==",
+    "artifact": {
+      "id": "98c14680-e992-4476-81d3-c594f195996c",
+      "kind": "network-log",
+      "size": 1930
+    },
+    "evidenceRevoked": false
+  },
+  "downloadResult": {
+    "id": "0b28c77d-4c28-4424-b3af-eb57a5fd9277",
+    "name": "ordinary-download.har",
+    "size": 24
+  },
+  "downloadToolsResult": {
+    "timing": {
+      "startedAt": 1794269808379,
+      "durationMilliseconds": 0.5427080000000615,
+      "driver": {
+        "name": "patchright",
+        "version": "1.64.2"
+      },
+      "browserVersions": [],
+      "observationBytes": null,
+      "observationTokens": null,
+      "spans": []
+    },
+    "status": "succeeded",
+    "message": "",
+    "tabs": [
+      {
+        "id": "a481d03c-0bd5-4687-9642-f225c8b11a29",
+        "identity": "owner",
+        "url": "http://127.0.0.1:64071/",
+        "title": "Account sign in",
+        "control": "agent",
+        "active": true,
+        "accountScope": {
+          "origin": "http://127.0.0.1:64071"
+        }
+      }
+    ],
+    "artifacts": [
+      {
+        "id": "0b28c77d-4c28-4424-b3af-eb57a5fd9277",
+        "name": "ordinary-download.har",
+        "size": 24
+      }
+    ]
+  },
+  "download": {
+    "version": 2,
+    "data": "b3JkaW5hcnkgb3duZXIgZG93bmxvYWQK",
+    "artifact": {
+      "id": "0b28c77d-4c28-4424-b3af-eb57a5fd9277",
+      "kind": "download",
+      "size": 24
+    },
+    "evidenceRevoked": false
+  }
+}

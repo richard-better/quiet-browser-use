@@ -1,0 +1,32 @@
+{
+  "name": "@quietlabs/contract",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/protocol/public.ts",
+    "./browser-evidence": "./src/conversation/browser-evidence.ts",
+    "./chat-summary": "./src/conversation/chat-summary.ts",
+    "./conversation-view": "./src/conversation/conversation-view.ts",
+    "./models": "./src/models/public.ts",
+    "./personal-data": "./src/personal-data/public.ts",
+    "./push": "./src/push/public.ts",
+    "./replication": "./src/replication/public.ts",
+    "./time-zone": "./src/shared/time-zone.ts",
+    "./workspace-archive": "./src/protocol/workspace-archive.ts"
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "nodemailer": "^10.3.1",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@quietlabs/tsconfig": "workspace:*",
+    "@types/node": "^24.19.2",
+    "@typescript/native": "npm:typescript@^7.0.2"
+  }
+}

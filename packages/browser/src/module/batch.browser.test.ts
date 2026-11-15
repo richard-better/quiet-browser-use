@@ -1,0 +1,364 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium, type Browser } from "patchright";
+import { BrowserModule } from "./index";
+import { createBrowserFixture } from "../testing/fixture";
+import { testSessions } from "../testing/sessions";
+
+let browser: Browser;
+let fixture: Awaited<ReturnType<typeof createBrowserFixture>>;
+let directory: string;
+before(async () => {
+  browser = await chromium.launch({
+    channel: "chromium",
+    headless: process.env.QUIET_TEST_HEADED !== "1",
+    executablePath: process.env.QUIET_TEST_CHROME,
+  });
+  fixture = await createBrowserFixture();
+  directory = await mkdtemp(join(tmpdir(), "quiet-batch-"));
+});
+after(async () => {
+  await browser?.close();
+  await fixture?.close();
+  if (directory) await rm(directory, { recursive: true, force: true });
+});
+async function setup(html: string) {
+  const context = await browser.newContext();
+  const module = new BrowserModule({
+    sessions: testSessions({
+      contexts: { owner: context },
+      temporaryContext: () => browser.newContext(),
+    }),
+    credentials: fixture.credentials,
+    artifactDirectory: directory,
+    timeoutMs: 1000,
+    onHandoff: async () => {},
+  });
+  const task = crypto.randomUUID();
+  const capability = module.bind(task, ["owner"]);
+  const opened = await capability.execute("browser_open", {
+    url: fixture.origin,
+    identity: "owner",
+  });
+  assert.equal(opened.status, "succeeded");
+  const page = context.pages()[0]!;
+  await page.setContent(html);
+  const observed = await capability.execute("browser_observe", { tab: opened.tab! });
+  assert.equal(observed.status, "succeeded");
+  return {
+    capability,
+    page,
+    module,
+    task,
+    tab: opened.tab!,
+    ref(name: string) {
+      const element = observed.observation!.elements.find((item) => item.name === name);
+      assert.ok(element, `Missing fixture control ${name}`);
+      return element.ref;
+    },
+    async close() {
+      await module.close();
+      await context.close();
+    },
+  };
+}
+
+test("batch fills independent grounded fields and submits with one final observation", async () => {
+  const s = await setup(
+    `<form onsubmit="event.preventDefault();document.querySelector('output').textContent=new FormData(this).get('first')+':'+new FormData(this).get('second')"><label>First<input name="first"></label><label>Second<input name="second"></label><button>Save</button></form><output></output>`,
+  );
+  try {
+    const result = await s.capability.execute("browser_batch", {
+      tab: s.tab,
+      actions: [
+        { type: "fill", target: s.ref("First"), text: "Ada" },
+        { type: "fill", target: s.ref("Second"), text: "Lovelace" },
+        { type: "click", target: s.ref("Save") },
+      ],
+    });
+    assert.equal(result.status, "succeeded", result.message);
+    assert.equal(await s.page.locator("output").textContent(), "Ada:Lovelace");
+    assert.equal(result.batch!.completed, 3);
+    assert.deepEqual(
+      result.batch!.steps.map(({ index, status }) => ({ index, status })),
+      [
+        { index: 0, status: "succeeded" },
+        { index: 1, status: "succeeded" },
+        { index: 2, status: "succeeded" },
+      ],
+    );
+    assert.equal(result.timing!.spans.filter((span) => span.stage === "observation").length, 1);
+    assert.match(result.observation!.text, /Ada:Lovelace/);
+  } finally {
+    await s.close();
+  }
+});
+
+test("batch can press a field after its own fill without accepting unrelated target changes", async () => {
+  const s = await setup(
+    `<label>Query<input onkeydown="if(event.key==='Enter')document.querySelector('output').textContent=this.value"></label><output></output>`,
+  );
+  try {
+    const result = await s.capability.execute("browser_batch", {
+      tab: s.tab,
+      actions: [
+        { type: "fill", target: s.ref("Query"), text: "invoice" },
+        { type: "press", target: s.ref("Query"), key: "Enter" },
+      ],
+    });
+    assert.equal(result.status, "succeeded", result.message);
+    assert.equal(await s.page.locator("output").textContent(), "invoice");
+    assert.equal(result.batch!.completed, 2);
+  } finally {
+    await s.close();
+  }
+});
+
+test("batch stops on same-URL replacement instead of filling a newly rendered element", async () => {
+  const s = await setup(
+    `<label>First<input oninput="document.querySelector('#second').outerHTML='<input id=second aria-label=Second>'"></label><input id="second" aria-label="Second"><button onclick="document.querySelector('output').textContent='submitted'">Save</button><output></output>`,
+  );
+  try {
+    const before = s.page.url();
+    const result = await s.capability.execute("browser_batch", {
+      tab: s.tab,
+      actions: [
+        { type: "fill", target: s.ref("First"), text: "changed" },
+        { type: "fill", target: s.ref("Second"), text: "must not arrive" },
+        { type: "click", target: s.ref("Save") },
+      ],
+    });
+    assert.equal(result.status, "failed", result.message);
+    assert.equal(s.page.url(), before);
+    assert.equal(await s.page.getByLabel("Second").inputValue(), "");
+    assert.equal(await s.page.locator("output").textContent(), "");
+    assert.deepEqual(
+      result.batch!.steps.map((step) => step.status),
+      ["succeeded", "failed", "not_run"],
+    );
+    assert.equal(result.batch!.completed, 1);
+    assert.equal(result.timing!.spans.filter((span) => span.stage === "observation").length, 1);
+  } finally {
+    await s.close();
+  }
+});
+
+test("batch preserves completed effects and never replays them after a later failure", async () => {
+  const s = await setup(
+    `<button onclick="document.querySelector('output').textContent=Number(document.querySelector('output').textContent)+1">Increment</button><button disabled>Blocked</button><button onclick="document.querySelector('output').textContent='unexpected'">Finish</button><output>0</output>`,
+  );
+  try {
+    const result = await s.capability.execute("browser_batch", {
+      tab: s.tab,
+      actions: [
+        { type: "click", target: s.ref("Increment") },
+        { type: "click", target: s.ref("Blocked") },
+        { type: "click", target: s.ref("Finish") },
+      ],
+    });
+    assert.equal(result.status, "failed", result.message);
+    assert.equal(await s.page.locator("output").textContent(), "1");
+    assert.deepEqual(
+      result.batch!.steps.map((step) => step.status),
+      ["succeeded", "failed", "not_run"],
+    );
+    assert.equal(result.batch!.completed, 1);
+  } finally {
+    await s.close();
+  }
+});
+
+test("batch stops after navigation and does not execute remaining old-page actions", async () => {
+  const s = await setup(`<a href="${fixture.origin}/help">Continue</a><button>Old action</button>`);
+  try {
+    const result = await s.capability.execute("browser_batch", {
+      tab: s.tab,
+      actions: [
+        { type: "click", target: s.ref("Continue") },
+        { type: "click", target: s.ref("Old action") },
+      ],
+    });
+    assert.equal(result.status, "failed", result.message);
+    assert.equal(s.page.url(), fixture.origin + "/help");
+    assert.deepEqual(
+      result.batch!.steps.map((step) => step.status),
+      ["succeeded", "not_run"],
+    );
+    assert.equal(result.batch!.completed, 1);
+    assert.match(result.observation!.text, /Invoice help/);
+  } finally {
+    await s.close();
+  }
+});
+
+for (const interruption of ["cancel", "takeover"] as const) {
+  test(`batch stops subsequent input after ${interruption} during dispatch`, async () => {
+    const s = await setup(
+      `<label>First<input oninput="window.interruptBatch()"></label><label>Second<input></label>`,
+    );
+    const controller = new AbortController();
+    let handoff: ReturnType<BrowserModule["takeover"]> | undefined;
+    let interrupted = false;
+    try {
+      await s.page.exposeFunction("interruptBatch", () => {
+        interrupted = true;
+        if (interruption === "cancel") controller.abort();
+        else handoff = s.module.takeover(s.task, s.tab, "Owner interrupted batch");
+      });
+      const result = await s.capability.execute(
+        "browser_batch",
+        {
+          tab: s.tab,
+          actions: [
+            { type: "fill", target: s.ref("First"), text: "dispatched" },
+            { type: "fill", target: s.ref("Second"), text: "must not arrive" },
+          ],
+        },
+        controller.signal,
+      );
+      if (handoff) await handoff;
+      // The interruption fires on an input event, so typing must have begun before it. Then the
+      // field holds only the keys typed before it: a non-empty prefix of the text, not all of it.
+      assert.equal(interrupted, true, "the interruption never fired during typing");
+      const typed = await s.page.getByLabel("First").inputValue();
+      assert.ok(
+        typed.length > 0 && "dispatched".startsWith(typed) && typed.length < "dispatched".length,
+        typed,
+      );
+      assert.equal(await s.page.getByLabel("Second").inputValue(), "");
+      assert.notEqual(result.status, "succeeded");
+      assert.equal(result.batch!.steps[1]!.status, "not_run");
+      assert.ok(["succeeded", "uncertain"].includes(result.batch!.steps[0]!.status));
+    } finally {
+      await s.close();
+    }
+  });
+}
+
+test("batch rejects an invalid later action before dispatching any earlier valid action", async () => {
+  const s = await setup(
+    `<button onclick="document.querySelector('output').textContent='changed'">Change</button><output>unchanged</output>`,
+  );
+  try {
+    const result = await s.capability.execute("browser_batch", {
+      tab: s.tab,
+      actions: [
+        { type: "click", target: s.ref("Change") },
+        { type: "visual_click", screenshot: "invalid-screenshot", x: 1, y: 1 },
+      ],
+    });
+    assert.equal(result.status, "failed");
+    assert.equal(await s.page.locator("output").textContent(), "unchanged");
+  } finally {
+    await s.close();
+  }
+});
+
+test("batch rejects another tab's grounded reference without touching either tab", async () => {
+  const s = await setup(`<label>Message<input></label>`);
+  try {
+    const opened = await s.capability.execute("browser_open", {
+      identity: "owner",
+      url: fixture.origin + "/controls",
+    });
+    assert.equal(opened.status, "succeeded");
+    const foreign = opened.observation!.elements.find((item) => item.name === "Message");
+    assert.ok(foreign);
+    const result = await s.capability.execute("browser_batch", {
+      tab: s.tab,
+      actions: [{ type: "fill", target: foreign.ref, text: "wrong tab" }],
+    });
+    assert.equal(result.status, "failed");
+    assert.equal(result.batch!.completed, 0);
+    assert.equal(result.batch!.steps[0]!.status, "failed");
+    assert.equal(await s.page.getByLabel("Message").inputValue(), "");
+    const other = s.page
+      .context()
+      .pages()
+      .find((page) => page !== s.page);
+    assert.ok(other);
+    assert.equal(await other.getByLabel("Message").inputValue(), "");
+  } finally {
+    await s.close();
+  }
+});
+
+test("batch fill does not authorize a reused field whose meaning changes during input", async () => {
+  const s = await setup(
+    `<input aria-label="Query" oninput="this.setAttribute('aria-label','Payment recipient')" onkeydown="if(event.key==='Enter')document.querySelector('output').textContent='submitted'"><output></output>`,
+  );
+  try {
+    const result = await s.capability.execute("browser_batch", {
+      tab: s.tab,
+      actions: [
+        { type: "fill", target: s.ref("Query"), text: "invoice" },
+        { type: "press", target: s.ref("Query"), key: "Enter" },
+      ],
+    });
+    assert.equal(result.status, "failed");
+    assert.equal(await s.page.getByLabel("Payment recipient").inputValue(), "invoice");
+    assert.equal(await s.page.locator("output").textContent(), "");
+    assert.deepEqual(
+      result.batch!.steps.map((step) => step.status),
+      ["succeeded", "failed"],
+    );
+  } finally {
+    await s.close();
+  }
+});
+
+test("batch stops after opening a popup even when its next original-page target remains valid", async () => {
+  const s = await setup(
+    `<a href="${fixture.origin}/help" target="_blank">Open help</a><button onclick="document.querySelector('output').textContent='unexpected'">Continue</button><output></output>`,
+  );
+  try {
+    const result = await s.capability.execute("browser_batch", {
+      tab: s.tab,
+      actions: [
+        { type: "click", target: s.ref("Open help") },
+        { type: "click", target: s.ref("Continue") },
+      ],
+    });
+    assert.ok(["failed", "uncertain"].includes(result.status), result.message);
+    assert.equal(await s.page.locator("output").textContent(), "");
+    assert.equal(s.page.context().pages().length, 2);
+    assert.ok(["succeeded", "uncertain"].includes(result.batch!.steps[0]!.status));
+    assert.equal(result.batch!.steps[1]!.status, "not_run");
+  } finally {
+    await s.close();
+  }
+});
+
+test("batch stops after a download instead of dispatching the next valid control", async () => {
+  const s = await setup(
+    `<a href="${fixture.origin}/batch-download">Download</a><button onclick="document.querySelector('output').textContent='unexpected'">Continue</button><output></output>`,
+  );
+  try {
+    await s.page.route("**/batch-download", (route) =>
+      route.fulfill({
+        status: 200,
+        headers: { "content-disposition": 'attachment; filename="batch.csv"' },
+        contentType: "text/csv",
+        body: "name,total\nfixture,42\n",
+      }),
+    );
+    const result = await s.capability.execute("browser_batch", {
+      tab: s.tab,
+      actions: [
+        { type: "click", target: s.ref("Download") },
+        { type: "click", target: s.ref("Continue") },
+      ],
+    });
+    assert.equal(await s.page.locator("output").textContent(), "", result.message);
+    assert.ok(["failed", "uncertain"].includes(result.status), result.message);
+    // A failed batch also keeps its failure evidence; the download is the artifact under test.
+    const downloads = result.artifacts?.filter((item) => item.name === "batch.csv") ?? [];
+    assert.equal(downloads.length, 1);
+    assert.equal(result.batch!.steps[1]!.status, "not_run");
+  } finally {
+    await s.close();
+  }
+});

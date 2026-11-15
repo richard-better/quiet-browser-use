@@ -1,0 +1,167 @@
+{
+  "source": "osunlp/Online-Mind2Web",
+  "drawn": "2026-09-24",
+  "rule": "Seeded shuffle (20260924) per level; 11 easy, 19 medium, 10 hard in proportion to the 300 tasks; one task per website host; skipped tasks that book or reserve for a named date.",
+  "tasks": [
+    {
+      "task_id": "bb518416a786fdb9b9bbf0c78515595e",
+      "level": "easy"
+    },
+    {
+      "task_id": "92160852a6bbbc165cee4e14ab0b1d59",
+      "level": "easy"
+    },
+    {
+      "task_id": "bb314cb80f0f8489135cbf59074d11e2",
+      "level": "easy"
+    },
+    {
+      "task_id": "005be9dd91c95669d6ddde9ae667125c",
+      "level": "easy"
+    },
+    {
+      "task_id": "bbbc243b4f18a7a897f0bc84e11d293f",
+      "level": "easy"
+    },
+    {
+      "task_id": "3f312ae3efc3c3e90ababe050dd4e7ae",
+      "level": "easy"
+    },
+    {
+      "task_id": "ade4c09ad3fdb1607209750924cd232f",
+      "level": "easy"
+    },
+    {
+      "task_id": "26810ed9c123a62992e3eed31db3c5ee",
+      "level": "easy"
+    },
+    {
+      "task_id": "c3307a70bb12ebf56cc9ec926b368f15",
+      "level": "easy"
+    },
+    {
+      "task_id": "a6f0434ce6aff5f9b03681241b03ad82",
+      "level": "easy"
+    },
+    {
+      "task_id": "cad62d2be0c53f08a416457486b3db23",
+      "level": "easy"
+    },
+    {
+      "task_id": "330cd04c773ac498f51afa4665461ec8",
+      "level": "medium"
+    },
+    {
+      "task_id": "255bf27c43fd3f9254d6b81a5f36d3a9",
+      "level": "medium"
+    },
+    {
+      "task_id": "7be8cd8dba885cddd9af5320f49bc41b",
+      "level": "medium"
+    },
+    {
+      "task_id": "b1ce968a361e1088ce8d2ade6c2c9af0",
+      "level": "medium"
+    },
+    {
+      "task_id": "be9e7dca1222714571ef3d7d59d2a41c",
+      "level": "medium"
+    },
+    {
+      "task_id": "b3a7da968de13bbdcaed12ffe4993df6",
+      "level": "medium"
+    },
+    {
+      "task_id": "ba2a469af584f16da93ce6a7430cf7e5",
+      "level": "medium"
+    },
+    {
+      "task_id": "47bfe8a7e0e4e7efc837287b407fbe90",
+      "level": "medium"
+    },
+    {
+      "task_id": "123e8c2fc453f55fadd1d0b9aaf94df4",
+      "level": "medium"
+    },
+    {
+      "task_id": "2218042362d8fae73756eb309848c2b2",
+      "level": "medium"
+    },
+    {
+      "task_id": "e7301bb694871429bf2eb36c3a72186c",
+      "level": "medium"
+    },
+    {
+      "task_id": "ce616721ce9aeda69890fbccb29677a6",
+      "level": "medium"
+    },
+    {
+      "task_id": "aafd1fddea1558466ac6133934d35156",
+      "level": "medium"
+    },
+    {
+      "task_id": "0a0fa834ce41b5297c6474293383759d",
+      "level": "medium"
+    },
+    {
+      "task_id": "a7a73c8fa75441fc76df9746c327bdd6",
+      "level": "medium"
+    },
+    {
+      "task_id": "b99c02965196d51e80ac7539e33f335b",
+      "level": "medium"
+    },
+    {
+      "task_id": "8ae510355d978424f490798f900bfa2c",
+      "level": "medium"
+    },
+    {
+      "task_id": "a8b9edd598561d2de901864d5f40fe67",
+      "level": "medium"
+    },
+    {
+      "task_id": "3ae28b3c440efe87dc700480b78ac608",
+      "level": "medium"
+    },
+    {
+      "task_id": "d4fb78b7e74508cd3b33f01cf9200997",
+      "level": "hard"
+    },
+    {
+      "task_id": "1223b07536a87e0170ff87cbbebd1d3c",
+      "level": "hard"
+    },
+    {
+      "task_id": "c577a14301a725e09ccd269a3e0b271e",
+      "level": "hard"
+    },
+    {
+      "task_id": "eb323dc584156d0eb3a2b90bb8c4b791",
+      "level": "hard"
+    },
+    {
+      "task_id": "d8e2a81fa621ce4737e5ea85671b630e",
+      "level": "hard"
+    },
+    {
+      "task_id": "8f2611047de227a2ca8bda13f6e2e5fb",
+      "level": "hard"
+    },
+    {
+      "task_id": "4464a8421f8bc8786524a499258dfad3",
+      "level": "hard"
+    },
+    {
+      "task_id": "a13e4231a3d6a7000c622c56448d97ba",
+      "level": "hard"
+    },
+    {
+      "task_id": "1c3b747ae12ccee895745f82e3f2ef8a",
+      "level": "hard"
+    },
+    {
+      "task_id": "6ebde509dca8f15c0fa1bd74f071e8d6",
+      "level": "hard"
+    }
+  ]
+}

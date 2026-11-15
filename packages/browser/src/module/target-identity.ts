@@ -1,0 +1,62 @@
+import { ariaElements } from "@quietlabs/browser-contract";
+import type { ElementHandle, Page } from "patchright";
+import { ariaSubtree, pageSnapshot } from "./observation/aria-observation";
+
+/**
+ * Live values such as a fare or loading state may change while a control keeps its meaning.
+ * Preserve the rest of the accessible name comparison so recycled controls remain detectable.
+ */
+export function sameObservedIdentity(
+  observed: { role: string; name: string },
+  current: { role: string; name: string },
+) {
+  return observed.role === current.role && stableName(observed.name) === stableName(current.name);
+}
+
+/**
+ * The role and name the observation would give the element now: its entry in a fresh snapshot of
+ * the page, read by the parser that read the observed one (an unnamed element is named by the
+ * text it contains). Playwright's own name for the element is not used: it leaves a generic
+ * element unnamed, where the observation shows its text. The snapshot is of the whole page, as
+ * one of a single element would leave only that element's refs resolvable. Null when the element
+ * is not in it.
+ */
+export async function currentObservedIdentity(page: Page, element: ElementHandle) {
+  const snapshot = await pageSnapshot(page);
+  const ref = await element.evaluate((node) => {
+    // SAFETY: Playwright's injected script stores `_ariaRef` on every element it names; it is read
+    // defensively and a missing value rejects the target.
+    return (node as { _ariaRef?: { ref?: string } })._ariaRef?.ref ?? null;
+  });
+  const subtree = ref === null ? undefined : ariaSubtree(snapshot, ref);
+  const current = subtree === undefined ? undefined : ariaElements(subtree)[0];
+  return current && current.ref === ref ? { role: current.role, name: current.name } : null;
+}
+
+function stableName(name: string) {
+  return name
+    .toLocaleLowerCase()
+    .replace(
+      /\b(?:selected|expanded|collapsed|checked|unchecked|active|current|loading(?:\s+results?)?|fetching(?:\s+results?)?)\b/g,
+      " ",
+    )
+    .replace(
+      /\b\d[\d,.]*\s*(?:passengers?|travellers?|travelers?|stops?|results?|flights?|options?|items?|adults?|children?|nights?|days?|weeks?|months?|years?|seats?|bags?|people|guests?)\b/g,
+      " ",
+    )
+    .replace(/\b(?:mon|tue|wed|thu|fri|sat|sun)(?:day)?\b/g, " ")
+    .replace(
+      /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)(?:[a-z]+)?\s+\d{1,2}(?:,?\s+\d{4})?\b/g,
+      " ",
+    )
+    .replace(/\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b/g, " ")
+    .replace(/\b\d{4}-\d{2}-\d{2}\b/g, " ")
+    .replace(
+      /(?:[$€£¥]\s*\d[\d,.]*(?:\s*(?:usd|eur|gbp|jpy|dollars?|euros?|pounds?|yen))?|\d[\d,.]*\s*(?:usd|eur|gbp|jpy|dollars?|euros?|pounds?|yen))/gi,
+      " ",
+    )
+    .replace(/\b\d+\s*(?:hours?|hrs?|h)\b(?:\s*\d+\s*(?:minutes?|mins?|m)\b)?/g, " ")
+    .replace(/\b\d+\s*(?:minutes?|mins?)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}

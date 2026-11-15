@@ -1,0 +1,24 @@
+{
+  "name": "@quietlabs/browser-contract",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./client": "./src/client.ts"
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@quietlabs/telemetry": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@quietlabs/tsconfig": "workspace:*",
+    "@types/bun": "^1.4.4",
+    "@types/node": "^24.19.2",
+    "@typescript/native": "npm:typescript@^7.0.2"
+  }
+}

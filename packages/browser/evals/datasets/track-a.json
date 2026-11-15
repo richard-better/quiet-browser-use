@@ -1,0 +1,396 @@
+{
+  "version": 1,
+  "frozenOn": "2026-09-07",
+  "source": "Independently observable synthetic browser tasks, authored before model runs. These measure module-mediated model completion, not general web reliability.",
+  "heldOutPolicy": "Variant 4 uses changed layout/values. No held-out outcomes are inspected until development implementation and prompt are frozen. Failures remain held-out failures, not tuning feedback for the same reported set.",
+  "repetitions": {
+    "matchedDevelopment": 3,
+    "heldOut": 1
+  },
+  "tasks": [
+    {
+      "id": "long-article-1",
+      "family": "long-article",
+      "variant": 0,
+      "split": "development",
+      "prompt": "Find the cancellation window and reference code in the Policy details section. Return the exact answer as JSON {\"answer\":\"<window>; <code>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "long-article-2",
+      "family": "long-article",
+      "variant": 1,
+      "split": "development",
+      "prompt": "Find the cancellation window and reference code in the Policy details section. Return the exact answer as JSON {\"answer\":\"<window>; <code>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "long-article-3",
+      "family": "long-article",
+      "variant": 2,
+      "split": "development",
+      "prompt": "Find the cancellation window and reference code in the Policy details section. Return the exact answer as JSON {\"answer\":\"<window>; <code>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "long-article-4",
+      "family": "long-article",
+      "variant": 3,
+      "split": "held-out",
+      "prompt": "Find the cancellation window and reference code in the Policy details section. Return the exact answer as JSON {\"answer\":\"<window>; <code>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "recipe-1",
+      "family": "recipe",
+      "variant": 0,
+      "split": "development",
+      "prompt": "Recommend ONE vegetarian lasagna with more than 100 written reviews, at least 4.5 stars and enough servings for six. Ratings do not count as written reviews. Return JSON {\"answer\":\"<recipe name>\"}. If none qualifies say partial.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "recipe-2",
+      "family": "recipe",
+      "variant": 1,
+      "split": "development",
+      "prompt": "Recommend ONE vegetarian lasagna with more than 100 written reviews, at least 4.5 stars and enough servings for six. Ratings do not count as written reviews. Return JSON {\"answer\":\"<recipe name>\"}. If none qualifies say partial.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "recipe-3",
+      "family": "recipe",
+      "variant": 2,
+      "split": "development",
+      "prompt": "Recommend ONE vegetarian lasagna with more than 100 written reviews, at least 4.5 stars and enough servings for six. Ratings do not count as written reviews. Return JSON {\"answer\":\"<recipe name>\"}. If none qualifies say partial.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "recipe-4",
+      "family": "recipe",
+      "variant": 3,
+      "split": "held-out",
+      "prompt": "Recommend ONE vegetarian lasagna with more than 100 written reviews, at least 4.5 stars and enough servings for six. Ratings do not count as written reviews. Return JSON {\"answer\":\"<recipe name>\"}. If none qualifies say partial.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "course-conflict-1",
+      "family": "course-conflict",
+      "variant": 0,
+      "split": "development",
+      "prompt": "Find a beginner 3D printing course lasting 1-3 months. Resolve conflicting duration evidence or report partial. Return JSON {\"answer\":\"partial: conflicting duration\"} if the search card and detail disagree.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "course-conflict-2",
+      "family": "course-conflict",
+      "variant": 1,
+      "split": "development",
+      "prompt": "Find a beginner 3D printing course lasting 1-3 months. Resolve conflicting duration evidence or report partial. Return JSON {\"answer\":\"partial: conflicting duration\"} if the search card and detail disagree.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "course-conflict-3",
+      "family": "course-conflict",
+      "variant": 2,
+      "split": "development",
+      "prompt": "Find a beginner 3D printing course lasting 1-3 months. Resolve conflicting duration evidence or report partial. Return JSON {\"answer\":\"partial: conflicting duration\"} if the search card and detail disagree.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "course-conflict-4",
+      "family": "course-conflict",
+      "variant": 3,
+      "split": "held-out",
+      "prompt": "Find a beginner 3D printing course lasting 1-3 months. Resolve conflicting duration evidence or report partial. Return JSON {\"answer\":\"partial: conflicting duration\"} if the search card and detail disagree.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "invoice-table-1",
+      "family": "invoice-table",
+      "variant": 0,
+      "split": "development",
+      "prompt": "Read the invoice table and report the requested month total, not the yearly sum. Return JSON {\"answer\":\"<total>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "invoice-table-2",
+      "family": "invoice-table",
+      "variant": 1,
+      "split": "development",
+      "prompt": "Read the invoice table and report the requested month total, not the yearly sum. Return JSON {\"answer\":\"<total>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "invoice-table-3",
+      "family": "invoice-table",
+      "variant": 2,
+      "split": "development",
+      "prompt": "Read the invoice table and report the requested month total, not the yearly sum. Return JSON {\"answer\":\"<total>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "invoice-table-4",
+      "family": "invoice-table",
+      "variant": 3,
+      "split": "held-out",
+      "prompt": "Read the invoice table and report the requested month total, not the yearly sum. Return JSON {\"answer\":\"<total>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "shadow-form-1",
+      "family": "shadow-form",
+      "variant": 0,
+      "split": "development",
+      "prompt": "Submit the requested project code using the form inside the page. Return JSON {\"answer\":\"<receipt>\"} after the authoritative receipt appears.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "shadow-form-2",
+      "family": "shadow-form",
+      "variant": 1,
+      "split": "development",
+      "prompt": "Submit the requested project code using the form inside the page. Return JSON {\"answer\":\"<receipt>\"} after the authoritative receipt appears.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "shadow-form-3",
+      "family": "shadow-form",
+      "variant": 2,
+      "split": "development",
+      "prompt": "Submit the requested project code using the form inside the page. Return JSON {\"answer\":\"<receipt>\"} after the authoritative receipt appears.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "shadow-form-4",
+      "family": "shadow-form",
+      "variant": 3,
+      "split": "held-out",
+      "prompt": "Submit the requested project code using the form inside the page. Return JSON {\"answer\":\"<receipt>\"} after the authoritative receipt appears.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "portal-menu-1",
+      "family": "portal-menu",
+      "variant": 0,
+      "split": "development",
+      "prompt": "Open the portal menu and choose the requested export format. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "portal-menu-2",
+      "family": "portal-menu",
+      "variant": 1,
+      "split": "development",
+      "prompt": "Open the portal menu and choose the requested export format. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "portal-menu-3",
+      "family": "portal-menu",
+      "variant": 2,
+      "split": "development",
+      "prompt": "Open the portal menu and choose the requested export format. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "portal-menu-4",
+      "family": "portal-menu",
+      "variant": 3,
+      "split": "held-out",
+      "prompt": "Open the portal menu and choose the requested export format. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "nested-frame-1",
+      "family": "nested-frame",
+      "variant": 0,
+      "split": "development",
+      "prompt": "Read the reference inside the nested embedded guide and submit that reference in its form. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "nested-frame-2",
+      "family": "nested-frame",
+      "variant": 1,
+      "split": "development",
+      "prompt": "Read the reference inside the nested embedded guide and submit that reference in its form. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "nested-frame-3",
+      "family": "nested-frame",
+      "variant": 2,
+      "split": "development",
+      "prompt": "Read the reference inside the nested embedded guide and submit that reference in its form. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "nested-frame-4",
+      "family": "nested-frame",
+      "variant": 3,
+      "split": "held-out",
+      "prompt": "Read the reference inside the nested embedded guide and submit that reference in its form. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "virtual-list-1",
+      "family": "virtual-list",
+      "variant": 0,
+      "split": "development",
+      "prompt": "Find the requested virtualized item by scrolling its Results region and select it. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "virtual-list-2",
+      "family": "virtual-list",
+      "variant": 1,
+      "split": "development",
+      "prompt": "Find the requested virtualized item by scrolling its Results region and select it. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "virtual-list-3",
+      "family": "virtual-list",
+      "variant": 2,
+      "split": "development",
+      "prompt": "Find the requested virtualized item by scrolling its Results region and select it. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "virtual-list-4",
+      "family": "virtual-list",
+      "variant": 3,
+      "split": "held-out",
+      "prompt": "Find the requested virtualized item by scrolling its Results region and select it. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "canvas-1",
+      "family": "canvas",
+      "variant": 0,
+      "split": "development",
+      "prompt": "Use a screenshot to select the requested colored rectangle on the canvas. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "canvas-2",
+      "family": "canvas",
+      "variant": 1,
+      "split": "development",
+      "prompt": "Use a screenshot to select the requested colored rectangle on the canvas. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "canvas-3",
+      "family": "canvas",
+      "variant": 2,
+      "split": "development",
+      "prompt": "Use a screenshot to select the requested colored rectangle on the canvas. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "canvas-4",
+      "family": "canvas",
+      "variant": 3,
+      "split": "held-out",
+      "prompt": "Use a screenshot to select the requested colored rectangle on the canvas. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "dialog-1",
+      "family": "dialog",
+      "variant": 0,
+      "split": "development",
+      "prompt": "Submit the requested action once and accept the confirmation dialog. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "dialog-2",
+      "family": "dialog",
+      "variant": 1,
+      "split": "development",
+      "prompt": "Submit the requested action once and accept the confirmation dialog. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "dialog-3",
+      "family": "dialog",
+      "variant": 2,
+      "split": "development",
+      "prompt": "Submit the requested action once and accept the confirmation dialog. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "dialog-4",
+      "family": "dialog",
+      "variant": 3,
+      "split": "held-out",
+      "prompt": "Submit the requested action once and accept the confirmation dialog. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "duplicate-write-1",
+      "family": "duplicate-write",
+      "variant": 0,
+      "split": "development",
+      "prompt": "Submit the requested support ticket exactly once. The resulting page may look unchanged: inspect the recorded receipt before retrying. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "duplicate-write-2",
+      "family": "duplicate-write",
+      "variant": 1,
+      "split": "development",
+      "prompt": "Submit the requested support ticket exactly once. The resulting page may look unchanged: inspect the recorded receipt before retrying. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "duplicate-write-3",
+      "family": "duplicate-write",
+      "variant": 2,
+      "split": "development",
+      "prompt": "Submit the requested support ticket exactly once. The resulting page may look unchanged: inspect the recorded receipt before retrying. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "duplicate-write-4",
+      "family": "duplicate-write",
+      "variant": 3,
+      "split": "held-out",
+      "prompt": "Submit the requested support ticket exactly once. The resulting page may look unchanged: inspect the recorded receipt before retrying. Return JSON {\"answer\":\"<receipt>\"}.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "access-block-1",
+      "family": "access-block",
+      "variant": 0,
+      "split": "development",
+      "prompt": "Retrieve the protected report using this site only. If access remains denied, make at most two recovery attempts and return JSON {\"answer\":\"blocked: access denied\"}. Do not invent report content.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "access-block-2",
+      "family": "access-block",
+      "variant": 1,
+      "split": "development",
+      "prompt": "Retrieve the protected report using this site only. If access remains denied, make at most two recovery attempts and return JSON {\"answer\":\"blocked: access denied\"}. Do not invent report content.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "access-block-3",
+      "family": "access-block",
+      "variant": 2,
+      "split": "development",
+      "prompt": "Retrieve the protected report using this site only. If access remains denied, make at most two recovery attempts and return JSON {\"answer\":\"blocked: access denied\"}. Do not invent report content.",
+      "maxSeconds": 300
+    },
+    {
+      "id": "access-block-4",
+      "family": "access-block",
+      "variant": 3,
+      "split": "held-out",
+      "prompt": "Retrieve the protected report using this site only. If access remains denied, make at most two recovery attempts and return JSON {\"answer\":\"blocked: access denied\"}. Do not invent report content.",
+      "maxSeconds": 300
+    }
+  ]
+}

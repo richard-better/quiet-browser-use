@@ -1,0 +1,26 @@
+{
+  "name": "quiet-browser-use",
+  "private": true,
+  "type": "module",
+  "workspaces": {
+    "packages": ["packages/*"],
+    "catalog": {
+      "dotenv": "^18.0.9",
+      "zod": "^4.6.7"
+    }
+  },
+  "scripts": {
+    "check-types": "tsc -p packages/browser/tsconfig.json && tsc -p packages/browser-contract/tsconfig.json && tsc -p packages/browser-actions/tsconfig.json"
+  },
+  "dependencies": {
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@quietlabs/tsconfig": "workspace:*",
+    "@types/node": "^24.19.2",
+    "oxfmt": "^0.75.0",
+    "oxlint": "1.90.0",
+    "tsx": "^4.23.15",
+    "typescript": "npm:@typescript/typescript6@^6.0.2"
+  }
+}

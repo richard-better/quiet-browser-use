@@ -1,0 +1,32 @@
+{
+  "name": "@quietlabs/browser-actions",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./evals/models": "./evals/models.ts",
+    "./evals/fast-loop": "./evals/fast-loop/index.ts"
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "test": "node --import tsx --test 'src/**/*.test.ts' 'evals/**/*.test.ts'",
+    "test:file": "node --import tsx --test"
+  },
+  "dependencies": {
+    "@quietlabs/browser-contract": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@ai-sdk/anthropic": "4.0.95",
+    "@ai-sdk/google": "4.0.110",
+    "@ai-sdk/openai": "4.0.107",
+    "@ai-sdk/openai-compatible": "3.0.83",
+    "@quietlabs/development-support": "workspace:*",
+    "@quietlabs/tsconfig": "workspace:*",
+    "@types/node": "^24.19.2",
+    "@typescript/native": "npm:typescript@^7.0.2",
+    "ai": "7.0.161",
+    "tsx": "^4.23.15"
+  }
+}

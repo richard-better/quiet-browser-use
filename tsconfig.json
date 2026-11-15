@@ -1,0 +1,3 @@
+{
+  "extends": "@quietlabs/tsconfig/tsconfig.base.json"
+}

@@ -1,0 +1,247 @@
+/**
+ * A `BrowserSession` over a `BrowserCapability`: a helper drives the product's browser service
+ * rather than a Chrome of its own, so identities, account profiles, owner control, secret
+ * redaction and egress all apply as they do to every other browser tool. The browser service
+ * observes with the AI aria snapshot the browser loop was measured on; its refs carry a per-page tag
+ * (`k3:e12`).
+ */
+import type {
+  BrowserAction as CapabilityBrowserAction,
+  BrowserCapability,
+  BrowserIdentity,
+  BrowserInput,
+  BrowserObservation,
+  BrowserResult,
+  BrowserTab,
+} from "@quietlabs/browser-contract";
+import { browserDetailsOf, type BrowserDetails } from "@quietlabs/browser-contract";
+import type { ActResult, BrowserAction, BrowserSession, Snapshot } from "./actions";
+
+/** The longest plain wait, in seconds; waiting for text is bounded by the browser service. */
+const LONGEST_WAIT = 5;
+const SCROLL_PIXELS = 800;
+
+export async function openCapabilitySession(options: {
+  capability: BrowserCapability;
+  /** Where to open a tab of the session's own, or `tab` to carry on in a tab already open. */
+  start: { url: string } | { tab: string };
+  identity?: BrowserIdentity;
+  signal?: AbortSignal;
+}): Promise<BrowserSession & { tab(): string; latest(): Snapshot | undefined }> {
+  const { capability, signal } = options;
+  let tab = "";
+  let tabs: BrowserTab[] = [];
+  let latest: Snapshot | undefined;
+
+  const call = (name: Parameters<BrowserCapability["execute"]>[0], input: BrowserInput) =>
+    capability.execute(name, input, signal);
+
+  /**
+   * The task's own tabs: the one it opened and the pop-ups opened from those. Other tabs of the
+   * conversation, such as another task's running alongside, are never listed or switched to.
+   */
+  const own = new Set<string>();
+  const ownTabs = (listed: BrowserTab[] | undefined) => {
+    if (!listed) return tabs;
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const entry of listed)
+        if (!own.has(entry.id) && entry.opener !== undefined && own.has(entry.opener)) {
+          own.add(entry.id);
+          grew = true;
+        }
+    }
+    return listed.filter((entry) => own.has(entry.id));
+  };
+
+  const toSnapshot = async (observation: BrowserObservation, part = 0): Promise<Snapshot> => {
+    tabs = ownTabs((await call("browser_tabs", {})).tabs);
+    // A long snapshot comes in parts; the model reads a later one or finds text in all of them.
+    const shown = part ? `[Part ${part} of the page]\n` : "";
+    const more =
+      observation.nextPage !== undefined
+        ? `\n[The page continues in part ${observation.nextPage}. Read that part, or find text in the rest.]`
+        : "";
+    latest = {
+      url: observation.url,
+      title: observation.title,
+      tabs: tabs.map((entry, index) => ({
+        index,
+        url: entry.url,
+        title: entry.title,
+        active: entry.id === tab,
+      })),
+      text: shown + observation.text + more,
+      full: observation.text,
+      failedRequests: observation.failedRequests,
+    };
+    return latest;
+  };
+
+  const observe = async (part = 0) => {
+    const result = await call("browser_observe", part ? { tab, page: part } : { tab });
+    if (!result.observation) throw new Error(result.message ?? "The page could not be read.");
+    return toSnapshot(result.observation, part);
+  };
+
+  /** The result of an action, as the model reads it: whether it worked and the page after it. */
+  const settled = async (result: BrowserResult): Promise<ActResult> => {
+    if (result.tab) tab = result.tab;
+    const ok = result.status === "succeeded";
+    // A failed or uncertain action's observation was taken when it stopped, often before the
+    // page it started had rendered; read the page afresh, as the browser service asks before any
+    // further input, so the model sees what is there now.
+    const snapshot =
+      ok && result.observation ? await toSnapshot(result.observation) : await observe();
+    const browser = { ...startBrowser, ...browserDetailsOf(result) };
+    startBrowser = undefined;
+    return {
+      ok,
+      recovery:
+        result.status === "failed" && result.failureCode === "stale_target" ? "observe" : undefined,
+      message: ok ? undefined : (result.message ?? result.status),
+      snapshot,
+      browser: Object.keys(browser).length ? browser : undefined,
+    };
+  };
+
+  const act = (action: CapabilityBrowserAction) => call("browser_act", { tab, action });
+
+  // The page a task opens is a step of its own: its screenshot goes with the first action's result.
+  let startBrowser: BrowserDetails | undefined;
+  if ("tab" in options.start) {
+    // A tab handed over keeps its page, sign-ins and form state; it is read afresh before use.
+    tab = options.start.tab;
+    own.add(tab);
+    await observe();
+  } else {
+    // A task drives a tab of its own, so tasks running side by side never share one.
+    const opened = await call("browser_open", {
+      url: options.start.url,
+      identity: options.identity ?? "temporary",
+      newTab: true,
+    });
+    if (!opened.tab) throw new Error(opened.message ?? "The start page could not be opened.");
+    tab = opened.tab;
+    own.add(tab);
+    if (opened.observation) await toSnapshot(opened.observation);
+    startBrowser = browserDetailsOf(opened);
+  }
+
+  /** Why the session can no longer drive its tab, when someone else now holds it. */
+  const lostControl = async () => {
+    const listed = await call("browser_tabs", {}).catch(() => undefined);
+    tabs = ownTabs(listed?.tabs);
+    const current = tabs.find((entry) => entry.id === tab);
+    return current && current.control !== "agent"
+      ? `The owner controls tab ${tab} now, so the task stops here.`
+      : undefined;
+  };
+
+  const perform = async (action: BrowserAction): Promise<ActResult> => {
+    switch (action.type) {
+      case "navigate":
+        return settled(await act({ type: "navigate", url: action.url }));
+      case "back":
+        return settled(await act({ type: "back" }));
+      case "click":
+        return settled(await act({ type: "click", target: action.ref }));
+      case "hover":
+        return settled(await act({ type: "hover", target: action.ref }));
+      case "type":
+        return settled(
+          action.submit
+            ? await call("browser_batch", {
+                tab,
+                actions: [
+                  { type: "fill", target: action.ref, text: action.text },
+                  { type: "press", target: action.ref, key: "Enter" },
+                ],
+              })
+            : await act({ type: "fill", target: action.ref, text: action.text }),
+        );
+      case "select":
+        return settled(await act({ type: "select", target: action.ref, values: action.values }));
+      case "check": {
+        // The browser service clicks; a box already in the wanted state is left alone.
+        const line = latest?.text
+          .split("\n")
+          .find((entry) => entry.includes(`[ref=${action.ref}]`));
+        if (line && line.includes("[checked]") === action.checked && latest)
+          return { ok: true, snapshot: latest };
+        return settled(await act({ type: "click", target: action.ref }));
+      }
+      case "press":
+        return settled(await act({ type: "press", key: action.key }));
+      case "scroll":
+        return settled(
+          await act({ type: "scroll", direction: action.direction, pixels: SCROLL_PIXELS }),
+        );
+      case "wait":
+        if (action.text) return settled(await act({ type: "wait", text: action.text }));
+        await new Promise((resolve) =>
+          setTimeout(resolve, Math.min(action.seconds ?? 2, LONGEST_WAIT) * 1000),
+        );
+        return { ok: true, snapshot: await observe() };
+      case "handoff": {
+        // The owner holds the tab from here, so there is no page to read until it comes back; the
+        // snapshot is the page the reason describes.
+        const result = await call("browser_handoff", { tab, reason: action.reason });
+        if (result.status !== "needs_owner") return settled(result);
+        return {
+          ok: false,
+          message: result.message ?? "Owner control was requested.",
+          snapshot: latest ?? (await observe()),
+          browser: browserDetailsOf(result),
+        };
+      }
+      case "tab": {
+        const chosen = tabs[action.index];
+        if (!chosen)
+          return {
+            ok: false,
+            message: `There is no tab ${action.index}.`,
+            snapshot: latest ?? (await observe()),
+          };
+        tab = chosen.id;
+        return { ok: true, snapshot: await observe() };
+      }
+    }
+  };
+
+  return {
+    tab: () => tab,
+    latest: () => latest,
+    snapshot: (part) => observe(part),
+    async act(action: BrowserAction): Promise<ActResult> {
+      try {
+        const result = await perform(action);
+        const ended = result.ok ? undefined : await lostControl();
+        return ended ? { ...result, ended } : result;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const ended = await lostControl();
+        if (ended && latest) return { ok: false, message, snapshot: latest, ended };
+        // The browser service refuses further input after an action it could not confirm until the
+        // page is read again; reading it here lets the next step go ahead instead of failing too.
+        const snapshot = await observe().catch(() => latest);
+        if (!snapshot) throw error;
+        return { ok: false, message, snapshot };
+      }
+    },
+    async find(text) {
+      const result = await call("browser_observe", { tab, search: text });
+      return {
+        text: result.observation?.text || result.message || `No line contains "${text}".`,
+        url: result.observation?.url,
+      };
+    },
+    async screenshot() {
+      const result = await call("browser_observe", { tab, screenshot: true });
+      const data = result.observation?.screenshot?.data;
+      return data ? Buffer.from(data, "base64") : Buffer.alloc(0);
+    },
+    // The tab belongs to the conversation's browser; the main model may carry on in it.
+    async close() {},
+  };
+}

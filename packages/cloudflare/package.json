@@ -1,0 +1,27 @@
+{
+  "name": "@quietlabs/cloudflare",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./container": "./src/container.ts",
+    "./fetch": "./src/fetch.ts",
+    "./sql": "./src/sql.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@quietlabs/sql": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@quietlabs/tsconfig": "workspace:*",
+    "@types/bun": "^1.4.4",
+    "@typescript/native": "npm:typescript@^7.0.2",
+    "miniflare": "5.20261102.0-beta"
+  }
+}

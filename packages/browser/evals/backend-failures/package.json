@@ -1,0 +1,17 @@
+{
+  "private": true,
+  "description": "Eval-only dependency declarations; executed through the browser workspace",
+  "type": "module",
+  "scripts": {
+    "test:file": "node --import tsx --test --test-concurrency=1"
+  },
+  "devDependencies": {
+    "@quietlabs/browser-actions": "workspace:*",
+    "@quietlabs/browser-contract": "workspace:*",
+    "@quietlabs/development-support": "workspace:*",
+    "@quietlabs/evals": "workspace:*",
+    "ai": "7.0.161",
+    "tsx": "^4.23.15",
+    "zod": "catalog:"
+  }
+}

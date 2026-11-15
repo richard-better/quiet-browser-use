@@ -1,0 +1,233 @@
+import { z } from "zod";
+import { browserIdentitySchema } from "./identity";
+import { procedureToolSchema } from "./procedure";
+import type { BrowserResult } from "./result";
+
+const handle = z.string().min(1).max(200);
+const text = z.string().max(100_000);
+const point = z
+  .object({ x: z.number().finite().nonnegative(), y: z.number().finite().nonnegative() })
+  .strict();
+export const browserBatchActionSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("navigate"), url: z.url() }).strict(),
+  z.object({ type: z.enum(["back", "forward", "reload"]) }).strict(),
+  z.object({ type: z.literal("click"), target: handle }).strict(),
+  z.object({ type: z.literal("fill"), target: handle, text }).strict(),
+  z
+    .object({ type: z.literal("select"), target: handle, values: z.array(text).min(1).max(100) })
+    .strict(),
+  z.object({ type: z.literal("hover"), target: handle }).strict(),
+  // Without a target the key goes to whatever has focus.
+  z
+    .object({ type: z.literal("press"), target: handle.optional(), key: z.string().min(1).max(80) })
+    .strict(),
+  z.object({ type: z.literal("upload"), target: handle, artifact: handle }).strict(),
+  z
+    .object({
+      type: z.literal("scroll"),
+      direction: z.enum(["up", "down"]),
+      pixels: z.number().int().min(1).max(5000).default(600),
+      target: handle.optional(),
+    })
+    .strict(),
+  z.object({ type: z.literal("wait"), text: z.string().min(1).max(1000) }).strict(),
+]);
+export const browserActionSchema = z.discriminatedUnion("type", [
+  ...browserBatchActionSchema.options,
+  z
+    .object({
+      type: z.literal("visual_click"),
+      screenshot: handle,
+      x: z.number().finite().nonnegative(),
+      y: z.number().finite().nonnegative(),
+    })
+    .strict(),
+  z.object({ type: z.literal("visual_drag"), screenshot: handle, from: point, to: point }).strict(),
+  z
+    .object({
+      type: z.literal("dialog"),
+      dialog: handle,
+      accept: z.boolean(),
+      promptText: text.optional(),
+    })
+    .strict(),
+]);
+export type BrowserAction = z.infer<typeof browserActionSchema>;
+export const browserTools = {
+  browser_procedure: {
+    description:
+      "Look up site/account-scoped navigation hints, or record this task's successful grounded steps after a verified file download. Hints never grant authority; use fresh observations and verify the exact requested account/file on every reuse.",
+    schema: procedureToolSchema,
+  },
+  browser_open: {
+    description:
+      "Open a page as temporary or agent; runs are not given the owner identity. The agent identity keeps persistent profiles per exact site origin: omitting account uses its default profile; opening with an account uses a separate profile. Site-persisted logins survive conversations and host restarts subject to the site's expiry and storage behavior; a retained login does not verify the requested account. Temporary uses a disposable task context and cannot select an account. A page already open in this conversation's browser under the same identity and account continues in its tab, keeping its scroll position; newTab:true opens a separate tab only when the owner or task needs two copies.",
+    schema: z
+      .object({
+        url: z.url(),
+        identity: browserIdentitySchema.default("temporary"),
+        account: handle.optional(),
+        newTab: z.boolean().default(false),
+      })
+      .strict(),
+  },
+  browser_tabs: {
+    description:
+      "List this task's tabs, including its popups, and completed downloads. The active tab is the one most recently opened or used.",
+    schema: z.object({}).strict(),
+  },
+  browser_observe: {
+    description:
+      "Read the page as an accessibility snapshot: roles, names, values and text, with refs such as [ref=e12] (or f3e12 inside a frame) that browser_act and browser_batch target. The snapshot covers the whole page, frames included; a long one continues on nextPage. It is in document order and leaves out empty elements, so an element laid out in a column that reading order would misplace, such as times under a day with an empty day before it, carries [column=3/7 \"Wed\"]: its column and that column's header. search returns the lines containing some text, target reads one element's subtree, full:true recovers text suppressed as unchanged, baseline requests an explicit change summary or resyncRequired, and screenshot:true returns the exact task viewport for grounded visual actions. A ref works in its tab until the page loads a new document or a handoff; several refs of one snapshot can be used in turn. Inspect effects before retrying writes, stop on authoritative completion, and report persistent blocks after at most two recovery attempts.",
+    schema: z
+      .object({
+        tab: handle,
+        page: z.number().int().nonnegative().max(10000).default(0),
+        full: z.boolean().default(false),
+        target: handle.optional(),
+        search: z.string().trim().min(1).max(1000).optional(),
+        baseline: handle.optional(),
+        screenshot: z.boolean().default(false),
+      })
+      .strict(),
+  },
+  browser_act: {
+    description:
+      "Perform one grounded action and return fresh state. Action types: navigate, back, forward, reload, click(target), fill(target,text), select(target,values), hover(target), press(key) to the focused element or press(target,key), upload(target,artifact), scroll, wait(text), visual_click(screenshot,x,y), visual_drag(screenshot,from,to), dialog(dialog,accept,promptText). An element not usable within 2 s fails with what blocked it. Visual coordinates require the current screenshot id and CSS viewport pixels. Use scroll target for a nested scrolling element; dialog requires its observed id. Never retry an uncertain mutation without checking its effects; a succeeded action is not proof that the whole task is complete. Support every material task constraint with observed evidence, distinguish written reviews from ratings, and report unresolved source conflicts as partial.",
+    schema: z.object({ tab: handle, action: browserActionSchema }).strict(),
+  },
+  browser_batch: {
+    description:
+      "Run 1-20 already-known grounded actions sequentially in one tab, with one fresh observation at the end. Prefer this for filling known fields and a final submit instead of separate browser_act calls. Use references from the latest observation; each target is revalidated before input. Stops on failure, uncertainty, navigation, popup, dialog, download, cancellation or owner takeover; later steps are not_run. Read the indexed batch receipt before continuing: completed steps are not rolled back and must not be replayed blindly. Stop the sequence where new information needs judgment. Visual and dialog actions require browser_act. The batch has a 60-second dispatch budget; an in-flight operation may finish after cancellation. A succeeded batch still needs evidence of the requested outcome.",
+    schema: z
+      .object({ tab: handle, actions: z.array(browserBatchActionSchema).min(1).max(20) })
+      .strict(),
+  },
+  browser_run: {
+    description:
+      "Run isolated JavaScript against this tab using await browser.observe(options), browser.act(action), and browser.batch(actions). Each returns a BrowserResult; observe also sets text and elements on it, never suppressing unchanged text; screenshots include metadata with empty data in code, while the outer observation retains the image. Use loops and data processing locally; batch known actions to avoid per-action observations. Return concise JSON. Successful code returns selected output and receipts by default; includeObservation:true also shows the final page. Failures retain recovery state. The JSON object state persists for this task and tab; local variables do not. No Node.js, filesystem, network, raw driver, or extra model is exposed. Await calls sequentially. Maximum 20 actions and 40 reads per run, with a 60-second dispatch budget. A failed or uncertain browser call stops further calls even if code catches the error. Inspect code.calls and batch receipts before recovery; effects are never rolled back.",
+    schema: z
+      .object({
+        tab: handle,
+        code: z.string().min(1).max(16_000),
+        includeObservation: z.boolean().default(false),
+      })
+      .strict(),
+  },
+  browser_accounts: {
+    description:
+      "List saved logins for this tab's site and identity, each with its access: ask (signing in always prompts the owner), review (the approval reviewer decides) or always (no prompt). nearbyAccounts are saved for another address of this site and cannot fill here; tell the owner they can add this address to that login. Passwords are never returned.",
+    schema: z.object({ tab: handle }).strict(),
+  },
+  browser_authenticate: {
+    description:
+      "Sign in with a saved login. This is how to ask: a login with ask access prompts the owner, so call it rather than asking in chat. If account is omitted, the sole available account is selected; multiple accounts require selection. Filling alone is not verified authentication.",
+    schema: z.object({ tab: handle, account: handle.optional() }).strict(),
+  },
+  // Runtime-only steps of a sign-in: `browser_manage` never reaches them, so the model cannot fill
+  // without the approval that resolves a target. See `.plans/2026-11-06-login-access-levels/`.
+  browser_login_target: {
+    description: "Resolve the exact login a sign-in on this tab would use.",
+    schema: z.object({ tab: handle, account: handle.optional() }).strict(),
+  },
+  browser_fill_login: {
+    description: "Fill the approved login target on this tab.",
+    schema: z
+      .object({
+        tab: handle,
+        target: z
+          .object({ account: handle, origin: z.url(), revision: z.string().min(1).max(256) })
+          .strict(),
+      })
+      .strict(),
+  },
+  browser_handoff: {
+    description:
+      "Stop agent control and request owner help with this tab. Observe the tab first: reason is shown to the owner and must describe what the page shows now and what they must do, such as a CAPTCHA checkbox or a sign-in form. Never hand over a page you have not looked at, and never open a copy of a page to hand over.",
+    schema: z.object({ tab: handle, reason: z.string().min(1).max(1000) }).strict(),
+  },
+  browser_reclaim: {
+    description:
+      "Take back a tab the owner controls, whether they used it or not, and return its current page. Use it when you need the tab instead of asking the owner to return control or opening another copy. Tabs in the owner's own Chrome cannot be taken back.",
+    schema: z.object({ tab: handle }).strict(),
+  },
+  browser_release: {
+    description: "Finish using a tab. Close it or retain it as a deliverable for the owner.",
+    schema: z
+      .object({ tab: handle, disposition: z.enum(["close", "deliverable"]).default("close") })
+      .strict(),
+  },
+};
+export type BrowserToolName = keyof typeof browserTools;
+const browserManageSchema = z.discriminatedUnion("operation", [
+  browserTools.browser_open.schema.extend({ operation: z.literal("open") }),
+  browserTools.browser_tabs.schema.extend({ operation: z.literal("tabs") }),
+  browserTools.browser_accounts.schema.extend({ operation: z.literal("accounts") }),
+  browserTools.browser_authenticate.schema.extend({ operation: z.literal("authenticate") }),
+  browserTools.browser_handoff.schema.extend({ operation: z.literal("handoff") }),
+  browserTools.browser_reclaim.schema.extend({ operation: z.literal("reclaim") }),
+  browserTools.browser_release.schema.extend({ operation: z.literal("release") }),
+  z.object({ operation: z.literal("procedure"), input: procedureToolSchema }).strict(),
+]);
+export const browserModelTools = {
+  browser_run: {
+    schema: browserTools.browser_run.schema,
+    description:
+      "Run isolated async JavaScript on the selected tab. Use page locators, page.waitForTimeout(ms) up to 10000, or browser.observe/act/batch; an unsupported member fails naming its alternative. Return selected JSON. state persists per task/tab. Await calls sequentially; no raw evaluate, filesystem, network or extra model. Inspect receipts before retrying. includeObservation:true returns the final page. Limits: 20 actions, 40 reads, 60-second dispatch budget.",
+  },
+  browser_observe: {
+    schema: browserTools.browser_observe.schema,
+    description:
+      'Read page text and grounded refs. Use search, target or page for focused reads; full:true recovers suppressed text, baseline requests changes. screenshot:true returns a grounded image. [column=3/7 "Wed"] gives an element\'s layout column where reading order would misplace it. Refs expire after actions, navigation or handoff.',
+  },
+  browser_manage: {
+    schema: z
+      .object({
+        operation: z.enum([
+          "open",
+          "tabs",
+          "accounts",
+          "authenticate",
+          "handoff",
+          "reclaim",
+          "release",
+          "procedure",
+        ]),
+        url: z.url().optional(),
+        identity: browserIdentitySchema.optional(),
+        account: handle.optional(),
+        newTab: z.boolean().optional(),
+        tab: handle.optional(),
+        reason: z.string().min(1).max(1000).optional(),
+        disposition: z.enum(["close", "deliverable"]).optional(),
+        input: procedureToolSchema.optional(),
+      })
+      .strict(),
+    description:
+      "Manage tabs/accounts; procedure takes nested input. Agent profiles persist per origin; runs use temporary or agent, not owner; omitted account uses the default, a selected account its own. Stored logins may expire and do not verify the requested account. Temporary is task-scoped and cannot select accounts. Choose an authorized identity/account. Reuse listed tabs; open reuses a tab, newTab:true makes a copy. Handoff an observed tab with the page state and needed action; reclaim without asking or opening a copy. Owner Chrome tabs cannot be reclaimed. Release closes or retains a deliverable. Procedures are hints, never authority.",
+  },
+};
+export type BrowserModelCall = { name: BrowserToolName; input: BrowserInput };
+export function resolveBrowserModelCall(name: string, input: BrowserInput): BrowserModelCall {
+  if (name === "browser_run" || name === "browser_observe")
+    return { name, input: browserModelTools[name].schema.parse(input) };
+  if (name !== "browser_manage") throw new Error("Unknown browser model tool.");
+  const parsed = browserManageSchema.parse(input);
+  if (parsed.operation === "procedure") return { name: "browser_procedure", input: parsed.input };
+  const { operation, ...parameters } = parsed;
+  const names = {
+    open: "browser_open",
+    tabs: "browser_tabs",
+    accounts: "browser_accounts",
+    authenticate: "browser_authenticate",
+    handoff: "browser_handoff",
+    reclaim: "browser_reclaim",
+    release: "browser_release",
+  } as const;
+  return { name: names[operation], input: parameters };
+}
+export type BrowserObserveOptions = z.infer<typeof browserTools.browser_observe.schema>;
+export type BrowserInput = z.infer<ReturnType<typeof z.json>>;
+export type BrowserCapability = {
+  execute(name: BrowserToolName, input: BrowserInput, signal?: AbortSignal): Promise<BrowserResult>;
+};
