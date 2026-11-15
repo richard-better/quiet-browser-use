@@ -129,3 +129,29 @@ reference the button's `onclick` holds, and the fixture cannot tell; requiring t
 message would instead grade how each arm reports dialogs. browser-use and browser-use-pi can also
 deliver a REPL value with `finish_from_repl` / `finish_from_js` without it ever reaching the
 model, which this rule grades `unverified` even when the agent's code read it from the page.
+
+## Results
+
+Both batches: all 12 families, 10 repetitions per family and arm, development variants,
+gpt-6.1-sol at medium effort, interleaved arms.
+
+| Batch (2026-11-15)            | Quiet          | browser-use   | browser-use-pi |
+| ----------------------------- | -------------- | ------------- | -------------- |
+| Baseline (`16-07-10`)         | 108/120 (90%)  | 115/120 (96%) | 115/120 (96%)  |
+| After rounds 1-3 (`18-08-07`) | 120/120 (100%) | 118/120 (98%) | 108/120 (90%)  |
+
+After rounds 1-3, Quiet's median run took 13.3 s and $0.011, against 17.8 s and $0.024 for
+browser-use and 16.0 s and $0.020 for browser-use-pi.
+
+What the numbers do and do not show:
+
+- Every competitor failure but two was the answer-format slip Quiet made before round 1
+  (`"Receipt: DONE-910. Recorded submissions: 1."` for `"DONE-910"`): the action was right.
+  Quiet's success lead therefore rests mostly on one prompt rule. Its cost and time leads are
+  measured differences.
+- browser-use-pi's two crashes were its own profile cleanup racing Chrome's shutdown
+  (`ENOTEMPTY` on `rmdir .../Default`) at a load average over 100; the harness lost any answer
+  it had.
+- The suite is saturated: all three arms pass every family but canvas-for-Quiet (now fixed) and
+  answer formatting. It was also written by us, around failures Quiet had. Beating competitors
+  here does not establish beating them in general; that needs tasks we did not write.
