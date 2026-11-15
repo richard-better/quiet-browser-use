@@ -32,6 +32,11 @@ export type ArmResult = {
   error?: string;
   /** Model turns the agent counted. */
   steps?: number;
+  /**
+   * What went wrong after the agent had its result, such as a failure to close its browser. A
+   * warning never changes the run's outcome.
+   */
+  warnings?: string[];
 };
 
 export interface Arm {

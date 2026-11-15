@@ -283,6 +283,7 @@ try {
       ...(result.status ? { status: result.status } : {}),
       ...(result.error ? { error: result.error } : {}),
       ...(result.steps !== undefined ? { steps: result.steps } : {}),
+      ...(result.warnings ? { warnings: result.warnings } : {}),
       model: {
         calls: summary.calls,
         usd: summary.usd,
@@ -315,6 +316,7 @@ try {
         calls: summary.calls,
         usd: Math.round(summary.usd * 10_000) / 10_000,
         spentUsd: Math.round(meter.spent * 10_000) / 10_000,
+        ...(result.warnings ? { warnings: result.warnings.length } : {}),
       }),
     );
   }

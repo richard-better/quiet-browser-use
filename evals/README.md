@@ -67,6 +67,10 @@ The competitors run as their own processes with a scrubbed environment: their ow
 temporary directory, no credentials but their proxy token, telemetry and update checks off.
 The runner stops a process group, and anything else whose command line names the run's
 directory, by PID once the run ends or overruns its time limit by a minute.
+browser-use-pi's driver writes the agent's result before it closes the agent, and a failure to
+close (0.1.0's profile cleanup can fail with `ENOTEMPTY` while Chrome is still exiting) is a
+warning in `run.json`, not a crash, so cleanup cannot erase a finished answer. browser-use closes
+its browser inside its own run and ignores errors removing its profile.
 
 Chromium: Chrome for Testing waits on the macOS login keychain ("Chrome Safe Storage") before
 its default profile loads any page, unless it is started with `--use-mock-keychain`. Patchright

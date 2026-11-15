@@ -16,6 +16,8 @@ export type RunRecord = {
   status?: string;
   error?: string;
   steps?: number;
+  /** The arm's warnings: what failed after it had its result (`ArmResult.warnings`). */
+  warnings?: string[];
   model: {
     calls: number;
     usd: number;

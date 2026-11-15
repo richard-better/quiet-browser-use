@@ -20,6 +20,8 @@ export const driverResult = z.object({
   status: z.string(),
   steps: z.number().optional(),
   error: z.string().nullish(),
+  /** What went wrong after the result was in, such as the agent failing to close. */
+  warnings: z.array(z.string()).optional(),
 });
 
 /**
@@ -132,6 +134,9 @@ export async function runDriver(
   const outcome: ArmResult = { final: result.final, status: result.status };
   if (result.steps !== undefined) outcome.steps = result.steps;
   if (result.error) outcome.error = result.error;
+  const warnings = [...(result.warnings ?? [])];
+  if (stopped) warnings.push("The runner stopped the driver after it wrote its result.");
+  if (warnings.length) outcome.warnings = warnings;
   const failure = failureOf(result.status);
   if (failure) outcome.failure = failure;
   return outcome;
