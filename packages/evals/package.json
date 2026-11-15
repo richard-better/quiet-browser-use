@@ -1,0 +1,41 @@
+{
+  "name": "@quietlabs/evals",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./skill-catalogue": "./src/skill-catalogue.ts",
+    "./compare": "./src/compare.ts",
+    "./feedback": "./src/feedback.ts",
+    ".": "./src/index.ts",
+    "./installation": "./src/installation.ts",
+    "./judge-cache": "./src/judge-cache.ts",
+    "./owner-key": "./src/owner-key.ts",
+    "./owner-settings": "./src/owner-settings.ts",
+    "./pass-rate": "./src/pass-rate.ts",
+    "./run-store": "./src/run-store.ts",
+    "./suite": "./src/suite.ts",
+    "./usage": "./src/usage.ts",
+    "./trace-sink": "./src/trace-sink.ts",
+    "./model-budget": "./src/model-budget/index.ts",
+    "./model-budget-preload": "./src/model-budget/preload.ts"
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "test": "bun test src"
+  },
+  "dependencies": {
+    "@earendil-works/pi-ai": "1.5.2",
+    "@quietlabs/dev-session": "workspace:*",
+    "@quietlabs/socket-paths": "workspace:*",
+    "@quietlabs/vault": "workspace:*",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@quietlabs/development-support": "workspace:*",
+    "@quietlabs/tsconfig": "workspace:*",
+    "@types/bun": "^1.4.4",
+    "@typescript/native": "npm:typescript@^7.0.2"
+  }
+}

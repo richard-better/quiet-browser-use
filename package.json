@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "workspaces": {
-    "packages": ["packages/*"],
+    "packages": [
+      "packages/*"
+    ],
     "catalog": {
       "dotenv": "^18.0.9",
       "zod": "^4.6.7"
@@ -22,5 +24,10 @@
     "oxlint": "1.90.0",
     "tsx": "^4.23.15",
     "typescript": "npm:@typescript/typescript6@^6.0.2"
+  },
+  "patchedDependencies": {
+    "@earendil-works/pi-ai@1.5.2": "patches/@earendil-works%2Fpi-ai@1.5.2.patch",
+    "@earendil-works/pi-coding-agent@1.5.2": "patches/@earendil-works%2Fpi-coding-agent@1.5.2.patch",
+    "@earendil-works/pi-durable@1.5.2": "patches/@earendil-works%2Fpi-durable@1.5.2.patch"
   }
 }
