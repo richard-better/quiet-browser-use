@@ -1,0 +1,22 @@
+# Repository Agent Instructions
+
+## Launching Chrome
+
+- Every Chrome or Chromium this repository starts on macOS must run with
+  `--use-mock-keychain`. Without it, Chrome for Testing asks for the owner's login keychain
+  ("Chromium Safe Storage") in a dialog that stays on the owner's screen until answered, and the
+  browser blocks before loading a page.
+- Playwright and Patchright add the flag themselves to `chromium.launch` and
+  `launchPersistentContext`; keep it if you pass `ignoreDefaultArgs`. Anything that starts the
+  binary directly (`spawn`, a shell command, a competitor's own launcher) must add it, as the
+  tests in `packages/browser/src/service/*.browser.test.ts` and the benchmark's Chromium wrapper
+  in `evals/src/bench.ts` do. This includes one-off diagnostic launches.
+
+## Tooling
+
+- Run pinned tools through mise: `mise exec -- <command>`, `mise run <task>`.
+- Commit as `Kes Agent <kestrel@richardb.me>`, unsigned, Conventional Commits, no co-author
+  trailers. Do not push unless the owner asks.
+- Stop processes you start by PID, never by name (`pkill`, `killall`): other agents share this
+  machine.
+- Benchmark runs are paid: see `evals/README.md` before running one.
