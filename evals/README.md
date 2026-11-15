@@ -14,7 +14,7 @@ mise run bench:test         # the harness against a fake Codex backend; no paid 
 mise run bench -- --scenarios=invoice-table,shadow-form --arms=quiet,browser-use,browser-use-pi --reps=10
 
 # Runs them. Paid: ask the owner first and use the cap they approve.
-CODEX_OAUTH="$(...)" mise run bench -- --reps=10 --max-spend-usd=<approved cap>
+mise run bench -- --reps=10 --max-spend-usd=<approved cap>
 ```
 
 | Option            | Default                            | Meaning                                                         |
@@ -30,9 +30,11 @@ CODEX_OAUTH="$(...)" mise run bench -- --reps=10 --max-spend-usd=<approved cap>
 | `--upstream`      | `codex`                            | `fake` serves the model from the scripted fake backend instead. |
 | `--max-spend-usd` | none                               | Without it the run prints its estimate and exits.               |
 
-`CODEX_OAUTH` holds the `codex-oauth` JSON (`access`, `accountId`, `expires`). Only the access
-token and the account id are used; a refresh token is never read, so a run cannot sign the
-owner's installation out. A token that expires within 15 minutes is refused before any run.
+The model calls use the owner's Codex sign-in. A run reads it from the owner's Quiet instance,
+read-only from a private copy of its vault (`readOwnerCodexOAuth`), or from `CODEX_OAUTH` when
+that holds the `codex-oauth` JSON (`access`, `accountId`, `expires`). Only the access token and
+the account id are kept; the refresh token is never used, so a run cannot sign the owner's
+installation out. A token that expires within 15 minutes is refused before any run.
 
 Each invocation writes a batch under `.quiet/evaluations/benchmark/<timestamp>/` (gitignored):
 

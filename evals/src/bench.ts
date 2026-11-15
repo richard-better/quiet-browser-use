@@ -13,6 +13,7 @@ import { existsSync } from "node:fs";
 import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { readOwnerCodexOAuth } from "@quietlabs/evals/owner-key";
 import { chromium } from "patchright";
 import { z } from "zod";
 import {
@@ -116,11 +117,18 @@ if (!existsSync(chromiumPath))
     `No Chromium at ${chromiumPath}. Run \`mise exec -- bunx patchright install chromium\`.`,
   );
 
-/** The owner's sign-in, read only after the guard; the refresh token is never touched. */
-function ownerCredential(): CodexCredential {
-  const raw = process.env.CODEX_OAUTH;
-  if (!raw)
-    throw new Error("CODEX_OAUTH must hold the codex-oauth JSON (access, accountId, expires).");
+/**
+ * The owner's sign-in, read only after the guard: `CODEX_OAUTH` when set, otherwise the owner's
+ * Quiet instance, read-only from a private copy of its vault. Only the access token and the
+ * account id are kept; the refresh token is never touched.
+ */
+async function ownerCredential(): Promise<CodexCredential> {
+  let raw = process.env.CODEX_OAUTH;
+  if (!raw) {
+    const owner = await readOwnerCodexOAuth();
+    console.log(owner.notice);
+    raw = owner.secret.reveal();
+  }
   const credential = codexCredential.parse(JSON.parse(raw));
   if (credential.expires !== undefined && credential.expires < Date.now() + 15 * 60_000)
     throw new Error(
@@ -134,7 +142,7 @@ const fake =
   options.upstream === "fake"
     ? await startFakeCodex({ credential: fakeCredential, policy: scriptedBrowserAgent })
     : undefined;
-const credential = fake ? fakeCredential : ownerCredential();
+const credential = fake ? fakeCredential : await ownerCredential();
 
 const batch = join(
   ROOT,
