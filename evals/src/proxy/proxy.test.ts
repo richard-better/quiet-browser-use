@@ -1,0 +1,229 @@
+import { afterEach, expect, test } from "bun:test";
+import { createServer } from "node:http";
+import { mkdtemp, readFile, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createOpenAI } from "@ai-sdk/openai";
+import { generateText } from "ai";
+import { z } from "zod";
+import { SpendMeter } from "@quietlabs/development-support/spend-guard";
+import { RECORDED_SSE_EVENTS } from "../fake-codex/server";
+import { startProxy, type LedgerEntry } from "./proxy";
+
+const credential = { access: "owner-access-token", accountId: "owner-account" };
+const stops: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  while (stops.length) await stops.pop()!();
+});
+
+type Received = { authorization?: string; accountId?: string; body: Record<string, unknown> };
+
+/** A Codex backend that answers every request with the recorded SSE capture, or a refusal. */
+async function upstream(options: { usage?: Record<string, unknown>; status?: number } = {}) {
+  const received: Received[] = [];
+  const server = createServer(async (request, response) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    received.push({
+      authorization: request.headers.authorization,
+      accountId: z.string().optional().parse(request.headers["chatgpt-account-id"]),
+      body: JSON.parse(Buffer.concat(chunks).toString()),
+    });
+    if (options.status) {
+      response.writeHead(options.status, { "content-type": "application/json" });
+      response.end(JSON.stringify({ detail: "Could not validate your credentials." }));
+      return;
+    }
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    for (const event of RECORDED_SSE_EVENTS) {
+      const sent =
+        event.type === "response.completed" && options.usage
+          ? {
+              ...event,
+              response: {
+                ...z.record(z.string(), z.json()).parse(event.response),
+                usage: options.usage,
+              },
+            }
+          : event;
+      response.write(`event: ${event.type}\ndata: ${JSON.stringify(sent)}\n\n`);
+    }
+    response.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = z.object({ port: z.number() }).parse(server.address());
+  stops.push(() => new Promise((resolve) => server.close(() => resolve())));
+  return { url: `http://127.0.0.1:${port}/backend-api/codex`, received };
+}
+
+async function proxyFor(url: string, cap: number) {
+  const directory = await mkdtemp(join(tmpdir(), "bench-proxy-test-"));
+  const ledgerPath = join(directory, "ledger.jsonl");
+  const proxy = await startProxy({
+    upstream: url,
+    credential,
+    model: "gpt-6.1-sol",
+    meter: new SpendMeter(cap),
+    ledgerPath,
+  });
+  stops.push(() => proxy.stop());
+  const scope = proxy.open(
+    { run: "r1", arm: "quiet", scenario: "invoice-table", repetition: 1 },
+    join(directory, "trace"),
+  );
+  const ledger = async () =>
+    (await readFile(ledgerPath, "utf8").catch(() => ""))
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as LedgerEntry);
+  return { proxy, scope, ledger, directory };
+}
+
+const ask = (url: string, token: string, body: Record<string, unknown>) =>
+  fetch(`${url}/responses`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+test("an AI SDK model reads the recorded Codex reply through the proxy, metered at list price", async () => {
+  const codex = await upstream();
+  const { proxy, scope, ledger, directory } = await proxyFor(codex.url, 5);
+  const model = createOpenAI({ baseURL: scope.responsesUrl, apiKey: scope.token }).responses(
+    "gpt-6.1-sol",
+  );
+  const result = await generateText({
+    model,
+    system: "Be brief.",
+    prompt: "Reply exactly OK.",
+    providerOptions: { openai: { store: false } },
+  });
+  expect(result.text).toBe("OK");
+  // The backend got the owner's token, never the arm's, and a Codex body.
+  expect(codex.received[0]!.authorization).toBe(`Bearer ${credential.access}`);
+  expect(codex.received[0]!.accountId).toBe(credential.accountId);
+  expect(codex.received[0]!.body).toMatchObject({
+    instructions: "Be brief.",
+    store: false,
+    stream: true,
+  });
+  const [entry] = await ledger();
+  // The capture's usage: 26 input and 5 output tokens at $2 and $10 per million.
+  expect(entry).toMatchObject({
+    outcome: "ok",
+    inputTokens: 26,
+    outputTokens: 5,
+    usageReported: true,
+  });
+  expect(entry!.usd).toBeCloseTo((26 * 2 + 5 * 10) / 1_000_000, 12);
+  expect(scope.close()).toMatchObject({ calls: 1, environment: ["Reply exactly OK."] });
+  expect(proxy.capReached).toBe(false);
+  const trace = await readdir(join(directory, "trace", "model"));
+  expect(trace.sort()).toEqual(["1-request.json", "1-response.sse"]);
+});
+
+test("a streaming client gets the Responses events without Codex's sideband", async () => {
+  const codex = await upstream();
+  const { scope } = await proxyFor(codex.url, 5);
+  const response = await ask(scope.responsesUrl, scope.token, {
+    model: "gpt-6.1-sol",
+    input: "Reply exactly OK.",
+    stream: true,
+  });
+  const text = await response.text();
+  const types = [...text.matchAll(/^event: (.+)$/gm)].map((match) => match[1]);
+  expect(types).toEqual(
+    RECORDED_SSE_EVENTS.map((event) => event.type).filter((type) => type !== "response.metadata"),
+  );
+});
+
+test("a request that could cross the cap is refused unsent", async () => {
+  const codex = await upstream();
+  // One call can bill up to 128,000 output tokens, $1.28, so a $1 cap refuses the first.
+  const { proxy, scope, ledger } = await proxyFor(codex.url, 1);
+  const response = await ask(scope.responsesUrl, scope.token, {
+    model: "gpt-6.1-sol",
+    input: "Hello",
+  });
+  expect(response.status).toBe(402);
+  expect(await response.json()).toMatchObject({
+    error: { code: "spend_cap_reached", message: expect.stringContaining("$1.00 spend cap") },
+  });
+  expect(codex.received).toHaveLength(0);
+  expect(proxy.capReached).toBe(true);
+  expect(await ledger()).toMatchObject([{ outcome: "refused-cap", status: 402, usd: 0 }]);
+  expect(scope.close().refusedForCap).toBe(true);
+});
+
+test("the cap refuses the call after the one that spent most of it", async () => {
+  // 300,000 input tokens bill at the long-input rate, $4 per million: $1.20.
+  const codex = await upstream({
+    usage: { input_tokens: 300_000, input_tokens_details: { cached_tokens: 0 }, output_tokens: 0 },
+  });
+  const { proxy, scope, ledger } = await proxyFor(codex.url, 2);
+  const body = { model: "gpt-6.1-sol", input: "Hello" };
+  expect((await ask(scope.responsesUrl, scope.token, body)).status).toBe(200);
+  expect(proxy.capReached).toBe(false);
+  expect((await ask(scope.responsesUrl, scope.token, body)).status).toBe(402);
+  expect(codex.received).toHaveLength(1);
+  const entries = await ledger();
+  expect(entries.map((entry) => entry.outcome)).toEqual(["ok", "refused-cap"]);
+  expect(entries[0]!.usd).toBeCloseTo(1.2, 10);
+  expect(entries[1]!.totalUsd).toBeCloseTo(1.2, 10);
+});
+
+test("unknown tokens, other models and unknown routes are refused without a call", async () => {
+  const codex = await upstream();
+  const { scope } = await proxyFor(codex.url, 5);
+  expect(
+    (await ask(scope.responsesUrl, "not-a-token", { model: "gpt-6.1-sol", input: "x" })).status,
+  ).toBe(401);
+  const other = await ask(scope.responsesUrl, scope.token, { model: "gpt-6-luna", input: "x" });
+  expect(other.status).toBe(400);
+  expect(await other.text()).toContain("uses gpt-6.1-sol for every arm");
+  const chat = await fetch(`${scope.responsesUrl}/chat/completions`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${scope.token}` },
+    body: "{}",
+  });
+  expect(chat.status).toBe(404);
+  expect(codex.received).toHaveLength(0);
+});
+
+test("a refused access token is reported, so the runner stops", async () => {
+  const codex = await upstream({ status: 401 });
+  const { proxy, scope, ledger } = await proxyFor(codex.url, 5);
+  const response = await ask(scope.responsesUrl, scope.token, { model: "gpt-6.1-sol", input: "x" });
+  expect(response.status).toBe(401);
+  expect(proxy.upstreamAuthFailed).toBe(true);
+  expect(await ledger()).toMatchObject([{ outcome: "upstream-error", status: 401 }]);
+});
+
+test("a Codex client's zstd body is forwarded as it was written", async () => {
+  const codex = await upstream();
+  const { scope } = await proxyFor(codex.url, 5);
+  const body = {
+    model: "gpt-6.1-sol",
+    instructions: "pi",
+    input: [{ role: "user", content: [{ type: "input_text", text: "Reply exactly OK." }] }],
+    store: false,
+    stream: true,
+    text: { verbosity: "low" },
+    prompt_cache_key: "session",
+  };
+  const { zstdCompressSync } = await import("node:zlib");
+  const response = await fetch(`${scope.codexBaseUrl}/codex/responses`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${scope.token}`,
+      "content-type": "application/json",
+      "content-encoding": "zstd",
+    },
+    body: zstdCompressSync(Buffer.from(JSON.stringify(body))),
+  });
+  const text = await response.text();
+  expect(codex.received[0]!.body).toEqual(body);
+  // The Codex route passes the reply through, sideband and all.
+  expect(text).toContain("response.metadata");
+  expect(scope.close().calls).toBe(1);
+});

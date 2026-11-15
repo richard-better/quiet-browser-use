@@ -1,0 +1,472 @@
+/**
+ * The one door every arm's model traffic goes through. It listens on loopback, forwards each
+ * request to the Codex backend with the owner's access token, meters what the reply billed at the
+ * list price, appends it to the run's ledger, keeps the request and the raw reply as the run's
+ * trace, and refuses a request, before sending it, once the request could take the run past its
+ * cap. Arms never see the access token: each run gets its own proxy token, so the ledger knows
+ * whose call it was and an arm cannot reach the backend another way with the owner's sign-in.
+ *
+ * Two routes, one per dialect the arms speak:
+ * - `POST /v1/responses`, the Responses API as api.openai.com serves it (Quiet's AI SDK model and
+ *   browser-use's Pydantic AI model), streamed or not. The proxy rewrites it for Codex.
+ * - `POST /backend-api/codex/responses`, the Codex backend's own route (pi-ai's `openai-codex`
+ *   transport, which browser-use-pi uses), forwarded unchanged apart from zstd decoding.
+ */
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { randomBytes } from "node:crypto";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { zstdDecompressSync } from "node:zlib";
+import { z } from "zod";
+import {
+  costOf,
+  type ModelPrice,
+  priceOf,
+  SpendCapReached,
+  type SpendMeter,
+} from "@quietlabs/development-support/spend-guard";
+import {
+  type CodexCredential,
+  ResponseStream,
+  responsesRequest,
+  SseSplitter,
+  sseFrame,
+  toCodexRequest,
+  type Usage,
+} from "../codex/protocol";
+import { environmentText } from "../evidence";
+
+/** Who a run is, for the ledger. */
+export type RunIdentity = { run: string; arm: string; scenario: string; repetition: number };
+
+/** One line of the ledger: a request the proxy received and what came of it. */
+export type LedgerEntry = RunIdentity & {
+  at: string;
+  sequence: number;
+  route: "responses" | "codex";
+  model: string;
+  effort: string | null;
+  outcome: "ok" | "refused-cap" | "upstream-error" | "stream-error" | "bad-request";
+  status: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  /** False when the reply never said what it billed and the call is counted at its bound. */
+  usageReported: boolean;
+  usd: number;
+  /** What the proxy held against the cap for this call before it was sent. */
+  reservedUsd: number;
+  /** The run's spend after this call, all arms together. */
+  totalUsd: number;
+  milliseconds: number;
+  requestBytes: number;
+  error?: string;
+};
+
+export type ScopeSummary = {
+  calls: number;
+  usd: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  efforts: string[];
+  refusedForCap: boolean;
+  upstreamErrors: string[];
+  /** Every text the environment put in front of the model (`evidence.ts`). */
+  environment: string[];
+};
+
+export type ProxyScope = {
+  /** The bearer token this run's arm sends; shaped as a JWT, see `scopeToken`. */
+  token: string;
+  /** Base URL for an api.openai.com client: `<origin>/v1`. */
+  responsesUrl: string;
+  /** Base URL for a Codex client that appends `/codex/responses`: `<origin>/backend-api`. */
+  codexBaseUrl: string;
+  close(): ScopeSummary;
+};
+
+type Scope = {
+  identity: RunIdentity;
+  traceDirectory: string;
+  summary: Omit<ScopeSummary, "efforts" | "environment"> & {
+    efforts: Set<string>;
+    environment: Set<string>;
+  };
+};
+
+/** The account id pi-ai reads from a Codex access token's claims (`extractAccountId`). */
+const ACCOUNT_CLAIM = "https://api.openai.com/auth";
+
+/**
+ * A random secret in the form of an unsigned JWT, because pi-ai's Codex transport reads the
+ * account id from its token's claims before it sends anything; the proxy compares the whole token.
+ */
+function scopeToken(run: string) {
+  const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const claims = { [ACCOUNT_CLAIM]: { chatgpt_account_id: "quiet-benchmark-proxy" }, run };
+  return `${part({ alg: "none", typ: "JWT" })}.${part(claims)}.${randomBytes(32).toString("base64url")}`;
+}
+
+/** The most one call can bill: request bytes over three for input (images err high), all output. */
+function boundOf(model: string, requestBytes: number) {
+  return {
+    inputTokens: Math.ceil(requestBytes / 3),
+    outputTokens: priceOf(model)?.maxOutputTokens ?? 128_000,
+  };
+}
+
+/** What a refused upstream request counts at: its input and a little output, as the spend guard does. */
+const REFUSED_OUTPUT_TOKENS = 2_000;
+
+function errorBody(code: string, message: string) {
+  return JSON.stringify({ error: { message, type: code, code } });
+}
+
+async function readBody(request: IncomingMessage) {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(Buffer.from(chunk));
+  let raw = Buffer.concat(chunks);
+  if (request.headers["content-encoding"]?.trim().toLowerCase() === "zstd")
+    raw = zstdDecompressSync(raw);
+  return raw.toString("utf8");
+}
+
+const effortOf = z
+  .object({ reasoning: z.object({ effort: z.string().nullish() }).nullish() })
+  .transform((body) => body.reasoning?.effort ?? null);
+
+export async function startProxy(options: {
+  /** The Codex backend: `https://chatgpt.com/backend-api/codex`, or a fake one. */
+  upstream: string;
+  credential: CodexCredential;
+  /** The only model an arm may ask for. */
+  model: string;
+  meter: SpendMeter;
+  ledgerPath: string;
+  /** Called once, when the first request is refused for the cap. */
+  onCapReached?: (error: SpendCapReached) => void;
+}) {
+  const scopes = new Map<string, Scope>();
+  const listed = priceOf(options.model);
+  if (!listed) throw new Error(`No list price for ${options.model} in the spend guard's table.`);
+  const price: ModelPrice = listed;
+  let sequence = 0;
+  let capReached = false;
+  let upstreamAuthFailed = false;
+
+  const ledger = (
+    scope: Scope,
+    entry: Omit<LedgerEntry, keyof RunIdentity | "totalUsd" | "at">,
+  ) => {
+    const line: LedgerEntry = {
+      at: new Date().toISOString(),
+      ...scope.identity,
+      ...entry,
+      totalUsd: options.meter.spent,
+    };
+    appendFileSync(options.ledgerPath, JSON.stringify(line) + "\n", { mode: 0o600 });
+    const summary = scope.summary;
+    summary.calls += 1;
+    summary.usd += entry.usd;
+    summary.inputTokens += entry.inputTokens;
+    summary.cachedInputTokens += entry.cachedInputTokens;
+    summary.outputTokens += entry.outputTokens;
+  };
+
+  async function handle(request: IncomingMessage, response: ServerResponse) {
+    const route =
+      request.url === "/v1/responses"
+        ? "responses"
+        : request.url === "/backend-api/codex/responses"
+          ? "codex"
+          : undefined;
+    if (request.method !== "POST" || !route) {
+      response.writeHead(404, { "content-type": "application/json" });
+      response.end(
+        errorBody(
+          "not_found",
+          `The benchmark proxy serves POST /v1/responses and POST /backend-api/codex/responses, not ${request.method} ${request.url}.`,
+        ),
+      );
+      return;
+    }
+    const token = /^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1];
+    const scope = token ? scopes.get(token) : undefined;
+    if (!scope) {
+      response.writeHead(401, { "content-type": "application/json" });
+      response.end(errorBody("invalid_api_key", "Unknown benchmark proxy token."));
+      return;
+    }
+    const started = Date.now();
+    const number = ++sequence;
+    const text = await readBody(request);
+    const requestBytes = Buffer.byteLength(text);
+    const refuse = (status: number, code: string, message: string) => {
+      ledger(scope, {
+        sequence: number,
+        route,
+        model: options.model,
+        effort: null,
+        outcome: "bad-request",
+        status,
+        inputTokens: 0,
+        cachedInputTokens: 0,
+        outputTokens: 0,
+        usageReported: true,
+        usd: 0,
+        reservedUsd: 0,
+        milliseconds: Date.now() - started,
+        requestBytes,
+        error: message,
+      });
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end(errorBody(code, message));
+    };
+    let parsed: z.infer<typeof responsesRequest>;
+    try {
+      parsed = responsesRequest.parse(JSON.parse(text));
+    } catch (error) {
+      refuse(400, "invalid_request", `Not a Responses API request body: ${String(error)}`);
+      return;
+    }
+    if (parsed.model !== options.model) {
+      refuse(
+        400,
+        "model_not_allowed",
+        `This benchmark run uses ${options.model} for every arm; the request asked for ${parsed.model}.`,
+      );
+      return;
+    }
+    const clientStreams = route === "codex" || parsed.stream === true;
+    const body = route === "codex" ? parsed : toCodexRequest(parsed);
+    const upstreamText = JSON.stringify(body);
+    const effort = effortOf.safeParse(body).data ?? null;
+    if (effort) scope.summary.efforts.add(effort);
+    for (const text of environmentText(body)) scope.summary.environment.add(text);
+    const model = join(scope.traceDirectory, "model");
+    mkdirSync(model, { recursive: true, mode: 0o700 });
+    writeFileSync(join(model, `${number}-request.json`), upstreamText, { mode: 0o600 });
+
+    const bound = boundOf(options.model, Buffer.byteLength(upstreamText));
+    let reservation: Awaited<ReturnType<SpendMeter["reserve"]>>;
+    try {
+      reservation = await options.meter.reserve(options.model, bound);
+    } catch (error) {
+      if (!(error instanceof SpendCapReached)) throw error;
+      scope.summary.refusedForCap = true;
+      ledger(scope, {
+        sequence: number,
+        route,
+        model: options.model,
+        effort,
+        outcome: "refused-cap",
+        status: 402,
+        inputTokens: 0,
+        cachedInputTokens: 0,
+        outputTokens: 0,
+        usageReported: true,
+        usd: 0,
+        reservedUsd: 0,
+        milliseconds: Date.now() - started,
+        requestBytes,
+        error: error.message,
+      });
+      if (!capReached) {
+        capReached = true;
+        options.onCapReached?.(error);
+      }
+      response.writeHead(402, { "content-type": "application/json" });
+      response.end(errorBody("spend_cap_reached", `${error.message} The proxy refused it unsent.`));
+      return;
+    }
+    if (!reservation) throw new Error("The spend meter admitted nothing without an abort signal.");
+    const reservedUsd = reservation.usd;
+
+    const abort = new AbortController();
+    response.on("close", () => {
+      if (!response.writableFinished) abort.abort(new Error("The arm closed its connection."));
+    });
+    const settle = (
+      outcome: LedgerEntry["outcome"],
+      status: number,
+      usage: Usage | undefined,
+      error?: string,
+    ) => {
+      const counted = usage ?? {
+        inputTokens: bound.inputTokens,
+        cachedInputTokens: 0,
+        outputTokens: outcome === "upstream-error" ? REFUSED_OUTPUT_TOKENS : bound.outputTokens,
+      };
+      options.meter.settle(reservation, usage, counted);
+      if (error) scope.summary.upstreamErrors.push(`${status}: ${error.slice(0, 500)}`);
+      ledger(scope, {
+        sequence: number,
+        route,
+        model: options.model,
+        effort,
+        outcome,
+        status,
+        ...counted,
+        usageReported: usage !== undefined,
+        usd: costOf(price, counted),
+        reservedUsd,
+        milliseconds: Date.now() - started,
+        requestBytes,
+        ...(error ? { error } : {}),
+      });
+    };
+
+    let upstream: Response;
+    try {
+      upstream = await fetch(`${options.upstream}/responses`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${options.credential.access}`,
+          "chatgpt-account-id": options.credential.accountId,
+          originator: "quiet-benchmark",
+          "OpenAI-Beta": "responses=experimental",
+          accept: "text/event-stream",
+          "content-type": "application/json",
+          ...(typeof request.headers["session-id"] === "string"
+            ? { "session-id": request.headers["session-id"] }
+            : {}),
+        },
+        body: upstreamText,
+        signal: abort.signal,
+      });
+    } catch (error) {
+      settle("stream-error", 502, undefined, String(error));
+      if (!response.headersSent) {
+        response.writeHead(502, { "content-type": "application/json" });
+        response.end(errorBody("upstream_unreachable", `The Codex backend: ${String(error)}`));
+      }
+      return;
+    }
+    if (!upstream.ok || !upstream.body) {
+      const failure = await upstream.text();
+      if (upstream.status === 401 || upstream.status === 403) upstreamAuthFailed = true;
+      writeFileSync(join(model, `${number}-response.txt`), failure, { mode: 0o600 });
+      settle("upstream-error", upstream.status, undefined, failure.slice(0, 2_000));
+      response.writeHead(upstream.status, {
+        "content-type": upstream.headers.get("content-type") ?? "application/json",
+      });
+      response.end(failure);
+      return;
+    }
+
+    const stream = new ResponseStream();
+    const splitter = new SseSplitter();
+    const raw: Buffer[] = [];
+    if (clientStreams)
+      response.writeHead(200, {
+        "content-type": "text/event-stream",
+        "cache-control": "no-cache",
+        connection: "keep-alive",
+      });
+    const forward = (payloads: string[]) => {
+      for (const data of payloads) {
+        const event = stream.accept(data);
+        if (route === "responses" && clientStreams && event !== undefined)
+          response.write(sseFrame(event));
+      }
+    };
+    try {
+      for await (const chunk of upstream.body) {
+        raw.push(Buffer.from(chunk));
+        if (route === "codex") response.write(chunk);
+        forward(splitter.push(chunk));
+      }
+      forward(splitter.end());
+    } catch (error) {
+      writeFileSync(join(model, `${number}-response.sse`), Buffer.concat(raw), { mode: 0o600 });
+      settle("stream-error", 502, stream.usage, String(error));
+      response.destroy();
+      return;
+    }
+    writeFileSync(join(model, `${number}-response.sse`), Buffer.concat(raw), { mode: 0o600 });
+    if (clientStreams) {
+      settle(stream.usage ? "ok" : "stream-error", 200, stream.usage);
+      response.end();
+      return;
+    }
+    let completed: unknown;
+    try {
+      completed = stream.completed();
+    } catch (error) {
+      settle("stream-error", 502, stream.usage, String(error));
+      response.writeHead(502, { "content-type": "application/json" });
+      response.end(errorBody("upstream_incomplete", String(error)));
+      return;
+    }
+    settle("ok", 200, stream.usage);
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify(completed));
+  }
+
+  const server = createServer((request, response) => {
+    handle(request, response).catch((error: unknown) => {
+      console.error(`Benchmark proxy: ${String(error)}`);
+      if (!response.headersSent) {
+        response.writeHead(500, { "content-type": "application/json" });
+        response.end(errorBody("proxy_error", String(error)));
+      } else response.destroy();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = z.object({ port: z.number() }).parse(server.address());
+  const origin = `http://127.0.0.1:${port}`;
+
+  return {
+    origin,
+    /** True once a request was refused for the cap; the runner starts no further runs. */
+    get capReached() {
+      return capReached;
+    },
+    /** True once the backend refused the access token; every later call would fail too. */
+    get upstreamAuthFailed() {
+      return upstreamAuthFailed;
+    },
+    /** Opens a run's scope: its token, its endpoints and where its model trace goes. */
+    open(identity: RunIdentity, traceDirectory: string): ProxyScope {
+      const token = scopeToken(identity.run);
+      const scope: Scope = {
+        identity,
+        traceDirectory,
+        summary: {
+          calls: 0,
+          usd: 0,
+          inputTokens: 0,
+          cachedInputTokens: 0,
+          outputTokens: 0,
+          efforts: new Set(),
+          refusedForCap: false,
+          upstreamErrors: [],
+          environment: new Set(),
+        },
+      };
+      scopes.set(token, scope);
+      return {
+        token,
+        responsesUrl: `${origin}/v1`,
+        codexBaseUrl: `${origin}/backend-api`,
+        close() {
+          scopes.delete(token);
+          return {
+            ...scope.summary,
+            efforts: [...scope.summary.efforts],
+            environment: [...scope.summary.environment],
+          };
+        },
+      };
+    },
+    async stop() {
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      );
+    },
+  };
+}
+
+export type Proxy = Awaited<ReturnType<typeof startProxy>>;
