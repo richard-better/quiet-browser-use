@@ -217,4 +217,8 @@ colour in the image its request carried, so the run fails if Quiet's loop stops 
 its screenshots; the competitors' scripts find it in the canvas's pixels. The scripted Quiet arm
 also opens as `agent` whenever `browser_manage` offers it, as gpt-6.1-sol did, so a tool that
 offers an identity the run is not admitted with fails the run. And unless its instructions say how to fill
-a placeholder, it answers a receipt with the page's whole receipt line, as gpt-6.1-sol did.
+a placeholder, it answers a receipt with the page's whole receipt line, as gpt-6.1-sol did. On an
+Online-Mind2Web task every arm opens the start page, clicks a link that opens a popup, leaves it,
+and goes on in its first tab; Quiet's click ends failed on purpose, so its evidence recorder
+opens its encoder page after the agent's tab, as it did in the first real batch. The test then
+checks that every arm's last look is its own tab.

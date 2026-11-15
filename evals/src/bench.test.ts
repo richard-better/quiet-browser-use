@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { gitBlobId, readSelection } from "./online-mind2web/dataset";
+import type { Look } from "./online-mind2web/observer";
 import type { LedgerEntry } from "./proxy/proxy";
 import type { RunRecord } from "./record";
 import { SCENARIOS } from "./scenarios";
@@ -160,8 +161,8 @@ test("a cap the first call could cross stops the batch before anything is spent"
 }, 60_000);
 
 /**
- * A stand-in for two live Online-Mind2Web tasks on loopback: a shop that lets everyone in, and a
- * site behind a Cloudflare-style wall. The dataset copy and the selection are written for it, so
+ * A stand-in for two live Online-Mind2Web tasks on loopback: a shop that lets everyone in, with a
+ * link that opens a popup, and a site behind a Cloudflare-style wall. The dataset copy and the selection are written for it, so
  * the suite's own checks (the pinned git blob) run as they do on the real file.
  */
 async function onlineFixture() {
@@ -169,11 +170,14 @@ async function onlineFixture() {
     port: 0,
     hostname: "127.0.0.1",
     fetch(request) {
-      const walled = new URL(request.url).pathname.startsWith("/wall");
+      const path = new URL(request.url).pathname;
+      const walled = path.startsWith("/wall");
       return new Response(
         walled
           ? "<!doctype html><title>Just a moment...</title><p>Checking your browser before accessing the site.</p>"
-          : "<!doctype html><title>Example Shop</title><h1>Bicycles</h1><p>Red bicycle, $250</p>",
+          : path === "/deals"
+            ? "<!doctype html><title>Deals popup</title><h1>Today's deals</h1>"
+            : '<!doctype html><title>Example Shop</title><h1>Bicycles</h1><p>Red bicycle, $250</p><a href="/deals" target="_blank">Deals</a>',
         { status: walled ? 403 : 200, headers: { "content-type": "text/html" } },
       );
     },
@@ -260,16 +264,26 @@ test("every arm runs a live task, WebJudge grades it on the harness's screenshot
       ) as RunRecord;
       const looks = JSON.parse(
         await readFile(join(run.batch!, "runs", name, "looks.json"), "utf8"),
-      ) as { title: string; screenshot?: string }[];
+      ) as Look[];
       if (name.includes("wall-task")) {
         expect(record.grade).toMatchObject({ outcome: "blocked", blocked: true });
         expect(record.judge?.calls ?? 0).toBe(0);
         expect(looks.at(-1)?.title).toBe("Just a moment...");
         continue;
       }
-      // The last look is the page the agent answered on, taken by the harness for every arm.
+      // The last look is the page the agent answered on, taken by the harness for every arm: its
+      // own tab, past the popup it left open and, for Quiet, past the encoder page its failed
+      // operation opened.
       expect(looks.at(-1)).toMatchObject({ title: "Example Shop" });
+      expect(looks.at(-1)!.url).toEndWith("/shop?page=2");
       expect(looks.at(-1)!.screenshot).toBeString();
+      expect(looks.at(-1)!.others).toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(/\/deals$/),
+          ...(name.includes("-quiet-") ? ["https://encoder.invalid/"] : []),
+        ]),
+      );
+      expect(looks.map((look) => look.url)).not.toContain("https://encoder.invalid/");
       expect(record.grade).toMatchObject({ outcome: "success", acceptable: true, blocked: false });
       const grade = record.grade as { screenshots: number; judge: { input: string } };
       // Key points, one call per screenshot, and the outcome.

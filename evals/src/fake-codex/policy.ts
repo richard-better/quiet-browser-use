@@ -501,16 +501,58 @@ function onlineStart(text: string) {
   return /Start at (\S+?)\. Work in this browser/.exec(text)?.[1];
 }
 
-/** A live task, scripted: open the start page in the arm's own browser, read its title, and stop. */
+/** The centre of the page's first link that opens a new tab, or null when it has none: for the competitors' cells. */
+const POPUP_LINK = `(() => { const link = document.querySelector('a[target="_blank"]'); if (!link) return null; const box = link.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; })()`;
+
+/**
+ * A live task, scripted, the same way in every arm: open the start page, click a link that
+ * opens a popup and leave it, go on in the first tab to the start page's `?page=2`, and stop.
+ * Quiet's click ends failed on purpose, so its failure-evidence recorder opens its encoder page
+ * (`https://encoder.invalid/`, in a context of its own) after the agent's tab, as gpt-6.1-sol's
+ * failed operations did in the 2026-11-15 batch. The harness's looks must follow the first tab
+ * past the popup and the encoder page.
+ */
 function online(request: RequestView, url: string): FakeTurn {
   const seen = request.outputs.map(textOf).join("\n");
+  const next = new URL(url);
+  next.searchParams.set("page", "2");
   if (request.tools.includes("browser_manage")) {
-    if (!request.outputs.length) {
+    const [opened] = request.outputs;
+    if (opened === undefined) {
       const identity = request.identities.includes("agent") ? "agent" : request.identities[0];
       return {
         call: { name: "browser_manage", arguments: { operation: "open", url, identity } },
       };
     }
+    const tab = /"tab":"([^"]+)"/.exec(opened)?.[1];
+    if (tab && request.outputs.length === 1)
+      return {
+        call: {
+          name: "browser_run",
+          arguments: {
+            tab,
+            code: [
+              `const popup = page.locator('a[target="_blank"]');`,
+              `if ((await popup.count()) === 1) await popup.click();`,
+              `await page.waitForTimeout(1000);`,
+              `throw new Error("Scripted failure, so that Quiet records its failure evidence.");`,
+            ].join("\n"),
+          },
+        },
+      };
+    if (tab && request.outputs.length === 2)
+      return {
+        call: {
+          name: "browser_run",
+          arguments: {
+            tab,
+            code: [
+              `await browser.act({ type: "navigate", url: ${literal(next.href)} });`,
+              `return await page.title();`,
+            ].join("\n"),
+          },
+        },
+      };
     return { message: `Opened the start page: ${seen.slice(0, 200)}` };
   }
   const tool = request.tools.includes("python") ? "python" : "javascript";
@@ -521,8 +563,24 @@ function online(request: RequestView, url: string): FakeTurn {
         arguments: {
           code:
             tool === "python"
-              ? `new_tab(${literal(url)})\nwait_for_load()\nprint(js("document.title"))`
-              : `page = await tabs.open(${literal(url)});\nawait page.evaluate("document.title")`,
+              ? [
+                  `new_tab(${literal(url)})`,
+                  `wait_for_load()`,
+                  `point = js(${literal(POPUP_LINK)})`,
+                  `if point: click_at_xy(point["x"], point["y"])`,
+                  `wait(1)`,
+                  `goto_url(${literal(next.href)})`,
+                  `wait_for_load()`,
+                  `print(js("document.title"))`,
+                ].join("\n")
+              : [
+                  `page = await tabs.open(${literal(url)});`,
+                  `var point = await page.evaluate(${literal(POPUP_LINK)});`,
+                  `if (point) await page.clickAt(point.x, point.y);`,
+                  `await new Promise((done) => setTimeout(done, 1000));`,
+                  `await page.goto(${literal(next.href)});`,
+                  `await page.evaluate("document.title")`,
+                ].join("\n"),
         },
       },
     };
