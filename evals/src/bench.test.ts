@@ -93,6 +93,13 @@ test("every arm completes every family and is graded", async () => {
   });
   expect(new Set(ledger.map((entry) => entry.effort))).toEqual(new Set(["medium"]));
   for (const entry of ledger) expect(entry).toMatchObject({ outcome: "ok", usageReported: true });
+  // The long article's first page (about 43 KB) reaches Quiet's model once, then leaves its
+  // requests when the search that supersedes it arrives.
+  const article = ledger
+    .filter((entry) => entry.arm === "quiet" && entry.scenario === "long-article")
+    .map((entry) => entry.requestBytes);
+  expect(Math.max(...article)).toBeGreaterThan(50_000);
+  expect(article.at(-1)!).toBeLessThan(20_000);
   // Quiet's tools offer only the identity its runs are admitted with, so no open is refused.
   const quietRuns = (await readdir(join(run.batch!, "runs"))).filter((name) =>
     name.includes("-quiet-"),

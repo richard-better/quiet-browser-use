@@ -9,7 +9,9 @@
  * `packages/runtime/src/features/browser/result.ts`): the presented result as text, and the image
  * beside it as a native image part, which the AI SDK encodes for each provider. Only the newest
  * `SCREENSHOTS_IN_CONTEXT` stay in the request; older ones become a line saying so, so a run that
- * takes many screenshots does not resend them all on every call.
+ * takes many screenshots does not resend them all on every call. Page text that later
+ * observations supersede leaves the request the way it leaves the runtime's
+ * (`collapseSupersededPages`), so one long page does not ride along in every later call.
  */
 import {
   generateText,
@@ -30,6 +32,7 @@ import {
   type BrowserResult,
 } from "@quietlabs/browser-contract";
 import { journeySystemPrompt, type JourneyTrace } from "./gemini";
+import { collapseSupersededPages } from "./page-history";
 
 const presentationOptions = z.object({
   full: z.boolean().optional(),
@@ -222,7 +225,9 @@ export async function runToolJourney(options: {
       prompt: options.prompt,
       tools,
       stopWhen: stepCountIs(options.maxTurns ?? 25),
-      prepareStep: ({ messages }) => ({ messages: keepNewestScreenshots(messages) }),
+      prepareStep: ({ messages }) => ({
+        messages: collapseSupersededPages(keepNewestScreenshots(messages)),
+      }),
       maxRetries: options.maxRetries ?? 2,
       abortSignal: AbortSignal.any(signals),
       onStepFinish(step) {
