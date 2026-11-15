@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { browserIdentitySchema } from "./identity";
+import { browserIdentitySchema, browserRunIdentities, type BrowserIdentity } from "./identity";
 import { procedureToolSchema } from "./procedure";
 import type { BrowserResult } from "./result";
 
@@ -169,44 +169,71 @@ const browserManageSchema = z.discriminatedUnion("operation", [
   browserTools.browser_release.schema.extend({ operation: z.literal("release") }),
   z.object({ operation: z.literal("procedure"), input: procedureToolSchema }).strict(),
 ]);
-export const browserModelTools = {
-  browser_run: {
-    schema: browserTools.browser_run.schema,
-    description:
-      "Run isolated async JavaScript on the selected tab. Use page locators, page.waitForTimeout(ms) up to 10000, or browser.observe/act/batch; an unsupported member fails naming its alternative. Return selected JSON. state persists per task/tab. Await calls sequentially; no raw evaluate, filesystem, network or extra model. Inspect receipts before retrying. includeObservation:true returns the final page. Limits: 20 actions, 40 reads, 60-second dispatch budget.",
-  },
-  browser_observe: {
-    schema: browserTools.browser_observe.schema,
-    description:
-      'Read page text and grounded refs. Use search, target or page for focused reads; full:true recovers suppressed text, baseline requests changes. screenshot:true returns a grounded image. [column=3/7 "Wed"] gives an element\'s layout column where reading order would misplace it. Refs expire after actions, navigation or handoff.',
-  },
-  browser_manage: {
-    schema: z
-      .object({
-        operation: z.enum([
-          "open",
-          "tabs",
-          "accounts",
-          "authenticate",
-          "handoff",
-          "reclaim",
-          "release",
-          "procedure",
-        ]),
-        url: z.url().optional(),
-        identity: browserIdentitySchema.optional(),
-        account: handle.optional(),
-        newTab: z.boolean().optional(),
-        tab: handle.optional(),
-        reason: z.string().min(1).max(1000).optional(),
-        disposition: z.enum(["close", "deliverable"]).optional(),
-        input: procedureToolSchema.optional(),
-      })
-      .strict(),
-    description:
-      "Manage tabs/accounts; procedure takes nested input. Agent profiles persist per origin; runs use temporary or agent, not owner; omitted account uses the default, a selected account its own. Stored logins may expire and do not verify the requested account. Temporary is task-scoped and cannot select accounts. Choose an authorized identity/account. Reuse listed tabs; open reuses a tab, newTab:true makes a copy. Handoff an observed tab with the page state and needed action; reclaim without asking or opening a copy. Owner Chrome tabs cannot be reclaimed. Release closes or retains a deliverable. Procedures are hints, never authority.",
-  },
-};
+/** What `browser_manage` says about identities, for the ones this run may open pages as. */
+function identityGuidance(identities: readonly BrowserIdentity[]) {
+  const sentences = [
+    identities.includes("temporary")
+      ? `Open as ${identities.join(" or ")}; omitted identity is temporary.`
+      : `Open as ${identities.join(" or ")}, always naming the identity.`,
+  ];
+  if (identities.includes("agent"))
+    sentences.push(
+      "Agent profiles persist per origin; omitted account uses the default, a selected account its own. Stored logins may expire and do not verify the requested account.",
+    );
+  if (identities.includes("temporary"))
+    sentences.push("Temporary is task-scoped and cannot select accounts.");
+  return sentences.join(" ");
+}
+
+/**
+ * The three tools a model sees, for a run that may open pages as `identities`: the identity
+ * field and its description offer only those, so the model never picks one the run would refuse.
+ * A client learns a run's identities from its admission (`identities()` on the capability).
+ */
+export function browserModelToolsFor(identities: readonly BrowserIdentity[]) {
+  const [first, ...rest] = identities;
+  if (first === undefined) throw new Error("A browser run needs at least one identity.");
+  return {
+    browser_run: {
+      schema: browserTools.browser_run.schema,
+      description:
+        "Run isolated async JavaScript on the selected tab. Use page locators, page.waitForTimeout(ms) up to 10000, or browser.observe/act/batch; an unsupported member fails naming its alternative. Return selected JSON. state persists per task/tab. Await calls sequentially; no raw evaluate, filesystem, network or extra model. Inspect receipts before retrying. includeObservation:true returns the final page. Limits: 20 actions, 40 reads, 60-second dispatch budget.",
+    },
+    browser_observe: {
+      schema: browserTools.browser_observe.schema,
+      description:
+        'Read page text and grounded refs. Use search, target or page for focused reads; full:true recovers suppressed text, baseline requests changes. screenshot:true returns a grounded image. [column=3/7 "Wed"] gives an element\'s layout column where reading order would misplace it. Refs expire after actions, navigation or handoff.',
+    },
+    browser_manage: {
+      schema: z
+        .object({
+          operation: z.enum([
+            "open",
+            "tabs",
+            "accounts",
+            "authenticate",
+            "handoff",
+            "reclaim",
+            "release",
+            "procedure",
+          ]),
+          url: z.url().optional(),
+          identity: z.enum([first, ...rest]).optional(),
+          account: handle.optional(),
+          newTab: z.boolean().optional(),
+          tab: handle.optional(),
+          reason: z.string().min(1).max(1000).optional(),
+          disposition: z.enum(["close", "deliverable"]).optional(),
+          input: procedureToolSchema.optional(),
+        })
+        .strict(),
+      description: `Manage tabs/accounts; procedure takes nested input. ${identityGuidance(identities)} Choose an authorized identity/account. Reuse listed tabs; open reuses a tab, newTab:true makes a copy. Handoff an observed tab with the page state and needed action; reclaim without asking or opening a copy. Owner Chrome tabs cannot be reclaimed. Release closes or retains a deliverable. Procedures are hints, never authority.`,
+    },
+  };
+}
+
+/** The model tools for a run of the browser service, which admits `browserRunIdentities`. */
+export const browserModelTools = browserModelToolsFor(browserRunIdentities);
 export type BrowserModelCall = { name: BrowserToolName; input: BrowserInput };
 export function resolveBrowserModelCall(name: string, input: BrowserInput): BrowserModelCall {
   if (name === "browser_run" || name === "browser_observe")

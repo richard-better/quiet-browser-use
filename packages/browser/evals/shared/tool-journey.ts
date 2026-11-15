@@ -14,9 +14,10 @@ import { generateText, stepCountIs, type LanguageModel, type ToolSet } from "ai"
 import { z } from "zod";
 import {
   BrowserModelContext,
-  browserModelTools,
+  browserModelToolsFor,
   resolveBrowserModelCall,
   type BrowserCapability,
+  type BrowserIdentity,
   type BrowserInput,
   type BrowserResult,
 } from "@quietlabs/browser-contract";
@@ -28,12 +29,14 @@ const presentationOptions = z.object({
 });
 
 /**
- * The three tools the runtime exposes, wired to one browser. `endTurn` clears the guard that
+ * The three tools the runtime exposes, wired to one browser and offering only the identities its
+ * run may open pages as. `endTurn` clears the guard that
  * refuses later calls in a turn whose earlier call changed the page or left it uncertain, the
  * same rule `runGeminiJourney` applies to a batch of calls in one response.
  */
 export function browserToolSet(options: {
   browser: BrowserCapability;
+  identities: readonly BrowserIdentity[];
   trace: JourneyTrace[];
   onStep?: (step: JourneyTrace) => Promise<void>;
   onPhase?: (phase: string) => void;
@@ -42,7 +45,7 @@ export function browserToolSet(options: {
   const modelContext = new BrowserModelContext();
   let stopped = false;
   const tools: ToolSet = Object.fromEntries(
-    Object.entries(browserModelTools).map(([name, definition]) => [
+    Object.entries(browserModelToolsFor(options.identities)).map(([name, definition]) => [
       name,
       {
         description: definition.description,
@@ -106,7 +109,10 @@ export async function runToolJourney(options: {
   /** Named by the caller: a model instance's own id is not the id the report should carry. */
   modelId: string;
   prompt: string;
-  browser: BrowserCapability;
+  /** A run's browser, which says what identities it was admitted with. */
+  browser: BrowserCapability & {
+    identities(signal?: AbortSignal): Promise<readonly BrowserIdentity[]>;
+  };
   maxTurns?: number;
   /** Retries per model call; the SDK backs off exponentially from two seconds. */
   maxRetries?: number;
@@ -118,19 +124,21 @@ export async function runToolJourney(options: {
   const modelId = options.modelId;
   const redact = options.redact ?? ((text: string) => text);
   const trace: JourneyTrace[] = [];
-  let phase = "model-call";
-  const { tools, endTurn } = browserToolSet({
-    browser: options.browser,
-    trace,
-    onStep: options.onStep,
-    onPhase: (next) => {
-      phase = next;
-    },
-    signal: options.signal,
-  });
+  let phase = "browser-admission";
   // Summed per finished step, so a run that fails partway still reports what it spent.
   const spent = { input: 0, cached: 0, output: 0, total: 0 };
   try {
+    const { tools, endTurn } = browserToolSet({
+      browser: options.browser,
+      identities: await options.browser.identities(options.signal),
+      trace,
+      onStep: options.onStep,
+      onPhase: (next) => {
+        phase = next;
+      },
+      signal: options.signal,
+    });
+    phase = "model-call";
     const signals = [AbortSignal.timeout(300_000)];
     if (options.signal) signals.push(options.signal);
     const result = await generateText({

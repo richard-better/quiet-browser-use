@@ -3,7 +3,7 @@
  * proxy and grader, a scripted model. Needs `mise run bench:setup` and Patchright's Chromium.
  */
 import { expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { LedgerEntry } from "./proxy/proxy";
@@ -93,6 +93,23 @@ test("every arm completes every family and is graded", async () => {
   });
   expect(new Set(ledger.map((entry) => entry.effort))).toEqual(new Set(["medium"]));
   for (const entry of ledger) expect(entry).toMatchObject({ outcome: "ok", usageReported: true });
+  // Quiet's tools offer only the identity its runs are admitted with, so no open is refused.
+  const quietRuns = (await readdir(join(run.batch!, "runs"))).filter((name) =>
+    name.includes("-quiet-"),
+  );
+  expect(quietRuns).toHaveLength(12);
+  for (const name of quietRuns) {
+    const steps = (await readFile(join(run.batch!, "runs", name, "quiet-trace.jsonl"), "utf8"))
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => z.object({ input: z.json(), result: z.json() }).parse(JSON.parse(line)));
+    expect(steps[0]?.input).toMatchObject({ operation: "open", identity: "temporary" });
+    expect(
+      steps.filter((step) =>
+        JSON.stringify(step.result).includes("not authorized for that identity"),
+      ),
+    ).toEqual([]);
+  }
   const record = JSON.parse(
     await readFile(
       join(run.batch!, "runs", "012-invoice-table-browser-use-pi-r1", "run.json"),

@@ -93,6 +93,11 @@ function textOf(value: unknown): string {
   return "";
 }
 
+/** The identity enum of a tool's JSON Schema parameters. */
+const identityOptions = z.object({
+  properties: z.object({ identity: z.object({ enum: z.array(z.string()) }) }),
+});
+
 /** What a policy needs from a request: its tools, the task, and the tools' results so far. */
 function viewOf(body: CodexRequest): RequestView {
   const user: string[] = [];
@@ -102,8 +107,10 @@ function viewOf(body: CodexRequest): RequestView {
     else if ((entry.type === undefined || entry.type === "message") && entry.role === "user")
       user.push(textOf(entry.content));
   }
+  const manage = body.tools?.find((tool) => tool.name === "browser_manage");
   return {
     tools: (body.tools ?? []).flatMap((tool) => (tool.name ? [tool.name] : [])),
+    identities: identityOptions.safeParse(manage?.parameters).data?.properties.identity.enum ?? [],
     instructions: body.instructions,
     userText: user.join("\n"),
     outputs,

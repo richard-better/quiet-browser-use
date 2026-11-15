@@ -1,10 +1,15 @@
 /** The browser contract: what the Runtime, the browser host and the evals share. */
-export { browserIdentitySchema, browserRunAdmittedSchema } from "./identity";
+export { browserIdentitySchema, browserRunAdmittedSchema, browserRunIdentities } from "./identity";
 export type { BrowserAccountScope, BrowserIdentity } from "./identity";
 export { loginAccessSchema } from "./result";
 export { browserPaymentCredentialSchema } from "./payment";
 export type { BrowserPaymentCredential } from "./payment";
-export { browserModelTools, browserTools, resolveBrowserModelCall } from "./tools";
+export {
+  browserModelTools,
+  browserModelToolsFor,
+  browserTools,
+  resolveBrowserModelCall,
+} from "./tools";
 export type {
   BrowserAction,
   BrowserCapability,

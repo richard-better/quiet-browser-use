@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import type { BrowserIdentity } from "@quietlabs/browser-contract";
+import { browserRunIdentities } from "@quietlabs/browser-contract";
 import type { LocalTracing } from "@quietlabs/telemetry/local-tracing";
 import type { PlaywrightBlocker } from "@ghostery/adblocker-playwright";
 import { agentLogins, type BrowserLogins } from "./credentials";
@@ -9,9 +9,6 @@ import { createBrowserRoutes } from "./routes";
 export { loadAdBlocker } from "./ad-blocker";
 export type { BrowserLogins } from "./credentials";
 export { cdpBrowserLauncher, type BrowserLauncher } from "./managed";
-
-/** The identities every run may use: a disposable browser and the agent's own profiles. */
-const RUN_IDENTITIES: readonly BrowserIdentity[] = ["temporary", "agent"];
 
 /** The browser service mounted in a host's listener. There is no listener here. */
 export type BrowserService = {
@@ -48,7 +45,7 @@ export async function startBrowser(options: {
   try {
     const routes = createBrowserRoutes({
       module: managed.module,
-      identities: () => RUN_IDENTITIES,
+      identities: () => browserRunIdentities,
       localTracing: options.localTracing,
     });
     return {

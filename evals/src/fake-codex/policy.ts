@@ -14,6 +14,8 @@ import { scenarioOfText, type ScenarioName } from "../scenarios";
 
 export type RequestView = {
   tools: string[];
+  /** The identities `browser_manage` offers, when the arm is Quiet. */
+  identities: string[];
   instructions: string;
   /** Every user message, joined: the task, and anything the arm adds as the user. */
   userText: string;
@@ -214,8 +216,13 @@ function quietCode(task: Task, outputs: string[]): string | undefined {
 /** Quiet: open (which observes), act through `browser_run`, observe again when it has to. */
 function quiet(request: RequestView, task: Task): FakeTurn {
   const [opened] = request.outputs;
+  // gpt-6.1-sol opened as agent whenever the tool offered it, though the run admits only
+  // temporary (2026-11-15 batch); so does this, and a refused open fails the run.
+  const identity = request.identities.includes("agent") ? "agent" : request.identities[0];
   if (opened === undefined)
-    return { call: { name: "browser_manage", arguments: { operation: "open", url: task.url } } };
+    return {
+      call: { name: "browser_manage", arguments: { operation: "open", url: task.url, identity } },
+    };
   const tab = /"tab":"([^"]+)"/.exec(opened)?.[1];
   if (!tab) return { message: `No tab in the open result: ${opened.slice(0, 500)}` };
   const seen = request.outputs.map(textOf).join("\n");

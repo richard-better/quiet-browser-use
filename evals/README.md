@@ -126,4 +126,5 @@ solves every family, development and held-out variants alike, with the asking ar
 and reads its answer from their results. `mise run bench:test` runs every family through every
 arm this way. Quiet's tools never show the model the canvas's pixels, so the scripted Quiet arm
 clicks where the fixture draws the requested colour; the competitors' scripts find it in the
-pixels.
+pixels. The scripted Quiet arm opens as `agent` whenever `browser_manage` offers it, as
+gpt-6.1-sol did, so a tool that offers an identity the run is not admitted with fails the run.

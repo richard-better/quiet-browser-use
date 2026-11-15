@@ -9,6 +9,7 @@ function harness(results: BrowserResult[] = [{ status: "succeeded", tabs: [] }])
   const trace: JourneyTrace[] = [];
   const { tools, endTurn } = browserToolSet({
     trace,
+    identities: ["temporary"],
     browser: {
       async execute(name, input) {
         dispatched.push({ name, input });
