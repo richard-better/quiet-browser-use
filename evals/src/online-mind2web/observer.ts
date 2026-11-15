@@ -240,21 +240,37 @@ export class BrowserObserver {
       .object({ sessionId: z.string() })
       .parse(await cdp.send("Target.attachToTarget", { targetId: target.targetId, flatten: true }));
     try {
-      const shot = z
-        .object({ data: z.string() })
-        .parse(
-          await cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 75 }, sessionId),
-        );
-      const directory = join(this.traceDirectory, "screenshots");
-      await mkdir(directory, { recursive: true, mode: 0o700 });
-      const name = `${String(this.looks.length + 1).padStart(4, "0")}-request-${look.request}.jpg`;
-      await writeFile(join(directory, name), Buffer.from(shot.data, "base64"), { mode: 0o600 });
-      look.screenshot = join("screenshots", name);
       // The target's own title lags behind a navigation; the document's does not.
       const page = await this.#read(cdp, sessionId).catch(() => undefined);
       if (page) Object.assign(look, page);
+      const shot = await this.#screenshot(cdp, sessionId);
+      const directory = join(this.traceDirectory, "screenshots");
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      const name = `${String(this.looks.length + 1).padStart(4, "0")}-request-${look.request}.jpg`;
+      await writeFile(join(directory, name), Buffer.from(shot, "base64"), { mode: 0o600 });
+      look.screenshot = join("screenshots", name);
     } finally {
       await cdp.send("Target.detachFromTarget", { sessionId }).catch(() => {});
+    }
+  }
+
+  /**
+   * The viewport as a JPEG. Chrome refuses ("Unable to capture screenshot") until a page has
+   * drawn its first frame, which on a loaded machine can trail its load: a few tries, then the
+   * look keeps its URL, title and text without an image.
+   */
+  async #screenshot(cdp: Cdp, sessionId: string) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return z
+          .object({ data: z.string() })
+          .parse(
+            await cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 75 }, sessionId),
+          ).data;
+      } catch (error) {
+        if (attempt >= 4) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 300 * attempt));
+      }
     }
   }
 
