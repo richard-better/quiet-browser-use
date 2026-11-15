@@ -3,6 +3,7 @@
  * proxy and grader, a scripted model. Needs `mise run bench:setup` and Patchright's Chromium.
  */
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -159,6 +160,97 @@ test("a cap the first call could cross stops the batch before anything is spent"
   expect(record).toMatchObject({ failure: "spend-cap", model: { calls: 1, usd: 0 } });
   expect(run.stdout).toContain("1 of 36 planned runs; stopped by the spend cap, 35 not run.");
 }, 60_000);
+
+/** Waits for `found` to return something, checking every 100 ms for at most `ms`. */
+async function until<T>(found: () => Promise<T | undefined>, ms: number, what: string) {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const value = await found();
+    if (value !== undefined) return value;
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}.`);
+    await Bun.sleep(100);
+  }
+}
+
+for (const signal of ["SIGTERM", "SIGINT"] as const)
+  // timeout-justified: a Quiet run and the start of a browser-use run, each launching Chromium.
+  test(`${signal} stops the run in progress and still writes the report and the ledger row`, async () => {
+    const directory = await mkdtemp(join(tmpdir(), "bench-stop-"));
+    const ledger = join(directory, "ledger.md");
+    await writeFile(
+      ledger,
+      "| When (UTC) | Batch | Runs | Spend | Running total |\n| --- | --- | --- | --- | --- |\n| 2026-11-15 15:04 | `earlier` | 6 | $1.0000 | $1.0000 |\n",
+    );
+    const child = Bun.spawn(
+      [
+        "bun",
+        "--no-env-file",
+        "evals/src/bench.ts",
+        "--upstream=fake",
+        "--reps=1",
+        "--scenarios=invoice-table",
+        "--max-spend-usd=5",
+        `--ledger=${ledger}`,
+      ],
+      {
+        cwd: ROOT,
+        stdout: "pipe",
+        stderr: "pipe",
+        env: { PATH: process.env.PATH, HOME: process.env.HOME },
+      },
+    );
+    let stderr = "";
+    const decoder = new TextDecoder();
+    const reading = (async () => {
+      for await (const chunk of child.stderr) stderr += decoder.decode(chunk);
+    })();
+    const stdout = new Response(child.stdout).text();
+    try {
+      const batch = await until(
+        async () => /Writing the batch to (\S+)\./.exec(stderr)?.[1],
+        60_000,
+        "the batch directory",
+      );
+      // The second run, browser-use's, is in progress once its first model request arrives.
+      const second = join(ROOT, batch, "runs", "002-invoice-table-browser-use-r1");
+      await until(
+        async () =>
+          (await readdir(join(second, "model")).catch(() => [])).some((name) =>
+            name.endsWith("-request.json"),
+          ) || undefined,
+        120_000,
+        "browser-use's first model request",
+      );
+      child.kill(signal);
+      const code = await child.exited;
+      await reading;
+      expect(code).toBe(signal === "SIGTERM" ? 143 : 130);
+      expect(stderr).toContain(`002-invoice-table-browser-use-r1: interrupted by ${signal}`);
+      const report = JSON.parse(await readFile(join(ROOT, batch, "report.json"), "utf8"));
+      expect(report).toMatchObject({ stoppedBecause: signal, notRun: 2 });
+      expect(report.comparison.arms).toEqual([
+        expect.objectContaining({ arm: "quiet", runs: 1, successes: 1 }),
+        expect.objectContaining({ arm: "browser-use", runs: 0 }),
+        expect.objectContaining({ arm: "browser-use-pi", runs: 0 }),
+      ]);
+      expect(await stdout).toContain(`1 of 3 planned runs; stopped by ${signal}, 2 not run.`);
+      // The run cut short has its trace and a note, but no result.
+      expect(JSON.parse(await readFile(join(second, "interrupted.json"), "utf8"))).toMatchObject({
+        stoppedBy: signal,
+      });
+      expect(existsSync(join(second, "run.json"))).toBe(false);
+      const spent = report.spentUsd as number;
+      expect(spent).toBeGreaterThan(0);
+      const row = (await readFile(ledger, "utf8")).trim().split("\n").at(-1)!;
+      expect(row).toContain(
+        `\`${batch}\` (stopped by ${signal}, 2 not run) | 1 | $${spent.toFixed(4)} |`,
+      );
+      expect(row).toEndWith(`| $${(1 + spent).toFixed(4)} |`);
+    } finally {
+      if (child.exitCode === null) child.kill("SIGKILL");
+      await rm(directory, { recursive: true, force: true });
+    }
+  }, 240_000);
 
 /**
  * A stand-in for two live Online-Mind2Web tasks on loopback: a shop that lets everyone in, with a

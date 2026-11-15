@@ -81,6 +81,7 @@ await settle({
         chromium: { executablePath: "", headless: true },
         directory,
         traceDirectory: directory,
+        signal: new AbortController().signal,
       },
       { executable: "node", args: [script] },
       (status) => (status === "completed" ? undefined : "agent-crash"),

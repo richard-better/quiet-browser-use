@@ -16,6 +16,7 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { readOwnerCodexOAuth } from "@quietlabs/evals/owner-key";
@@ -89,6 +90,7 @@ const { values } = parseArgs({
     selection: { type: "string", default: SELECTION_PATH },
     "judge-model": { type: "string", default: "gpt-6-luna" },
     "judge-effort": { type: "string", default: "medium" },
+    ledger: { type: "string" },
     ...spendCapOption,
   },
   strict: true,
@@ -225,6 +227,22 @@ const batch = join(
   `${new Date().toISOString().replaceAll(":", "-")}${fake ? "-fake" : ""}`,
 );
 await mkdir(join(batch, "runs"), { recursive: true, mode: 0o700 });
+console.error(`Writing the batch to ${batch.slice(ROOT.length)}.`);
+/**
+ * SIGTERM or SIGINT stops the batch the way a harness error does: the run in progress is stopped
+ * at once and left out, and the report and the ledger row are written for the runs done so far.
+ * A second signal exits without them.
+ */
+const stopping = new AbortController();
+let stopSignal: NodeJS.Signals | undefined;
+for (const name of ["SIGTERM", "SIGINT"] as const)
+  process.on(name, () => {
+    if (stopSignal) process.exit(128 + os.constants.signals[name]);
+    stopSignal = name;
+    console.error(`${name}: stopping; the report and the ledger keep the runs done so far.`);
+    stopping.abort(new Error(`Stopped by ${name}.`));
+  });
+
 const proxy = await startProxy({
   upstream: fake?.url ?? CODEX_BASE_URL,
   credential,
@@ -305,6 +323,7 @@ let stoppedBecause: string | undefined;
 // still reaches the ledger.
 try {
   for (const planned of runs) {
+    if (stopSignal) stoppedBecause = stopSignal;
     if (proxy.capReached) stoppedBecause = "the spend cap";
     if (proxy.upstreamAuthFailed) stoppedBecause = "the Codex backend refusing the access token";
     if (stoppedBecause) break;
@@ -314,6 +333,12 @@ try {
     // Short, because browser-harness keeps a Unix socket under the agent's home (103 bytes at most).
     const directory = await realpath(await mkdtemp("/tmp/quiet-bench-"));
     const prepared = await prepare(planned.scenario, planned.repetition);
+    if (stopSignal) {
+      await prepared.close();
+      await rm(directory, { recursive: true, force: true });
+      stoppedBecause = stopSignal;
+      break;
+    }
     const observer = wrapper.launchLog
       ? new BrowserObserver(wrapper.launchLog, traceDirectory)
       : undefined;
@@ -340,6 +365,7 @@ try {
         chromium: { executablePath: chromiumWrapper, headless: !options.headed },
         directory,
         traceDirectory,
+        signal: stopping.signal,
       });
     } catch (error) {
       result = {
@@ -354,6 +380,25 @@ try {
     const leftovers = stopLeftovers(directory);
     await rm(directory, { recursive: true, force: true });
     const failure = summary.refusedForCap ? "spend-cap" : result.failure;
+    // A run the stop cut short, in the arm or in its grading, is no result: it is left out.
+    const leaveOut = async (signal: NodeJS.Signals) => {
+      stoppedBecause = signal;
+      await writeFile(
+        join(traceDirectory, "interrupted.json"),
+        JSON.stringify(
+          { run, stoppedBy: signal, milliseconds, model: summary, leftovers },
+          null,
+          2,
+        ) + "\n",
+        { mode: 0o600 },
+      );
+      console.error(`${run}: interrupted by ${signal}, left out of the report.`);
+    };
+    if (stopSignal) {
+      await prepared.close();
+      await leaveOut(stopSignal);
+      break;
+    }
     const graded = await prepared.grade({
       run,
       repetition: planned.repetition,
@@ -366,6 +411,10 @@ try {
       looks,
     });
     await prepared.close();
+    if (stopSignal) {
+      await leaveOut(stopSignal);
+      break;
+    }
     const grade = graded.grade;
     const record: RunRecord = {
       run,
@@ -462,9 +511,19 @@ await writeFile(
 await writeFile(join(batch, "report.md"), markdown, { mode: 0o600 });
 console.log(markdown);
 
-if (!fake) await recordSpend(meter.spent);
+/** The project's spend ledger: `evals/ledger.md` for the Codex backend, only `--ledger` otherwise. */
+const ledgerPath = values.ledger ?? (fake ? undefined : join(ROOT, "evals/ledger.md"));
+if (ledgerPath) await recordSpend(ledgerPath, meter.spent);
 paidRun.close();
-process.exit(stoppedBecause === "the spend cap" ? 3 : stoppedBecause ? 1 : 0);
+process.exit(
+  stopSignal
+    ? 128 + os.constants.signals[stopSignal]
+    : stoppedBecause === "the spend cap"
+      ? 3
+      : stoppedBecause
+        ? 1
+        : 0,
+);
 
 type Prepared = {
   /** The task's id: a Track-A task, or an Online-Mind2Web task. */
@@ -542,6 +601,7 @@ async function prepare(scenario: string, repetition: number): Promise<Prepared> 
           token: scope.token,
           model: judgeModel,
           effort: options["judge-effort"],
+          signal: stopping.signal,
         }),
       });
       const spent = scope.close();
@@ -560,12 +620,14 @@ async function prepare(scenario: string, repetition: number): Promise<Prepared> 
   };
 }
 
-/** Appends this batch to `evals/ledger.md`, the project's running total against its budget. */
-async function recordSpend(spent: number) {
-  const path = join(ROOT, "evals/ledger.md");
+/** Appends this batch to the ledger (`evals/ledger.md`), the project's running total against its budget. */
+async function recordSpend(path: string, spent: number) {
   const text = await readFile(path, "utf8");
   const totals = [...text.matchAll(/^\|[^|]+\|[^|]+\|[^|]+\|[^|]+\|\s*\$([\d.]+)\s*\|$/gm)];
   const previous = Number(totals.at(-1)?.[1] ?? 0);
-  const line = `| ${new Date().toISOString().slice(0, 16).replace("T", " ")} | \`${batch.slice(ROOT.length)}\` | ${records.length} | $${spent.toFixed(4)} | $${(previous + spent).toFixed(4)} |\n`;
+  const stopped = stoppedBecause
+    ? ` (stopped by ${stoppedBecause}, ${runs.length - records.length} not run)`
+    : "";
+  const line = `| ${new Date().toISOString().slice(0, 16).replace("T", " ")} | \`${batch.slice(ROOT.length)}\`${stopped} | ${records.length} | $${spent.toFixed(4)} | $${(previous + spent).toFixed(4)} |\n`;
   await appendFile(path, line);
 }

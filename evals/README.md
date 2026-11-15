@@ -34,6 +34,7 @@ mise run bench -- --suite=online-mind2web --reps=10  # prints the plan and estim
 | `--headed`        | off                                | Show the browsers.                                              |
 | `--upstream`      | `codex`                            | `fake` serves the model from the scripted fake backend instead. |
 | `--max-spend-usd` | none                               | Without it the run prints its estimate and exits.               |
+| `--ledger`        | `evals/ledger.md` (Codex only)     | The spend ledger the batch appends its row to.                  |
 | `--judge-model`   | `gpt-6-luna`                       | Online-Mind2Web: WebJudge's model, upstream's recommendation.   |
 | `--judge-effort`  | `medium`                           | Online-Mind2Web: WebJudge's reasoning effort.                   |
 | `--dataset`       | `.quiet/evaluations/datasets/...`  | Online-Mind2Web: the local copy of `Online_Mind2Web.json`.      |
@@ -59,6 +60,12 @@ Each invocation writes a batch under `.quiet/evaluations/benchmark/<timestamp>/`
 
 A run against the real backend also appends its spend to [`ledger.md`](ledger.md), the running
 total against the project's $500 budget.
+
+SIGTERM or SIGINT stops a batch without losing it: the run in progress is stopped at once (Quiet's
+loop is aborted, a competitor's process group is stopped by PID) and left out, with its trace and
+an `interrupted.json` note but no `run.json`; then the report and the ledger row are written for
+the runs done so far, and the runner exits with 143 or 130. A second signal exits at once without
+them.
 
 ## The arms
 

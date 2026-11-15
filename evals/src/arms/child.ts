@@ -1,7 +1,8 @@
 /**
  * Runs a competitor's agent as its own process: a scrubbed environment (no credentials, its own
  * home and temporary directory, telemetry and update checks off), its output in the run's trace,
- * and a hard stop of its whole process group, by PID, a little after its own time limit.
+ * and a hard stop of its whole process group, by PID, a little after its own time limit or as soon
+ * as the batch is told to stop.
  */
 import { execFileSync, spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
@@ -107,15 +108,20 @@ export async function runDriver(
   });
   await started;
   let stopped = false;
-  const stop = setTimeout(() => {
+  const stopNow = () => {
+    if (stopped) return;
     stopped = true;
     if (child.pid) signalProcessGroup(child.pid, "SIGTERM");
     setTimeout(() => {
       if (child.pid && child.exitCode === null) signalProcessGroup(child.pid, "SIGKILL");
     }, 5_000).unref();
-  }, run.timeoutMs + GRACE_MS);
+  };
+  const stop = setTimeout(stopNow, run.timeoutMs + GRACE_MS);
+  if (run.signal.aborted) stopNow();
+  run.signal.addEventListener("abort", stopNow, { once: true });
   const { code, signal } = await exited;
   clearTimeout(stop);
+  run.signal.removeEventListener("abort", stopNow);
   // The agent's browser and workers share its process group; none may outlive the run.
   if (child.pid) signalProcessGroup(child.pid, "SIGKILL");
   await new Promise<void>((resolve) => log.end(resolve));

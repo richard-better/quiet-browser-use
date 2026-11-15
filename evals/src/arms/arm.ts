@@ -17,6 +17,8 @@ export type ArmRun = {
   directory: string;
   /** Where the arm keeps its own log and result. */
   traceDirectory: string;
+  /** Aborted when the batch is told to stop (SIGTERM, SIGINT): the arm stops at once. */
+  signal: AbortSignal;
 };
 
 export type ArmResult = {

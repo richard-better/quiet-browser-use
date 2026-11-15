@@ -63,7 +63,7 @@ export const quietArm: Arm = {
         prompt: run.task,
         browser,
         maxTurns: run.maxSteps,
-        signal: AbortSignal.timeout(run.timeoutMs),
+        signal: AbortSignal.any([AbortSignal.timeout(run.timeoutMs), run.signal]),
         onStep: async (step: JourneyTrace) => {
           await appendFile(tracePath, JSON.stringify(step) + "\n");
         },

@@ -202,6 +202,8 @@ export function proxiedJudgeModel(options: {
   token: string;
   model: string;
   effort: string;
+  /** Aborts the judge's calls, as when the batch is told to stop. */
+  signal?: AbortSignal;
 }): JudgeModel {
   return async (call) => {
     const body = {
@@ -230,6 +232,7 @@ export function proxiedJudgeModel(options: {
         method: "POST",
         headers: { authorization: `Bearer ${options.token}`, "content-type": "application/json" },
         body: JSON.stringify(body),
+        ...(options.signal ? { signal: options.signal } : {}),
       });
       if (response.ok) {
         const reply = completed.parse(await response.json());
