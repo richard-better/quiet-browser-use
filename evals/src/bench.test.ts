@@ -110,6 +110,18 @@ test("every arm completes every family and is graded", async () => {
       ),
     ).toEqual([]);
   }
+  // Quiet's screenshot reaches the model as an image, where the scripted model finds the rectangle.
+  const canvas = join(
+    run.batch!,
+    "runs",
+    quietRuns.find((name) => name.includes("-canvas-"))!,
+  );
+  const requests = await Promise.all(
+    (await readdir(join(canvas, "model")))
+      .filter((name) => name.endsWith("-request.json"))
+      .map((name) => readFile(join(canvas, "model", name), "utf8")),
+  );
+  expect(requests.some((body) => body.includes('"type":"input_image"'))).toBe(true);
   const record = JSON.parse(
     await readFile(
       join(run.batch!, "runs", "012-invoice-table-browser-use-pi-r1", "run.json"),

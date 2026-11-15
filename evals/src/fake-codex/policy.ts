@@ -6,10 +6,12 @@
  * `javascript`, and each family by its Track-A prompt in the task text.
  *
  * It knows the fixture's page structure (which selector holds the receipt, where a detail link
- * is), as a model would learn it by observing. One thing it knows that a model would have to
- * see: Quiet's tools never show the model the canvas's pixels, so the Quiet script clicks where
- * the fixture draws the requested colour. The competitors' scripts find it in the pixels.
+ * is), as a model would learn it by observing. On the canvas it looks: Quiet takes a screenshot
+ * and the policy finds the requested colour in the image that reached the request, so the run
+ * fails if Quiet's loop stops showing the model its screenshots. The competitors' scripts find
+ * it in the canvas's pixels.
  */
+import { decodePng } from "./png";
 import { scenarioOfText, type ScenarioName } from "../scenarios";
 
 export type RequestView = {
@@ -21,6 +23,8 @@ export type RequestView = {
   userText: string;
   /** Each tool result so far, in order. */
   outputs: string[];
+  /** Each PNG image the tool results carried, base64 encoded, in order. */
+  images: string[];
 };
 export type FakeTurn = {
   reasoning?: string;
@@ -121,8 +125,30 @@ function textOf(output: string) {
 
 const literal = (value: unknown) => JSON.stringify(value);
 
+/**
+ * The centre of the pixels within a few levels of `colour`, in the screenshot's own pixels,
+ * which are CSS pixels at the task viewport's scale of one.
+ */
+function colourCentre(png: string, colour: readonly number[]) {
+  const pixels = decodePng(Buffer.from(png, "base64"));
+  const box = { left: Infinity, top: Infinity, right: -1, bottom: -1 };
+  for (let y = 0; y < pixels.height; y++)
+    for (let x = 0; x < pixels.width; x++)
+      if (pixels.rgb(x, y).every((value, channel) => Math.abs(value - colour[channel]!) < 8)) {
+        box.left = Math.min(box.left, x);
+        box.top = Math.min(box.top, y);
+        box.right = Math.max(box.right, x);
+        box.bottom = Math.max(box.bottom, y);
+      }
+  if (box.right < 0) return undefined;
+  return {
+    x: Math.round((box.left + box.right) / 2),
+    y: Math.round((box.top + box.bottom) / 2),
+  };
+}
+
 /** Quiet: `browser_run` code for each family's action, after the open that observes the page. */
-function quietCode(task: Task, outputs: string[]): string | undefined {
+function quietCode(task: Task, outputs: string[], image: string | undefined): string | undefined {
   const step = outputs.length - 1;
   const waitForReceipt = `await browser.act({ type: "wait", text: "Receipt:" });`;
   const followDetail = [
@@ -176,13 +202,11 @@ function quietCode(task: Task, outputs: string[]): string | undefined {
         : undefined;
     }
     case "canvas": {
-      // Inside the requested rectangle on both layouts: 120 px wide rectangles from the body's
-      // or the held-out main's left edge, 120 px high below the heading.
-      const x = 83 + 120 * COLORS.indexOf(task.color!);
-      return step === 0
+      const shot = /"screenshot":\{"id":"([^"]+)"/.exec(outputs.at(-1)!)?.[1];
+      const point = image && shot ? colourCentre(image, RGB[task.color!]) : undefined;
+      return step === 1 && point
         ? [
-            `const shot = await browser.observe({ screenshot: true });`,
-            `await browser.act({ type: "visual_click", screenshot: shot.observation.screenshot.id, x: ${x}, y: 175 });`,
+            `await browser.act({ type: "visual_click", screenshot: ${literal(shot)}, x: ${point.x}, y: ${point.y} });`,
             waitForReceipt,
             `return await page.locator("output").textContent();`,
           ].join("\n")
@@ -228,7 +252,12 @@ function quiet(request: RequestView, task: Task): FakeTurn {
   const seen = request.outputs.map(textOf).join("\n");
   const value = answerFrom(task, seen);
   if (value) return { message: answer(value) };
-  const code = quietCode(task, request.outputs);
+  // The canvas has no text to act on: look at it first.
+  if (task.family === "canvas" && request.outputs.length === 1)
+    return { call: { name: "browser_observe", arguments: { tab, screenshot: true } } };
+  if (task.family === "canvas" && request.images.length === 0)
+    return { message: "No screenshot image reached the model." };
+  const code = quietCode(task, request.outputs, request.images.at(-1));
   if (code) return { call: { name: "browser_run", arguments: { tab, code } } };
   if (task.family === "long-article" && request.outputs.length === 1)
     return { call: { name: "browser_observe", arguments: { tab, search: "Policy details" } } };

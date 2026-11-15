@@ -98,13 +98,30 @@ const identityOptions = z.object({
   properties: z.object({ identity: z.object({ enum: z.array(z.string()) }) }),
 });
 
+const imagePart = z.object({
+  type: z.literal("input_image"),
+  image_url: z.string().startsWith("data:image/png;base64,"),
+});
+
+/** The PNG images in a tool result's content, base64 encoded. */
+function imagesOf(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((part) => {
+    const image = imagePart.safeParse(part).data;
+    return image ? [image.image_url.slice("data:image/png;base64,".length)] : [];
+  });
+}
+
 /** What a policy needs from a request: its tools, the task, and the tools' results so far. */
 function viewOf(body: CodexRequest): RequestView {
   const user: string[] = [];
   const outputs: string[] = [];
+  const images: string[] = [];
   for (const entry of body.input) {
-    if (entry.type === "function_call_output") outputs.push(textOf(entry.output));
-    else if ((entry.type === undefined || entry.type === "message") && entry.role === "user")
+    if (entry.type === "function_call_output") {
+      outputs.push(textOf(entry.output));
+      images.push(...imagesOf(entry.output));
+    } else if ((entry.type === undefined || entry.type === "message") && entry.role === "user")
       user.push(textOf(entry.content));
   }
   const manage = body.tools?.find((tool) => tool.name === "browser_manage");
@@ -114,6 +131,7 @@ function viewOf(body: CodexRequest): RequestView {
     instructions: body.instructions,
     userText: user.join("\n"),
     outputs,
+    images,
   };
 }
 

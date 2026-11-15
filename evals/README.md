@@ -124,7 +124,8 @@ event order and every event's fields against that capture. A scripted policy pla
 solves every family, development and held-out variants alike, with the asking arm's own tools
 (Quiet's `browser_run` and `browser_observe`; one Python or JavaScript cell for the competitors)
 and reads its answer from their results. `mise run bench:test` runs every family through every
-arm this way. Quiet's tools never show the model the canvas's pixels, so the scripted Quiet arm
-clicks where the fixture draws the requested colour; the competitors' scripts find it in the
-pixels. The scripted Quiet arm opens as `agent` whenever `browser_manage` offers it, as
-gpt-6.1-sol did, so a tool that offers an identity the run is not admitted with fails the run.
+arm this way. On the canvas the scripted Quiet arm takes a screenshot and finds the requested
+colour in the image its request carried, so the run fails if Quiet's loop stops showing the model
+its screenshots; the competitors' scripts find it in the canvas's pixels. The scripted Quiet arm
+also opens as `agent` whenever `browser_manage` offers it, as gpt-6.1-sol did, so a tool that
+offers an identity the run is not admitted with fails the run.

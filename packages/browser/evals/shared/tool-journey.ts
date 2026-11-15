@@ -5,12 +5,20 @@
  * proves nothing. This runs the same three tools, the same system prompt and the same guard
  * through the AI SDK, so the only difference between two runs of it is the model id.
  *
- * It is not a replacement for `runGeminiJourney`: it does not return screenshots to the model, so
- * a task that can only be finished by clicking a coordinate is out of reach here. That keeps one
- * code path for every model rather than a per-provider image encoding, and it matches what the Jev
- * loop can reach, which is what this arm is being compared against.
+ * A screenshot reaches the model as Quiet's runtime sends it (`browserToolResult` in
+ * `packages/runtime/src/features/browser/result.ts`): the presented result as text, and the image
+ * beside it as a native image part, which the AI SDK encodes for each provider. Only the newest
+ * `SCREENSHOTS_IN_CONTEXT` stay in the request; older ones become a line saying so, so a run that
+ * takes many screenshots does not resend them all on every call.
  */
-import { generateText, stepCountIs, type LanguageModel, type ToolSet } from "ai";
+import {
+  generateText,
+  stepCountIs,
+  type LanguageModel,
+  type ModelMessage,
+  type ToolResultPart,
+  type ToolSet,
+} from "ai";
 import { z } from "zod";
 import {
   BrowserModelContext,
@@ -27,6 +35,65 @@ const presentationOptions = z.object({
   full: z.boolean().optional(),
   includeObservation: z.boolean().optional(),
 });
+
+/** Enough to compare the page before and after a visual action. */
+export const SCREENSHOTS_IN_CONTEXT = 2;
+
+/** A tool call's result as the model gets it: the presented result, and its screenshot if any. */
+type ModelFacing = {
+  presented: z.infer<ReturnType<typeof z.json>>;
+  image?: { mediaType: string; data: string };
+};
+
+function modelOutput({ presented, image }: ModelFacing): ToolResultPart["output"] {
+  if (!image) return { type: "json", value: presented };
+  return {
+    type: "content",
+    value: [
+      { type: "text", text: JSON.stringify(presented) },
+      { type: "file", mediaType: image.mediaType, data: { type: "data", data: image.data } },
+    ],
+  };
+}
+
+const isImage = (part: { type: string; mediaType?: string }) =>
+  part.type === "file" && part.mediaType?.startsWith("image/") === true;
+
+/**
+ * `messages` with every screenshot but the newest `keep` replaced by a line saying it was left
+ * out, the way the runtime keeps the newest images when a request would carry too many.
+ */
+export function keepNewestScreenshots(messages: ModelMessage[], keep = SCREENSHOTS_IN_CONTEXT) {
+  let kept = 0;
+  return messages
+    .toReversed()
+    .map((message): ModelMessage => {
+      if (message.role !== "tool") return message;
+      return {
+        ...message,
+        content: message.content.map((part) => {
+          if (part.type !== "tool-result" || part.output.type !== "content") return part;
+          const { value } = part.output;
+          if (!value.some(isImage)) return part;
+          return {
+            ...part,
+            output: {
+              ...part.output,
+              value: value.map((item) => {
+                if (!isImage(item)) return item;
+                if (kept++ < keep) return item;
+                return {
+                  type: "text" as const,
+                  text: `[Screenshot from this ${part.toolName} result left out to keep the request small. Take a new screenshot to see the page.]`,
+                };
+              }),
+            },
+          };
+        }),
+      };
+    })
+    .toReversed();
+}
 
 /**
  * The three tools the runtime exposes, wired to one browser and offering only the identities its
@@ -50,7 +117,8 @@ export function browserToolSet(options: {
       {
         description: definition.description,
         inputSchema: definition.schema,
-        async execute(input: BrowserInput) {
+        toModelOutput: ({ output }: { output: ModelFacing }) => modelOutput(output),
+        async execute(input: BrowserInput): Promise<ModelFacing> {
           options.onPhase?.("browser-tool");
           let result: BrowserResult;
           if (stopped)
@@ -90,7 +158,14 @@ export function browserToolSet(options: {
             (name === "browser_manage" && JSON.stringify(input).includes('"open"'))
           )
             stopped = true;
-          return JSON.parse(JSON.stringify(presented));
+          // Code's own screenshots carry no data; the result's observation keeps the image.
+          const screenshot = result.observation?.screenshot;
+          return {
+            presented: JSON.parse(JSON.stringify(presented)),
+            ...(screenshot?.data
+              ? { image: { mediaType: screenshot.mimeType, data: screenshot.data } }
+              : {}),
+          };
         },
       },
     ]),
@@ -147,6 +222,7 @@ export async function runToolJourney(options: {
       prompt: options.prompt,
       tools,
       stopWhen: stepCountIs(options.maxTurns ?? 25),
+      prepareStep: ({ messages }) => ({ messages: keepNewestScreenshots(messages) }),
       maxRetries: options.maxRetries ?? 2,
       abortSignal: AbortSignal.any(signals),
       onStepFinish(step) {
