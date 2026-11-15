@@ -120,7 +120,7 @@ async function fixture(
         const path = new URL(input instanceof Request ? input.url : input).pathname;
         calls.push(path);
         if (path === "/healthz") return Response.json({ boot: "1" });
-        if (path === "/runs") return Response.json({ id: run });
+        if (path === "/runs") return Response.json({ id: run, identities: ["temporary"] });
         if (path.endsWith("/finish")) return Response.json({ finished: true });
         if (path.endsWith("/discard")) {
           discardCalls++;

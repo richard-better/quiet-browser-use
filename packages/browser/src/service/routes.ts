@@ -45,16 +45,20 @@ type RouteResult =
   | OwnerSnapshot
   | { completed: boolean }
   | { discarded: boolean }
-  | { id: string }
+  | RunAdmitted
   | { finished: boolean }
   | { data: string }
   | { observation: BrowserObservation };
+
+/** What admitting a run, or looking it up, replies: its id and the identities it may open pages as. */
+type RunAdmitted = { id: string; identities: BrowserIdentity[] };
 
 /** An admitted run, with the requests it is serving and the discard that ends it. */
 type Run = {
   sessionId: string;
   runId: string;
   capability: BrowserCapability;
+  identities: readonly BrowserIdentity[];
   finishedAt?: number;
   active: Set<Promise<unknown>>;
   /** Aborted once a discard starts; the run admits nothing more until a discard succeeds. */
@@ -115,7 +119,7 @@ export function createBrowserRoutes(options: {
         if (!existing) {
           return json(404, { error: "Run unavailable." });
         }
-        result = { id: existing[0] };
+        result = { id: existing[0], identities: [...existing[1].identities] };
       } else if (path.length === 1 && path[0] === "runs") {
         const { sessionId, runId, timeZone } = runSchema.parse(body);
         for (const [id, run] of runs) {
@@ -130,19 +134,21 @@ export function createBrowserRoutes(options: {
         if (existing) {
           if (existing[1].finishedAt) throw new Error("Run is finished.");
           if (existing[1].stop.signal.aborted) throw new Error("Run is being discarded.");
-          result = { id: existing[0] };
+          result = { id: existing[0], identities: [...existing[1].identities] };
         } else {
           if (runs.size >= 100) throw new Error("Browser capacity reached.");
           const id = randomUUID();
-          const capability = options.module.bind(id, options.identities(sessionId), { timeZone });
+          const identities = options.identities(sessionId);
+          const capability = options.module.bind(id, identities, { timeZone });
           runs.set(id, {
             sessionId,
             runId,
             capability,
+            identities,
             active: new Set(),
             stop: new AbortController(),
           });
-          result = { id };
+          result = { id, identities: [...identities] };
         }
       } else {
         const id = path[1] ?? "";

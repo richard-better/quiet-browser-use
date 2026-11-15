@@ -7,6 +7,7 @@ import {
   type LiveFramePreview,
   type OwnerInput,
 } from "./owner";
+import { browserRunAdmittedSchema, type BrowserIdentity } from "./identity";
 import type { BrowserPaymentCredential } from "./payment";
 import { browserResultSchema, type BrowserResult } from "./result";
 import type { BrowserInput, BrowserToolName } from "./tools";
@@ -137,6 +138,13 @@ export class BrowserServiceClient {
       };
     };
     let admission: Promise<string> | undefined;
+    /** What the service said this run may open pages as, once it admitted or found the run. */
+    let admittedIdentities: readonly BrowserIdentity[] | undefined;
+    const admitted = (result: BrowserInput) => {
+      const parsed = browserRunAdmittedSchema.parse(result);
+      admittedIdentities = parsed.identities;
+      return parsed.id;
+    };
     let finished = false;
     let attemptedAdmission = false;
     let interrupted = false;
@@ -149,7 +157,7 @@ export class BrowserServiceClient {
       if (timeZone) admission.timeZone = timeZone;
       const attempt = options.admissionAttempt?.();
       return request("/runs", admission, signal).then((result) => {
-        const id = z.object({ id: z.string().uuid() }).parse(result).id;
+        const id = admitted(result);
         attempt?.confirmedSettled();
         return id;
       });
@@ -164,7 +172,7 @@ export class BrowserServiceClient {
         const attempt = options.admissionAttempt?.();
         admission = request("/runs/lookup", { sessionId, runId }, signal).then((result) => {
           attemptedAdmission = true;
-          const id = z.object({ id: z.string().uuid() }).parse(result).id;
+          const id = admitted(result);
           attempt?.confirmedSettled();
           return id;
         });
@@ -185,6 +193,22 @@ export class BrowserServiceClient {
       return result;
     };
     return {
+      /**
+       * The identities this run may open pages as, as the service admitted it, so a model is
+       * offered only those. Admits the run when nothing has yet.
+       */
+      async identities(signal?: AbortSignal): Promise<readonly BrowserIdentity[]> {
+        if (finished) throw new Error("Browser run is unavailable.");
+        if (!admission) admission = admit(signal);
+        const pending = admission;
+        try {
+          await pending;
+        } catch (error) {
+          if (admission === pending) admission = undefined;
+          throw error;
+        }
+        return admittedIdentities!;
+      },
       /** Trusted runtime-only path; credentials are never accepted by execute/model tools. */
       async fillPaymentCredential(
         tab: string,

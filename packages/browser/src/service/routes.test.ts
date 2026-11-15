@@ -6,6 +6,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BrowserModule } from "../module";
+import { BrowserServiceClient } from "@quietlabs/browser-contract/client";
 import { createBrowserHost } from "../testing/http-host";
 import { testSessions } from "../testing/sessions";
 
@@ -49,6 +50,52 @@ test("host authenticates ordinary run admission on loopback", async () => {
     const admitted = await post("/runs", admission);
     assert.equal(admitted.status, 200);
     assert.equal(new URL(host.origin).hostname, "127.0.0.1");
+  } finally {
+    await host.close();
+    await module.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a client learns which identities its run may use, and opening as another is refused", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "quiet-browser-identities-"));
+  const module = new BrowserModule({
+    sessions: testSessions({
+      temporaryContext: async () => {
+        throw new Error("This test launches no browser.");
+      },
+    }),
+    credentials: {
+      list: async () => [],
+      read: async () => {
+        throw new Error("No credentials granted.");
+      },
+    },
+    artifactDirectory: directory,
+    onHandoff: async () => {},
+  });
+  const token = "identities-host-test-token-0123456789abcdef";
+  const host = await createBrowserHost({
+    module,
+    token,
+    identities: (sessionId) => (sessionId === "benchmark" ? ["temporary"] : ["temporary", "agent"]),
+  });
+  try {
+    const client = new BrowserServiceClient(host.origin, token);
+    const benchmark = client.capability("benchmark", "run");
+    assert.deepEqual(await benchmark.identities(), ["temporary"]);
+    const refused = await benchmark.execute("browser_open", {
+      url: "http://127.0.0.1:1/",
+      identity: "agent",
+    });
+    assert.deepEqual(
+      { status: refused.status, message: refused.message },
+      { status: "failed", message: "This task is not authorized for that identity." },
+    );
+    assert.deepEqual(await client.capability("conversation", "run").identities(), [
+      "temporary",
+      "agent",
+    ]);
   } finally {
     await host.close();
     await module.close();
@@ -227,7 +274,7 @@ test("a run whose disposal failed admits no request until a discard succeeds", a
     assert.equal((await post("/runs", admission)).status, 400, "Nor is it admitted again.");
     // A discard can still find it and try again.
     const lookup = await post("/runs/lookup", admission);
-    assert.deepEqual(await lookup.json(), { id });
+    assert.deepEqual(await lookup.json(), { id, identities: ["temporary"] });
     assert.equal((await post(`/runs/${id}/discard`, { sessionId: "session" })).status, 200);
     assert.equal((await post(`/runs/${id}/live-tabs`, { sessionId: "session" })).status, 404);
   } finally {

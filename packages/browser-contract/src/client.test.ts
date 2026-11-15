@@ -10,7 +10,10 @@ test("an interrupted browser step says why, so the agent and the log can tell a 
     const fetcher: typeof fetch = Object.assign(
       async (url: URL | string | Request) => {
         if (new URL(String(url)).pathname === "/runs")
-          return Response.json({ id: "00000000-0000-4000-8000-000000000001" });
+          return Response.json({
+            id: "00000000-0000-4000-8000-000000000001",
+            identities: ["temporary"],
+          });
         throw new DOMException("The operation timed out.", "TimeoutError");
       },
       { preconnect: fetch.preconnect },
@@ -40,7 +43,8 @@ for (const outcome of ["failed", "uncertain", "transport"] as const) {
     const run = "00000000-0000-4000-8000-000000000001";
     const fetcher: typeof fetch = Object.assign(
       async (url: URL | string | Request, init?: RequestInit) => {
-        if (new URL(String(url)).pathname === "/runs") return Response.json({ id: run });
+        if (new URL(String(url)).pathname === "/runs")
+          return Response.json({ id: run, identities: ["temporary"] });
         const { input } = requestSchema.parse(JSON.parse(String(init?.body)));
         if (first) {
           first = false;
@@ -99,7 +103,7 @@ test("shutdown aborts active requests and gives every discard one shared deadlin
     Object.assign(
       async (url: string | URL | Request, init?: RequestInit) => {
         const path = new URL(String(url)).pathname;
-        if (path === "/runs/lookup") return Response.json({ id: run });
+        if (path === "/runs/lookup") return Response.json({ id: run, identities: ["temporary"] });
         const signal = init!.signal!;
         if (path.endsWith("/discard")) discarded.resolve();
         else entered.resolve();
@@ -134,7 +138,7 @@ for (const reply of ["discarded", "unavailable"] as const) {
     const fetcher: typeof fetch = Object.assign(
       async (url: URL | string | Request, init?: RequestInit) => {
         const path = new URL(String(url)).pathname;
-        if (path === "/runs") return Response.json({ id: run });
+        if (path === "/runs") return Response.json({ id: run, identities: ["temporary"] });
         if (path.endsWith("/discard"))
           return reply === "discarded"
             ? Response.json({ discarded: true })

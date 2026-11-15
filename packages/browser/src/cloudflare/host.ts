@@ -4,6 +4,7 @@ import { registersBrowserCredential } from "../service/credential-operation";
 import { Buffer } from "node:buffer";
 import { CloudflareSqlDatabase, type CloudflareSqlStorage } from "@quietlabs/cloudflare/sql";
 import { z } from "zod";
+import { browserRunAdmittedSchema } from "@quietlabs/browser-contract";
 import {
   browserContainerPort,
   browserProfileListSchema,
@@ -80,7 +81,6 @@ const MAX_REQUEST_BYTES = 36_000_000;
 
 const runAdmission = z.object({ sessionId: z.string().min(1), runId: z.string().min(1) });
 const runSession = z.object({ sessionId: z.string().min(1) }).passthrough();
-const runIdentity = z.object({ id: z.uuid() });
 const handoffSchema = z.object({ tab: z.string(), generation: z.number().int().nonnegative() });
 const liveTabsSchema = z.object({
   tabs: z.array(
@@ -716,7 +716,8 @@ export class CloudflareBrowserHost {
       const boot = await this.ensureBoot(saved, credentials);
       const response = await this.container("/runs", boot.token, { body: text, signal });
       if (!response.ok) return response;
-      const { id } = runIdentity.parse(await response.json());
+      const admitted = browserRunAdmittedSchema.parse(await response.json());
+      const { id } = admitted;
       this.database.transaction(() => {
         this.database.run(
           "INSERT INTO browser_runs VALUES(?,?,?,?,0,NULL) ON CONFLICT(id) DO NOTHING",
@@ -724,7 +725,7 @@ export class CloudflareBrowserHost {
         );
         this.artifacts.admit(id);
       })();
-      return json(200, { id });
+      return json(200, admitted);
     }
     const id = z.uuid().safeParse(path[1]).data;
     const run = id ? this.run(id) : undefined;

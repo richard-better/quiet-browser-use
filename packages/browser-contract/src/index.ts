@@ -1,5 +1,5 @@
 /** The browser contract: what the Runtime, the browser host and the evals share. */
-export { browserIdentitySchema } from "./identity";
+export { browserIdentitySchema, browserRunAdmittedSchema } from "./identity";
 export type { BrowserAccountScope, BrowserIdentity } from "./identity";
 export { loginAccessSchema } from "./result";
 export { browserPaymentCredentialSchema } from "./payment";
