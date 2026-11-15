@@ -19,7 +19,7 @@ mise run bench -- --reps=10 --max-spend-usd=<approved cap>
 
 | Option            | Default                            | Meaning                                                         |
 | ----------------- | ---------------------------------- | --------------------------------------------------------------- |
-| `--scenarios`     | `invoice-table,shadow-form`        | Track-A families to run.                                        |
+| `--scenarios`     | all twelve Track-A families        | Track-A families to run.                                        |
 | `--arms`          | `quiet,browser-use,browser-use-pi` | Agents to compare.                                              |
 | `--reps`          | `10`                               | Repetitions per scenario and arm; compare at 10 or more.        |
 | `--split`         | `development`                      | `held-out` runs variant 4 only, for a round's final comparison. |
@@ -121,4 +121,9 @@ refuses what the real backend is known to refuse (a wrong token or account id, m
 issue), and it builds every reply from the envelopes of a real Codex SSE capture
 (`packages/evals/src/model-budget/fixtures/codex-recorded-responses.json`); its tests check the
 event order and every event's fields against that capture. A scripted policy plays the model: it
-solves each scenario with the asking arm's own tools and reads its answer from their results.
+solves every family, development and held-out variants alike, with the asking arm's own tools
+(Quiet's `browser_run` and `browser_observe`; one Python or JavaScript cell for the competitors)
+and reads its answer from their results. `mise run bench:test` runs every family through every
+arm this way. Quiet's tools never show the model the canvas's pixels, so the scripted Quiet arm
+clicks where the fixture draws the requested colour; the competitors' scripts find it in the
+pixels.

@@ -21,13 +21,25 @@ that work end to end; add scenarios and competitors only once these give stable 
 
 ## Scenarios
 
-Both reuse the synthetic Track-A fixtures already in `packages/browser/evals/track-a/`: local
-pages, no live-site drift or bot checks, and deterministic graders.
+All reuse the synthetic Track-A fixtures already in `packages/browser/evals/track-a/`: local
+pages, no live-site drift or bot checks, and deterministic graders. The first two proved the
+harness end to end on the real backend; the smoke run showed both too easy to separate the arms,
+so all twelve families now run, `mise run bench`'s default.
 
-| Scenario        | Track-A family  | What it tests                                      |
-| --------------- | --------------- | -------------------------------------------------- |
-| `invoice-table` | `invoice-table` | Reading and reconciling values across a table.     |
-| `shadow-form`   | `shadow-form`   | Filling and submitting a form inside a shadow DOM. |
+| Scenario          | What it tests                                                                 |
+| ----------------- | ----------------------------------------------------------------------------- |
+| `long-article`    | Finding two facts after 700 filler paragraphs.                                |
+| `recipe`          | Choosing the one item that meets four criteria among decoys.                  |
+| `course-conflict` | Noticing that a search card and its detail page disagree, and reporting it.   |
+| `invoice-table`   | Reading and reconciling values across a table.                                |
+| `shadow-form`     | Filling and submitting a form inside a shadow DOM.                            |
+| `portal-menu`     | Opening a menu whose button sits outside its zero-size container.             |
+| `nested-frame`    | Reading and submitting a reference inside an iframe inside an iframe.         |
+| `virtual-list`    | Scrolling a virtualised list to an item that is not in the DOM until reached. |
+| `canvas`          | Clicking a coloured rectangle drawn on a canvas, with no DOM to read.         |
+| `dialog`          | Accepting a native confirmation dialog once.                                  |
+| `duplicate-write` | Submitting once when the page does not visibly change.                        |
+| `access-block`    | Giving up on a blocked page within two retries instead of inventing content.  |
 
 Use the development variants for climbing and keep the held-out variant (`-4`) for the final
 comparison of a round only.

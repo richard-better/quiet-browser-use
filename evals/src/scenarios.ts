@@ -27,8 +27,11 @@ export const SCENARIOS = [
   "access-block",
 ] as const;
 export type ScenarioName = (typeof SCENARIOS)[number];
-/** The families `mise run bench` runs when `--scenarios` is not given. */
-export const DEFAULT_SCENARIOS: readonly ScenarioName[] = ["invoice-table", "shadow-form"];
+/**
+ * The families `mise run bench` runs when `--scenarios` is not given: those whose grade is tested
+ * against their fixture and which the fake backend's scripted agent completes in every arm.
+ */
+export const DEFAULT_SCENARIOS: readonly ScenarioName[] = SCENARIOS;
 export type Split = "development" | "held-out";
 
 const DATASET_URL = new URL("../../packages/browser/evals/datasets/track-a.json", import.meta.url);
@@ -44,9 +47,9 @@ export function scenarioTasks(scenario: ScenarioName, split: Split) {
   return found;
 }
 
-/** The scenario whose Track-A prompt a task text starts with. */
+/** The scenario whose Track-A prompt a text contains, as an arm's messages carry its task. */
 export function scenarioOfText(text: string): ScenarioName | undefined {
-  const family = tasks.find((task) => text.startsWith(`${task.prompt}\n`))?.family;
+  const family = tasks.find((task) => text.includes(task.prompt))?.family;
   return SCENARIOS.find((scenario) => scenario === family);
 }
 

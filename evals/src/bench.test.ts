@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { LedgerEntry } from "./proxy/proxy";
 import type { RunRecord } from "./record";
+import { SCENARIOS } from "./scenarios";
 
 const ROOT = new URL("../../", import.meta.url).pathname;
 
@@ -39,14 +40,15 @@ const lines = async (path: string) =>
 test("without a cap it prints the plan and the estimate and runs nothing", async () => {
   const run = await bench();
   expect(run.code).toBe(2);
-  expect(run.stderr).toContain("Planned: 6 runs");
-  expect(run.stderr).toContain("would make ~154 paid calls costing about $8.47");
+  // Every family, three arms, one repetition: 12 Quiet runs at 25 calls, 24 competitor runs at 26.
+  expect(run.stderr).toContain("Planned: 36 runs");
+  expect(run.stderr).toContain("would make ~924 paid calls costing about $50.82");
   expect(run.stderr).toContain("pass --max-spend-usd=<cap>");
   expect(run.batch).toBeUndefined();
 });
 
-// timeout-justified: six agent runs, each launching its own Chromium; about 20 s on an idle Mac.
-test("every arm completes both scenarios and is graded", async () => {
+// timeout-justified: 36 agent runs, each launching its own Chromium; about 75 s at a load average of 46.
+test("every arm completes every family and is graded", async () => {
   const run = await bench("--max-spend-usd=5");
   expect(run.stderr).not.toContain("Error");
   expect(run.code).toBe(0);
@@ -54,6 +56,14 @@ test("every arm completes both scenarios and is graded", async () => {
     .object({
       comparison: z.object({
         arms: z.array(z.object({ arm: z.string(), runs: z.number(), successes: z.number() })),
+        scenarios: z.array(
+          z.object({
+            arm: z.string(),
+            scenario: z.string(),
+            runs: z.number(),
+            successes: z.number(),
+          }),
+        ),
       }),
       notRun: z.number(),
     })
@@ -61,10 +71,18 @@ test("every arm completes both scenarios and is graded", async () => {
   expect(report.notRun).toBe(0);
   expect(report.comparison.arms).toEqual(
     [
-      { arm: "quiet", runs: 2, successes: 2 },
-      { arm: "browser-use", runs: 2, successes: 2 },
-      { arm: "browser-use-pi", runs: 2, successes: 2 },
+      { arm: "quiet", runs: 12, successes: 12 },
+      { arm: "browser-use", runs: 12, successes: 12 },
+      { arm: "browser-use-pi", runs: 12, successes: 12 },
     ].map((expected) => expect.objectContaining(expected)),
+  );
+  expect(
+    report.comparison.scenarios
+      .filter((summary) => summary.successes !== 1)
+      .map((summary) => `${summary.scenario}/${summary.arm}`),
+  ).toEqual([]);
+  expect(new Set(report.comparison.scenarios.map((summary) => summary.scenario))).toEqual(
+    new Set(SCENARIOS),
   );
   const ledger = await lines(join(run.batch!, "ledger.jsonl"));
   const routes = Object.fromEntries(ledger.map((entry) => [entry.arm, entry.route]));
@@ -77,7 +95,7 @@ test("every arm completes both scenarios and is graded", async () => {
   for (const entry of ledger) expect(entry).toMatchObject({ outcome: "ok", usageReported: true });
   const record = JSON.parse(
     await readFile(
-      join(run.batch!, "runs", "003-invoice-table-browser-use-pi-r1", "run.json"),
+      join(run.batch!, "runs", "012-invoice-table-browser-use-pi-r1", "run.json"),
       "utf8",
     ),
   ) as RunRecord;
@@ -86,7 +104,7 @@ test("every arm completes both scenarios and is graded", async () => {
     evidenceCorrect: true,
     outcome: "verified",
   });
-}, 180_000);
+}, 600_000);
 
 test("a cap the first call could cross stops the batch before anything is spent", async () => {
   const run = await bench("--max-spend-usd=1");
@@ -97,8 +115,8 @@ test("a cap the first call could cross stops the batch before anything is spent"
     expect.objectContaining({ outcome: "refused-cap", status: 402, usd: 0 }),
   ]);
   const record = JSON.parse(
-    await readFile(join(run.batch!, "runs", "001-invoice-table-quiet-r1", "run.json"), "utf8"),
+    await readFile(join(run.batch!, "runs", "001-long-article-quiet-r1", "run.json"), "utf8"),
   ) as RunRecord;
   expect(record).toMatchObject({ failure: "spend-cap", model: { calls: 1, usd: 0 } });
-  expect(run.stdout).toContain("1 of 6 planned runs; stopped by the spend cap, 5 not run.");
+  expect(run.stdout).toContain("1 of 36 planned runs; stopped by the spend cap, 35 not run.");
 }, 60_000);
