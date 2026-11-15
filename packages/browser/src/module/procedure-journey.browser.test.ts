@@ -1,26 +1,39 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { chromium } from "patchright";
+import { chromium, type Browser } from "patchright";
 import { BrowserModule } from "./index";
 import { SiteProcedures } from "./site-procedures";
 import { createBrowserFixture } from "../testing/fixture";
 import { testSessions } from "../testing/sessions";
 import { signIn } from "../testing/sign-in";
 
+let browser: Browser;
+let fixture: Awaited<ReturnType<typeof createBrowserFixture>>;
+let directory: string;
+// Chromium's own start and shutdown stay out of the journeys' budget: under load its graceful
+// shutdown alone has taken from 5 s to Patchright's 30 s limit, while the journeys barely slowed.
+before(async () => {
+  browser = await chromium.launch({
+    channel: "chromium",
+    executablePath: process.env.QUIET_TEST_CHROME,
+  });
+  fixture = await createBrowserFixture();
+  directory = await mkdtemp(join(tmpdir(), "quiet-procedure-journey-"));
+});
+after(async () => {
+  await browser?.close();
+  await fixture?.close();
+  if (directory) await rm(directory, { recursive: true, force: true });
+});
+
 // Four sign-in and download journeys against a real Chromium, about 1.2 seconds each.
 test(
   "public procedure tools retrieve exact repeated invoices and recover from changed controls and expired login",
   { timeout: 15_000 },
   async () => {
-    const browser = await chromium.launch({
-      channel: "chromium",
-      executablePath: process.env.QUIET_TEST_CHROME,
-    });
-    const fixture = await createBrowserFixture();
-    const directory = await mkdtemp(join(tmpdir(), "quiet-procedure-journey-"));
     const context = await browser.newContext();
     const procedures = new SiteProcedures(join(directory, "procedures"));
     const module = new BrowserModule({
@@ -140,9 +153,6 @@ test(
         );
     } finally {
       await module.close();
-      await browser.close();
-      await fixture.close();
-      await rm(directory, { recursive: true, force: true });
     }
   },
 );
