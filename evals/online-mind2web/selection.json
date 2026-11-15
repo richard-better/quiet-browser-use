@@ -1,0 +1,436 @@
+{
+  "source": {
+    "dataset": "osunlp/Online-Mind2Web",
+    "url": "https://huggingface.co/datasets/osunlp/Online-Mind2Web",
+    "revision": "eacad896a84dc5b65e29b0b06e4699ab0544d701",
+    "file": "Online_Mind2Web.json",
+    "gitBlob": "e8a5e5a99f2be9eae14f4e4259bd5af562f80da9",
+    "licence": "CC BY 4.0 (dataset); the judge's code is MIT (github.com/OSU-NLP-Group/Online-Mind2Web)",
+    "citation": [
+      "Xue et al., An Illusion of Progress? Assessing the Current State of Web Agents, arXiv:2504.01382, 2025",
+      "Deng et al., Mind2Web: Towards a Generalist Agent for the Web, NeurIPS 2023"
+    ]
+  },
+  "drawn": "2026-11-15",
+  "seed": 20261115,
+  "rule": "Left out the 40 tasks of packages/browser/evals/datasets/online-mind2web-40.json (by id before any update suffix) and every task on their 40 sites, where Quiet's browser was hill-climbed. Shuffled the rest with mulberry32(seed) from task-id order, then took tasks in that order while their level's quota was open, their site was not yet taken, and their start page loaded headless with no bot check (one load, no model).",
+  "perLevel": {
+    "easy": 8,
+    "medium": 14,
+    "hard": 8
+  },
+  "excluded": {
+    "from": "packages/browser/evals/datasets/online-mind2web-40.json",
+    "taskIds": 40,
+    "sites": [
+      "accuweather.com",
+      "adoptapet.com",
+      "airbnb.com",
+      "akc.org",
+      "americashealthrankings.org",
+      "apartments.com",
+      "bbb.org",
+      "berkeley.edu",
+      "bestbuy.com",
+      "carnival.com",
+      "cars.com",
+      "carvana.com",
+      "compass.com",
+      "coolmath4kids.com",
+      "coursera.org",
+      "craigslist.org",
+      "drugs.com",
+      "fedex.com",
+      "flightaware.com",
+      "healthgrades.com",
+      "iclr.cc",
+      "jcpenney.com",
+      "kaggle.com",
+      "kbb.com",
+      "landwatch.com",
+      "nba.com",
+      "nfl.com",
+      "osu.edu",
+      "petfinder.com",
+      "qatarairways.com",
+      "student.com",
+      "target.com",
+      "thumbtack.com",
+      "ups.com",
+      "usps.com",
+      "versus.com",
+      "weather.com",
+      "wineaccess.com",
+      "yahoo.com",
+      "ziprecruiter.com"
+    ]
+  },
+  "tasks": [
+    {
+      "task_id": "b6d10e9bd19b4009a02dea0e98f4e1ae",
+      "level": "easy",
+      "site": "foxsports.com",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "FOX Sports News, Scores, Schedules, Odds, Shows, Streams & Videos | FOX Sports"
+      }
+    },
+    {
+      "task_id": "7abdceee212151f187ee1a1744c57606",
+      "level": "medium",
+      "site": "uscis.gov",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "Home | USCIS"
+      }
+    },
+    {
+      "task_id": "b962927dfe03bf2274a54381127ed433",
+      "level": "medium",
+      "site": "bandcamp.com",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "Bandcamp"
+      }
+    },
+    {
+      "task_id": "6174e5ddd40cfbdc33ee1502f40bac39",
+      "level": "medium",
+      "site": "recreation.gov",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "Recreation.gov - Camping, Cabins, RVs, Permits, Passes & More"
+      }
+    },
+    {
+      "task_id": "7e6993f2c5cd72c44809024f0bc85dc1",
+      "level": "medium",
+      "site": "imgur.com",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "Imgur: The magic of the Internet"
+      }
+    },
+    {
+      "task_id": "62c8d970b3d13891f355911e5a8f4030",
+      "level": "medium",
+      "site": "steampowered.com",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "Welcome to Steam"
+      }
+    },
+    {
+      "task_id": "34ccd15a8ea8fd3895af83f5ccf62369",
+      "level": "easy",
+      "site": "megabus.com",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "Megabus | Low cost bus tickets to more than 500 cities"
+      }
+    },
+    {
+      "task_id": "c181f903ec1107b850032c17cad88393",
+      "level": "medium",
+      "site": "webmd.com",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "WebMD - Better information. Better health."
+      }
+    },
+    {
+      "task_id": "8f80e64e44e1fada018997b2fe869683_110325",
+      "level": "easy",
+      "site": "9gag.com",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "9GAG - Best Funny Memes and Breaking News"
+      }
+    },
+    {
+      "task_id": "e24662008c3be5d56f986f232fcec447_070826",
+      "level": "easy",
+      "site": "google.com",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "Google Finance - Stock Market Prices, Real-time Quotes & Business News"
+      }
+    },
+    {
+      "task_id": "4f903626f632586fe4728d6664947bab",
+      "level": "easy",
+      "site": "justice.gov",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "Department of Justice | Homepage | United States Department of Justice"
+      }
+    },
+    {
+      "task_id": "c698ff3fc0f6cbce39947c597ab5749b_121425",
+      "level": "medium",
+      "site": "eventbrite.com",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "Eventbrite - Discover the Best Local Events & Things to Do"
+      }
+    },
+    {
+      "task_id": "c8c1ff115879b3afd14280beb1559b13",
+      "level": "hard",
+      "site": "4shared.com",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "4shared - free file sharing and storage"
+      }
+    },
+    {
+      "task_id": "c00437fd76a7a83b57f3dc4e5dbc41f8",
+      "level": "medium",
+      "site": "amazon.jobs",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "Amazon Careers: Impact the Future, Today"
+      }
+    },
+    {
+      "task_id": "bc2ce7f206045dd2d322e5695a947219",
+      "level": "medium",
+      "site": "smartasset.com",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "SmartAsset.com | Empowering You to Make Smart Financial Decisions"
+      }
+    },
+    {
+      "task_id": "dcd26e662a616d373ddd339747c6ce5b",
+      "level": "hard",
+      "site": "healthline.com",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "Healthline: Medical information and health advice you can trust."
+      }
+    },
+    {
+      "task_id": "59912927c1fddee6ded8a49986896bc2_070826",
+      "level": "hard",
+      "site": "samsung.com",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "Samsung Magyarország | Samsung Mobiltelefon | Háztartási Gépek | TV"
+      }
+    },
+    {
+      "task_id": "644a856c3897665e475e0dce50bf217d",
+      "level": "medium",
+      "site": "amazon.com",
+      "preflight": {
+        "reachable": true,
+        "status": 202,
+        "title": "Amazon.com. Spend less. Smile more."
+      }
+    },
+    {
+      "task_id": "3ef64f34eae59c9fac7ee9a4f18b4a0c",
+      "level": "hard",
+      "site": "youtube.com",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "YouTube"
+      }
+    },
+    {
+      "task_id": "d5c34bf39eb6096ae5d439325cde4d32",
+      "level": "easy",
+      "site": "virginia.gov",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "Home | Virginia Department of Motor Vehicles"
+      }
+    },
+    {
+      "task_id": "7680a920359cb1a508fbddb001b98167",
+      "level": "hard",
+      "site": "babycenter.com",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "BabyCenter | The Most Accurate & Trustworthy Pregnancy & Parenting Information | BabyCenter"
+      }
+    },
+    {
+      "task_id": "78f397336b6fd1cbba0127db7a8cd502",
+      "level": "medium",
+      "site": "redbull.com",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "Red Bull Energy Drink – Száárnyakat ad."
+      }
+    },
+    {
+      "task_id": "f05e87c5b92d9869e08806103c1c15a1",
+      "level": "hard",
+      "site": "ycombinator.com",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "Y Combinator"
+      }
+    },
+    {
+      "task_id": "b922508886ded315c9835457a6eb43ea",
+      "level": "medium",
+      "site": "chronicle.com",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "The Chronicle of Higher Education Jobs | College and Academic Job Search"
+      }
+    },
+    {
+      "task_id": "a48e2f1ee8d87eaeea56fe5e730427e6",
+      "level": "medium",
+      "site": "chess.com",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "Chess.com - Play Chess Online - Free Games"
+      }
+    },
+    {
+      "task_id": "2fc51dd3febd447f0fdcdabca8d944ce_110325",
+      "level": "medium",
+      "site": "publicstorage.com",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "Public Storage - Thousands of Self Storage Units/Spaces Near You"
+      }
+    },
+    {
+      "task_id": "a96fca87a17d792644e736d1d10d3cbe",
+      "level": "easy",
+      "site": "mega.io",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "MEGA: Protect your Online Privacy"
+      }
+    },
+    {
+      "task_id": "824eb7bb0ef1ce40bfd49c12182d9428_070826",
+      "level": "hard",
+      "site": "speedo.com",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "Speedo Swimwear | Swim Gear and Swim Accessories"
+      }
+    },
+    {
+      "task_id": "0e5536aaad9d3462b06cf725e6ed535a",
+      "level": "hard",
+      "site": "cbp.gov",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "U.S. Customs and Border Protection | U.S. Customs and Border Protection"
+      }
+    },
+    {
+      "task_id": "3621b099326c7aebd2e2dac6be3b52d1",
+      "level": "easy",
+      "site": "nvidia.com",
+      "preflight": {
+        "reachable": true,
+        "status": 200,
+        "title": "World Leader in Artificial Intelligence Computing | NVIDIA"
+      }
+    }
+  ],
+  "passedOver": [
+    {
+      "task_id": "65c4030f22fb6eb101acfee4825f1318",
+      "reason": "bot check on the start page: HTTP 403"
+    },
+    {
+      "task_id": "8244409b2c82043f966cad05f9afe132",
+      "reason": "bot check on the start page: HTTP 403"
+    },
+    {
+      "task_id": "56f8890a837c49f7df766b9c981646f3",
+      "reason": "bot check on the start page: HTTP 403"
+    },
+    {
+      "task_id": "28e7574e7bd6d14f36d2988a5ef2bd23",
+      "reason": "start page unreachable: status 404"
+    },
+    {
+      "task_id": "fe33894188d20d7469f37a9fd855e7ff_110325",
+      "reason": "bot check on the start page: HTTP 403"
+    },
+    {
+      "task_id": "4e3f6a538cc1f7321cfc50260db9545d",
+      "reason": "start page unreachable: goto: net::ERR_TOO_MANY_REDIRECTS at https://www.theweathernetwork.com/"
+    },
+    {
+      "task_id": "5d542a7ec1fa142ba73cc87d970caf39",
+      "reason": "bot check on the start page: text \"protected by anubis\""
+    },
+    {
+      "task_id": "b7258ee05d75e6c50673a59914db412e_110325",
+      "reason": "bot check on the start page: HTTP 403"
+    },
+    {
+      "task_id": "180ed2ec377ef3a4af9035a21522091a",
+      "reason": "bot check on the start page: HTTP 403"
+    },
+    {
+      "task_id": "23204728192da9f73197a613d9681c18",
+      "reason": "bot check on the start page: HTTP 403"
+    },
+    {
+      "task_id": "3dca7cbe7d086619d837ff9f5312cebc_110325",
+      "reason": "bot check on the start page: HTTP 403"
+    },
+    {
+      "task_id": "8fdec8eeffd3491e6526cc78c028120b",
+      "reason": "start page unreachable: goto: net::ERR_HTTP2_PROTOCOL_ERROR at https://www.carmax.com/"
+    },
+    {
+      "task_id": "20a460a8fe1971b84411c5b1e6ac4186",
+      "reason": "bot check on the start page: HTTP 403"
+    },
+    {
+      "task_id": "871e7771cecb989972f138ecc373107b",
+      "reason": "start page unreachable: goto: net::ERR_TOO_MANY_REDIRECTS at https://www.theweathernetwork.com/"
+    },
+    {
+      "task_id": "b7a9a6b5d451164c09bbd27b670bc2ae",
+      "reason": "bot check on the start page: HTTP 403"
+    },
+    {
+      "task_id": "99daaed9a83c266341d28aa40067d376",
+      "reason": "bot check on the start page: HTTP 403"
+    }
+  ]
+}
