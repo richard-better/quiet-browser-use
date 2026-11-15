@@ -15,20 +15,29 @@ mise run bench -- --scenarios=invoice-table,shadow-form --arms=quiet,browser-use
 
 # Runs them. Paid: ask the owner first and use the cap they approve.
 mise run bench -- --reps=10 --max-spend-usd=<approved cap>
+
+# The external suite: 30 Online-Mind2Web tasks on their live sites, graded by WebJudge.
+HF_TOKEN=... mise run bench:fetch-online-mind2web   # once: the gated task file, verified
+mise run bench -- --suite=online-mind2web --reps=10  # prints the plan and estimate, judge included
 ```
 
 | Option            | Default                            | Meaning                                                         |
 | ----------------- | ---------------------------------- | --------------------------------------------------------------- |
-| `--scenarios`     | all twelve Track-A families        | Track-A families to run.                                        |
+| `--suite`         | `track-a`                          | `online-mind2web` runs the external suite (below).              |
+| `--scenarios`     | the whole suite                    | Track-A families, or Online-Mind2Web task ids.                  |
 | `--arms`          | `quiet,browser-use,browser-use-pi` | Agents to compare.                                              |
 | `--reps`          | `10`                               | Repetitions per scenario and arm; compare at 10 or more.        |
 | `--split`         | `development`                      | `held-out` runs variant 4 only, for a round's final comparison. |
 | `--model`         | `gpt-6.1-sol`                      | The one model every arm must ask for; the proxy refuses others. |
 | `--effort`        | `medium`                           | Reasoning effort, set in each arm's own configuration.          |
-| `--max-steps`     | `25`                               | Model requests per run, in each arm's own step limit.           |
+| `--max-steps`     | `25`; `40` for Online-Mind2Web     | Model requests per run, in each arm's own step limit.           |
 | `--headed`        | off                                | Show the browsers.                                              |
 | `--upstream`      | `codex`                            | `fake` serves the model from the scripted fake backend instead. |
 | `--max-spend-usd` | none                               | Without it the run prints its estimate and exits.               |
+| `--judge-model`   | `gpt-6-luna`                       | Online-Mind2Web: WebJudge's model, upstream's recommendation.   |
+| `--judge-effort`  | `medium`                           | Online-Mind2Web: WebJudge's reasoning effort.                   |
+| `--dataset`       | `.quiet/evaluations/datasets/...`  | Online-Mind2Web: the local copy of `Online_Mind2Web.json`.      |
+| `--selection`     | `evals/online-mind2web/...`        | Online-Mind2Web: the task selection to run.                     |
 
 The model calls use the owner's Codex sign-in. A run reads it from the owner's Quiet instance,
 read-only from a private copy of its vault (`readOwnerCodexOAuth`), or from `CODEX_OAUTH` when
@@ -114,7 +123,58 @@ call that could take the batch past `--max-spend-usd` is refused unsent with HTT
 Settled calls are priced from the usage the reply reported, at list price from
 `packages/development-support/src/spend-guard/prices.ts` ($2 input, $0.10 cached input, $10
 output per million). The estimate the runner prints assumes every run uses its whole step limit
-at 20,000 input and 1,500 output tokens per call, so it errs high.
+at 20,000 input and 1,500 output tokens per call, so it errs high. On the Online-Mind2Web suite it assumes
+40,000 input tokens per agent call, and adds every run's WebJudge at its worst: a key-points
+call, a screenshot call for each of the run's model calls, and an outcome call with 50
+screenshots (`JUDGE_CALLS` in `src/plan.ts`).
+
+## The Online-Mind2Web suite
+
+Track A's twelve families are ours, written around failures Quiet had, and every arm now passes
+them. The external suite is tasks we did not write: 30 of
+[Online-Mind2Web](https://huggingface.co/datasets/osunlp/Online-Mind2Web)'s 300 (Xue et al.,
+"An Illusion of Progress? Assessing the Current State of Web Agents", 2025), each on its live
+site. Browser Use publishes its own scores on this benchmark, so ours can be set beside them.
+
+- **Source and licence.** Hugging Face `osunlp/Online-Mind2Web` at revision `eacad896`, its task
+  file pinned by git blob `e8a5e5a9`; the dataset is CC BY 4.0, gated behind its authors' access
+  conditions. Only task ids, levels and sites are committed
+  ([`online-mind2web/selection.json`](online-mind2web/selection.json)); the task text is read from
+  the local copy `bench:fetch-online-mind2web` downloads and verifies.
+- **Which tasks.** `src/online-mind2web/draw.ts` leaves out the 40 tasks of
+  `packages/browser/evals/datasets/online-mind2web-40.json`, which the Quiet monorepo hill-climbed
+  on, and every task on their sites; shuffles the rest with a seeded generator; and takes 8 easy,
+  14 medium and 8 hard tasks (the dataset's proportions), one per site, whose start page loads
+  in headless Chromium without a bot check. The file records the 16 drawn tasks it passed over
+  and why.
+- **What each arm gets.** The task as the dataset words it, its start URL, and the rule to stop
+  before signing in, buying, booking or submitting personal data; 40 model requests and 600 s.
+- **What the judge sees.** At every model request the proxy carries, the harness looks at the
+  arm's browser itself (`src/online-mind2web/observer.ts`): the Chromium wrapper logs each launch
+  and gives every browser a DevTools port, and the observer, a separate DevTools client, saves
+  the newest tab's JPEG screenshot, URL, title and the start of its text. The same capture for
+  every arm, at the moment the agent waits on the model; the last look is the page it answered
+  on. The action history is the agent's tool calls, each with the page it was chosen on, without
+  the answer tools (`finish`, `finish_from_repl`, `finish_from_js`).
+- **Grading.** WebJudge, the dataset's published judge, ported step for step
+  (`src/online-mind2web/webjudge.ts`, prompts read from the vendored upstream code in
+  [`online-mind2web/upstream/`](online-mind2web/upstream/README.md)): key points, a 1-5 score per
+  screenshot, and an outcome on the screenshots scoring 3 or more. It runs through the same
+  proxy and cap, in a scope of its own, and its spend is reported apart. As upstream, it sees no
+  final answer and no page text.
+- **Judge validation.** `webjudge.test.ts` runs the vendored upstream Python with its model
+  stubbed and checks the port sends the same messages and reaches the same verdict.
+  `check-upstream.ts <clone>` reads all 1,790 of upstream's published o4-mini verdicts and
+  29,791 screenshot scores with the port's parsers, and gets every one as upstream recorded it.
+  Agreement with people on our own runs is measured with `judge-agreement.ts sheet|score
+  <batch>` once a batch is labelled; upstream reports 87.4% for GPT-6 Luna.
+- **Blocking.** Before a task's first arm in each repetition, its start page is loaded once
+  with no model (`preflight.jsonl`). `src/online-mind2web/blocking.ts` names bot checks and walls
+  by title, URL, wording and HTTP status (401, 403, 429). A run is blocked when the site was
+  unreachable, when the agent's last page was a wall, or when a wall was seen and the agent never
+  reached a page of the site past it. Blocked runs are not judged, count neither as successes
+  nor as failures, and are shown in the report's Blocked column; a task blocked for every arm in
+  every run is left out and named.
 
 ## The fake Codex backend
 

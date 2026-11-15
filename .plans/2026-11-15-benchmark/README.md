@@ -155,3 +155,39 @@ What the numbers do and do not show:
 - The suite is saturated: all three arms pass every family but canvas-for-Quiet (now fixed) and
   answer formatting. It was also written by us, around failures Quiet had. Beating competitors
   here does not establish beating them in general; that needs tasks we did not write.
+
+## External suite: Online-Mind2Web
+
+Why: the Track-A suite is saturated and ours. The second suite is a public benchmark's tasks on
+live sites, graded by the benchmark's own judge. How to run it and what each part does is in
+`evals/README.md`, "The Online-Mind2Web suite".
+
+Decisions:
+
+- **Benchmark.** Online-Mind2Web over WebVoyager and BU Bench. Browser Use publishes scores on
+  it (97% self-reported for its cloud agent with its own judge; about 30% for Browser Use with
+  GPT-4o in the dataset paper's human evaluation), it publishes its judge, prompts and human
+  labels, and its licence allows use. BU Bench is Browser Use's own, ships encrypted with a
+  request not to publish the tasks, and has no licence; WebVoyager's tasks are older and its
+  published judge is weaker.
+- **Tasks Quiet was not tuned on.** The draw leaves out the monorepo's 40 hill-climbing tasks and
+  their sites. It also leaves out sites that refuse a headless Chromium from this machine: a
+  third of those drawn. Blocking differences between arms are therefore mostly out of scope.
+- **Judge as published.** WebJudge's prompts and procedure, unchanged, read from the vendored
+  code. Its Online-Mind2Web mode takes no final answer and no page text, so neither is given,
+  for any arm. Two forced differences: no `temperature` or `max_tokens` (the Codex backend
+  refuses them), and the judge model is GPT-6 Luna at medium effort, upstream's current
+  recommendation, rather than the retired o4-mini.
+- **Same evidence for every arm.** Screenshots are taken by the harness, not by the arms' tools,
+  at every model request; the action history is every arm's tool calls without its answer tool.
+- **Blocked runs.** Detected from a model-free preflight, the observer's looks and the model's
+  input; not judged, reported apart, and a task blocked for every arm is dropped.
+
+Open:
+
+- Agreement with human labels on our own runs is not measured yet; it needs a labelled batch.
+- The machine is in Hungary: some sites serve regional pages (Samsung, Red Bull in Hungarian),
+  which can make a US-worded task harder for every arm alike. The dataset's authors ran from
+  the US.
+- Whether the Codex backend serves gpt-6-luna to the owner's sign-in is untested; the first
+  judge call would fail at once if not, and `--judge-model=gpt-6.1-sol` is the fallback.
