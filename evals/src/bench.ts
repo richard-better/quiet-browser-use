@@ -33,7 +33,7 @@ import { schedule, spendPlan } from "./plan";
 import { startProxy } from "./proxy/proxy";
 import type { RunRecord } from "./record";
 import { compare, reportMarkdown } from "./report";
-import { datasetBytes, SCENARIOS, startScenario, taskFor } from "./scenarios";
+import { datasetBytes, DEFAULT_SCENARIOS, SCENARIOS, startScenario, taskFor } from "./scenarios";
 
 const ROOT = new URL("../../", import.meta.url).pathname;
 const list = <T extends string>(values: readonly T[]) =>
@@ -50,7 +50,7 @@ const list = <T extends string>(values: readonly T[]) =>
 
 const { values } = parseArgs({
   options: {
-    scenarios: { type: "string", default: SCENARIOS.join(",") },
+    scenarios: { type: "string", default: DEFAULT_SCENARIOS.join(",") },
     arms: { type: "string", default: ARMS.join(",") },
     reps: { type: "string", default: "10" },
     split: { type: "string", default: "development" },

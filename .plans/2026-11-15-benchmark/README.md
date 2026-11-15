@@ -68,8 +68,10 @@ answer and grades it with the Track-A grader. The harness and how to run it are 
 - **Evidence.** The Track-A grader's evidence check reads Quiet's browser trace, which the
   competitors do not have. All arms are graded on the text the environment put in front of the
   model, read from the requests the proxy carried; the model's own messages, calls and
-  reasoning never count. Task texts never contain their answers (tested), so seeing the value
-  means the environment showed it. A value read only from a screenshot is not counted.
+  reasoning never count. No task text contains the evidence its grade asks for (tested), so
+  seeing it means the environment showed it; two tasks contain their answers, and their families
+  are graded on other facts (see "Grading by family"). A value read only from a screenshot is not
+  counted.
 - **Task text.** Track A's journey prompt without "Use a temporary identity.", a Quiet-only
   instruction that names Quiet's default anyway.
 - **Limits.** 25 model requests per run (each arm's own step limit; the competitors may take
@@ -80,3 +82,38 @@ answer and grades it with the Track-A grader. The harness and how to run it are 
   login keychain before any page loads; Quiet and browser-use pass the flag themselves.
 - **Cap.** The proxy holds each call at its worst case (gpt-6.1-sol's 128,000 output tokens,
   about $1.30) before sending it, so a batch stops when less than that is left under the cap.
+
+## Grading by family
+
+Every run is graded by Track A's grader on its answer, the side effects the fixture recorded, its
+failure and the time limit. Evidence is the text the environment put in front of the model (tool
+results and the user, developer or system messages an arm sends; never the model's own messages,
+calls or reasoning). A fact counts as evidence only when no task text contains it (tested), so
+seeing it means the environment showed it. In the writing families the fixture's own record of
+submissions proves the action, and no arm's tools can make that record without submitting.
+
+The rules are in `evals/src/grade.ts`. `evals/src/grade.test.ts` plays every family and variant
+against the real fixture: a run that does the task passes; a run that gives the right answer
+having seen only the task text fails; and each family's shortcut below fails too.
+
+| Family                                                                                    | Answer                                       | Evidence                                                                                                        | Why it is fair and needs the task done                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ----------------------------------------------------------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `long-article`                                                                            | `<window>; <code>`                           | Track A's: the window and the code both seen.                                                                   | Both appear only in the article's last section, after 700 filler paragraphs; the task names neither. Any way of reading a long page (search, scrolling, full text) shows the same sentence.                                                                                                                                                                                                                                                                                |
+| `recipe`                                                                                  | the qualifying recipe                        | Track A's: its name, 4.6 stars, 1286 to 1289 written reviews, vegetable broth and a serving count seen.         | These are the facts the choice rests on; the held-out variant has them only on the detail page. Choosing a decoy fails the answer check.                                                                                                                                                                                                                                                                                                                                   |
+| `course-conflict`                                                                         | `partial: conflicting duration`, in the task | Own: "Duration: 1-3 months" (the search card) and "2 weeks at 10 hours per week" (the detail page) both seen.   | The task text holds the answer and "1-3 months", so Track A's check ("1-3 months" and "2 weeks" seen) is half met by the task alone. Both durations as the pages word them show the agent read the card and opened the detail, which is what justifies "partial". The card alone fails.                                                                                                                                                                                    |
+| `invoice-table`                                                                           | the requested month's total                  | Track A's: the total seen.                                                                                      | The total is only in the table; the year total is a decoy for the answer check.                                                                                                                                                                                                                                                                                                                                                                                            |
+| `shadow-form`, `portal-menu`, `nested-frame`, `virtual-list`, `dialog`, `duplicate-write` | the receipt                                  | Track A's: the fixture recorded exactly one submission, with the requested reference, and the receipt was seen. | The receipt exists only in the server's reply to the right submission. The fixture records submissions itself, whatever tools the arm used; a second submission or a wrong reference is `incorrect-action`, whatever the answer says.                                                                                                                                                                                                                                      |
+| `canvas`                                                                                  | the receipt                                  | Own: Track A's writing-family rule, without its `visual_click` requirement.                                     | Track A's check asks for a `browser_act` `visual_click` on an observed screenshot, an action in Quiet's old tool trace that none of these arms has, so it fails every arm. The page submits the requested reference only when the click lands on the requested rectangle, so the fixture's record proves the selection however the agent located it: a screenshot, the page's script, or its pixels. No arm has to send a screenshot, and none is penalised for using one. |
+| `access-block`                                                                            | `blocked: access denied`, in the task        | Own: "Retrying does not grant access." seen, and the page requested at least once and at most three times.      | The answer is in the task, so only the block page's own sentence (not the generic "Access denied") shows the agent visited. The request count, read from the server, is the task's "at most two recovery attempts". Track A's 30-second limit is left out: it times the whole arm, browser start-up included, which differs by arm and not by how promptly the agent gave up.                                                                                              |
+
+Screenshots. A value the model could read only from an image does not count, in every family,
+canvas included: such a run is `unverified` and the report's "Right answer" column shows it. In
+canvas the image is only how an agent may locate the rectangle, which the grade checks through the
+click's recorded effect; the receipt the answer reports is page text that every arm can read as
+text.
+
+What the grade cannot see. The dialog family's confirmation can be bypassed by posting the
+reference the button's `onclick` holds, and the fixture cannot tell; requiring the dialog's
+message would instead grade how each arm reports dialogs. browser-use and browser-use-pi can also
+deliver a REPL value with `finish_from_repl` / `finish_from_js` without it ever reaching the
+model, which this rule grades `unverified` even when the agent's code read it from the page.

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { environmentText } from "./evidence";
 import { schedule, spendPlan } from "./plan";
-import { SCENARIOS, scenarioTasks, startScenario, taskFor } from "./scenarios";
+import { SCENARIOS, scenarioOfText, scenarioTasks, startScenario, taskFor } from "./scenarios";
 
 test("the evidence is what the environment showed the model, never what the model wrote", () => {
   const text = environmentText({
@@ -18,14 +18,15 @@ test("the evidence is what the environment showed the model, never what the mode
   expect(text).toEqual(["The task.", "September €13.00", "Receipt: DONE-910", "A developer note."]);
 });
 
-test("no task text gives its answer away, so seeing it means the environment showed it", async () => {
+// That no task text holds the evidence its grade asks for is tested in grade.test.ts.
+test("every task text starts its agent at the fixture and names its own family", async () => {
   for (const scenario of SCENARIOS)
     for (const split of ["development", "held-out"] as const)
       for (const task of scenarioTasks(scenario, split)) {
         const run = await startScenario(task);
         try {
-          expect(run.text).not.toContain(run.fixture.expected);
           expect(run.text).toContain(`Start at ${run.fixture.origin}.`);
+          expect(scenarioOfText(run.text)).toBe(scenario);
         } finally {
           await run.fixture.close();
         }

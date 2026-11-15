@@ -9,11 +9,26 @@ import {
   trackAFixture,
   type EvaluationTask,
 } from "../../packages/browser/evals/track-a/track-a-fixture";
-import { gradeTrackA } from "../../packages/browser/evals/track-a/track-a-grade";
-import { evidenceTrace } from "./evidence";
+import { gradeRun, type RunToGrade } from "./grade";
 
-export const SCENARIOS = ["invoice-table", "shadow-form"] as const;
+/** Every Track-A family; each is graded by `grade.ts`. */
+export const SCENARIOS = [
+  "long-article",
+  "recipe",
+  "course-conflict",
+  "invoice-table",
+  "shadow-form",
+  "portal-menu",
+  "nested-frame",
+  "virtual-list",
+  "canvas",
+  "dialog",
+  "duplicate-write",
+  "access-block",
+] as const;
 export type ScenarioName = (typeof SCENARIOS)[number];
+/** The families `mise run bench` runs when `--scenarios` is not given. */
+export const DEFAULT_SCENARIOS: readonly ScenarioName[] = ["invoice-table", "shadow-form"];
 export type Split = "development" | "held-out";
 
 const DATASET_URL = new URL("../../packages/browser/evals/datasets/track-a.json", import.meta.url);
@@ -27,6 +42,12 @@ export function scenarioTasks(scenario: ScenarioName, split: Split) {
   const found = tasks.filter((task) => task.family === scenario && task.split === split);
   if (!found.length) throw new Error(`No ${split} Track-A tasks for ${scenario}.`);
   return found;
+}
+
+/** The scenario whose Track-A prompt a task text starts with. */
+export function scenarioOfText(text: string): ScenarioName | undefined {
+  const family = tasks.find((task) => text.startsWith(`${task.prompt}\n`))?.family;
+  return SCENARIOS.find((scenario) => scenario === family);
 }
 
 /** The task of a repetition: repetitions take the split's variants in turn. */
@@ -50,22 +71,11 @@ export async function startScenario(task: EvaluationTask) {
     fixture,
     text: taskText(task, fixture),
     /**
-     * The Track-A grade of a run. Evidence is what the proxy saw the environment show the model
-     * (`evidence.ts`), the one observation record all arms share.
+     * The grade of a run (`grade.ts`): Track A's, with evidence from what the proxy saw the
+     * environment show the model (`evidence.ts`), the one observation record all arms share.
      */
-    grade(run: { final: string; milliseconds: number; failure?: string; environment: string[] }) {
-      return gradeTrackA(
-        task,
-        {
-          final: run.final,
-          trace: evidenceTrace(run.environment),
-          milliseconds: run.milliseconds,
-          failure: run.failure,
-        },
-        fixture,
-      );
-    },
+    grade: (run: RunToGrade) => gradeRun(task, run, fixture),
   };
 }
 
-export type Grade = ReturnType<Awaited<ReturnType<typeof startScenario>>["grade"]>;
+export type { Grade } from "./grade";

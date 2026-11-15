@@ -75,17 +75,23 @@ wrapper passes it for every arm, so none touches the owner's keychain.
 
 ## Scenarios and grading
 
-`invoice-table` (read the requested month's total from a table) and `shadow-form` (submit a
-code through a form inside a shadow root, report the receipt) are Track-A families, served by
-Track A's fixture and graded by Track A's grader (`packages/browser/evals/track-a/`).
-Repetitions take the three development variants in turn.
+Every scenario is a Track-A family, served by Track A's fixture and graded by Track A's grader
+(`packages/browser/evals/track-a/`) through `src/grade.ts`: `long-article`, `recipe`,
+`course-conflict`, `invoice-table`, `shadow-form`, `portal-menu`, `nested-frame`,
+`virtual-list`, `canvas`, `dialog`, `duplicate-write` and `access-block`. Repetitions take the
+three development variants in turn.
 
-The grader's evidence check asks whether the expected value was observed. Each arm observes
-through its own tools, so the benchmark uses the one record all arms share: the text the
+The grader's evidence check asks whether the run observed what its answer rests on. Each arm
+observes through its own tools, so the benchmark uses the one record all arms share: the text the
 environment put in front of the model, read from the requests the proxy carried (tool results
 and user messages, never the model's own messages, calls or reasoning). A value read only from a
 screenshot is not text and does not count; such a run is graded `unverified`, and the report's
 "Right answer" column shows it.
+
+Three families need a rule of their own, because Track A's could be met by the task text alone
+(`course-conflict`, `access-block`) or by no arm (`canvas`, whose check reads a Quiet trace
+action). The rule for every family, and why each is fair to all arms, is in the plan's "Grading
+by family".
 
 ## Spend
 
