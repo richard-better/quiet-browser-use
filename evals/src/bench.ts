@@ -1,11 +1,16 @@
 /**
- * `mise run bench -- --scenarios=... --arms=... --reps=N [--max-spend-usd=X]`
+ * `mise run bench -- [--suite=track-a|online-mind2web] --scenarios=... --arms=... --reps=N [--max-spend-usd=X]`
  *
  * Without a cap it prints the planned runs and their estimated cost and exits. With one it runs
  * them, interleaved, every arm's model traffic through the metering proxy, and writes the batch
  * (traces, ledger, results, report) under `.quiet/evaluations/benchmark/<timestamp>/`.
  * `--upstream=fake` serves the model from the scripted fake Codex backend instead: no credential,
  * no paid call, the same proxy, cap and grading.
+ *
+ * `--suite=track-a` (the default) runs Track A's synthetic families. `--suite=online-mind2web`
+ * runs the selected Online-Mind2Web tasks on their live sites (`online-mind2web/`): the harness
+ * looks at each arm's browser at every model request, WebJudge grades the trajectory through the
+ * same proxy and cap, and runs a site blocked are reported apart.
  */
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -35,6 +40,24 @@ import { startProxy } from "./proxy/proxy";
 import type { RunRecord } from "./record";
 import { compare, reportMarkdown } from "./report";
 import { datasetBytes, DEFAULT_SCENARIOS, SCENARIOS, startScenario, taskFor } from "./scenarios";
+import type { Preflight } from "./online-mind2web/blocking";
+import {
+  DEFAULT_DATASET_PATH,
+  readSelection,
+  SELECTION_PATH,
+  selectedTasks,
+  type TaskRecord,
+} from "./online-mind2web/dataset";
+import { BrowserObserver, type Look } from "./online-mind2web/observer";
+import { preflight } from "./online-mind2web/preflight";
+import {
+  gradeOnline,
+  JUDGE_DESCRIPTION,
+  MAX_SECONDS as ONLINE_MAX_SECONDS,
+  MAX_STEPS as ONLINE_MAX_STEPS,
+  taskText as onlineTaskText,
+} from "./online-mind2web/suite";
+import { proxiedJudgeModel, UPSTREAM_COMMIT } from "./online-mind2web/webjudge";
 
 const ROOT = new URL("../../", import.meta.url).pathname;
 const list = <T extends string>(values: readonly T[]) =>
@@ -48,35 +71,66 @@ const list = <T extends string>(values: readonly T[]) =>
     )
     .pipe(z.array(z.enum(values)).min(1))
     .transform((items) => [...new Set(items)]);
+const efforts = z.enum(["low", "medium", "high", "xhigh"]);
 
 const { values } = parseArgs({
   options: {
-    scenarios: { type: "string", default: DEFAULT_SCENARIOS.join(",") },
+    suite: { type: "string", default: "track-a" },
+    scenarios: { type: "string" },
     arms: { type: "string", default: ARMS.join(",") },
     reps: { type: "string", default: "10" },
     split: { type: "string", default: "development" },
     model: { type: "string", default: "gpt-6.1-sol" },
     effort: { type: "string", default: "medium" },
-    "max-steps": { type: "string", default: "25" },
+    "max-steps": { type: "string" },
     headed: { type: "boolean", default: false },
     upstream: { type: "string", default: "codex" },
+    dataset: { type: "string", default: DEFAULT_DATASET_PATH },
+    selection: { type: "string", default: SELECTION_PATH },
+    "judge-model": { type: "string", default: "gpt-6-luna" },
+    "judge-effort": { type: "string", default: "medium" },
     ...spendCapOption,
   },
   strict: true,
 });
+const suite = z.enum(["track-a", "online-mind2web"]).parse(values.suite);
+/** The Online-Mind2Web tasks, from the committed selection and a verified copy of the dataset. */
+const onlineTasks =
+  suite === "online-mind2web"
+    ? await selectedTasks(await readSelection(values.selection), values.dataset)
+    : [];
+const onlineById = new Map(onlineTasks.map((task) => [task.task_id, task]));
+const scenarioNames: readonly string[] =
+  suite === "track-a" ? SCENARIOS : onlineTasks.map((task) => task.task_id);
 const options = z
   .object({
-    scenarios: list(SCENARIOS),
+    scenarios: z
+      .string()
+      .default((suite === "track-a" ? DEFAULT_SCENARIOS : scenarioNames).join(","))
+      .pipe(list(scenarioNames as [string, ...string[]])),
     arms: list(ARMS),
     reps: z.coerce.number().int().min(1).max(100),
     split: z.enum(["development", "held-out"]),
     model: z.string().min(1),
-    effort: z.enum(["low", "medium", "high", "xhigh"]),
-    "max-steps": z.coerce.number().int().min(2).max(100),
+    effort: efforts,
+    "max-steps": z.coerce
+      .number()
+      .int()
+      .min(2)
+      .max(100)
+      .default(suite === "track-a" ? 25 : ONLINE_MAX_STEPS),
     headed: z.boolean(),
     upstream: z.enum(["codex", "fake"]),
+    "judge-model": z.string().min(1),
+    "judge-effort": efforts,
   })
   .parse(values);
+const judgeModel = options["judge-model"];
+/** A run's time limit: Track A's task's own, or the live suite's. */
+const maxSecondsOf = (scenario: string, repetition: number) =>
+  suite === "track-a"
+    ? taskFor(scenario as (typeof SCENARIOS)[number], options.split, repetition).maxSeconds
+    : ONLINE_MAX_SECONDS;
 const maxSteps = options["max-steps"];
 const arms: Record<ArmName, Arm> = {
   quiet: quietArm,
@@ -91,18 +145,38 @@ const runs = schedule({
 });
 console.error(
   [
-    `Planned: ${runs.length} runs (${options.scenarios.join(", ")} x ${options.arms.join(", ")} x ${options.reps} repetitions, ${options.split} variants), interleaved:`,
+    suite === "track-a"
+      ? `Planned: ${runs.length} runs (${options.scenarios.join(", ")} x ${options.arms.join(", ")} x ${options.reps} repetitions, ${options.split} variants), interleaved:`
+      : `Planned: ${runs.length} runs (${options.scenarios.length} Online-Mind2Web tasks x ${options.arms.join(", ")} x ${options.reps} repetitions), interleaved:`,
     ...runs.map(
       (run) =>
         `  ${String(run.index).padStart(3)}. repetition ${run.repetition}: ${run.scenario} / ${run.arm}`,
     ),
-    `Each run: ${options.model} at ${options.effort} effort, at most ${maxSteps} model requests and ${taskFor(options.scenarios[0]!, options.split, 1).maxSeconds} s; model via ${options.upstream === "fake" ? "the fake Codex backend (no paid calls)" : "the Codex backend"}.`,
+    `Each run: ${options.model} at ${options.effort} effort, at most ${maxSteps} model requests and ${maxSecondsOf(options.scenarios[0]!, 1)} s; model via ${options.upstream === "fake" ? "the fake Codex backend (no paid calls)" : "the Codex backend"}.`,
+    ...(suite === "online-mind2web"
+      ? [
+          `Each run is graded by ${JUDGE_DESCRIPTION} on ${judgeModel} at ${options["judge-effort"]} effort, through the same proxy and cap; its calls are counted apart from the arms'.`,
+        ]
+      : []),
   ].join("\n"),
 );
+const plan = spendPlan(
+  runs,
+  options.model,
+  maxSteps,
+  suite === "track-a" ? {} : { inputTokens: 40_000, judgeModel },
+);
+if (suite === "online-mind2web")
+  console.error(
+    `Estimate: agents ${plan[0]!.calls} calls at ${plan[0]!.inputTokens} input and ${plan[0]!.outputTokens} output tokens; judge ${plan
+      .slice(1)
+      .map((entry) => `${entry.calls} calls at ${entry.inputTokens}/${entry.outputTokens}`)
+      .join(", ")} (input/output tokens).`,
+  );
 let meter: SpendMeter | undefined;
 const paidRun = startPaidRun({
   name: `Browser benchmark (${runs.length} runs${options.upstream === "fake" ? ", fake Codex backend" : ""})`,
-  plan: spendPlan(runs, options.model, maxSteps),
+  plan,
   // The proxy meters every arm's calls, including those of processes this one starts.
   managed: {
     install: () => () => {},
@@ -161,8 +235,12 @@ const proxy = await startProxy({
     console.error(`${error.message} The proxy refused the call; no further runs start.`),
 });
 
-// Every arm launches the same pinned Chromium through this wrapper (`chromium.ts`).
-const chromiumWrapper = (await writeChromiumWrapper(batch, chromiumPath, { observe: false })).path;
+// Every arm launches the same pinned Chromium through this wrapper (`chromium.ts`); on the live
+// suite it also lets the observer find and look at each arm's browser.
+const wrapper = await writeChromiumWrapper(batch, chromiumPath, {
+  observe: suite === "online-mind2web",
+});
+const chromiumWrapper = wrapper.path;
 
 const git = (...args: string[]) => {
   try {
@@ -179,6 +257,7 @@ await writeFile(
       startedAt: new Date().toISOString(),
       revision: git("rev-parse", "HEAD"),
       dirty: Boolean(git("status", "--porcelain")),
+      suite,
       upstream: fake ? "fake" : CODEX_BASE_URL,
       model: options.model,
       reasoningEffort: options.effort,
@@ -196,7 +275,19 @@ await writeFile(
         headless: !options.headed,
       },
       capUsd: paidRun.cap,
-      trackADatasetSha256: new Bun.CryptoHasher("sha256").update(datasetBytes).digest("hex"),
+      ...(suite === "track-a"
+        ? {
+            trackADatasetSha256: new Bun.CryptoHasher("sha256").update(datasetBytes).digest("hex"),
+          }
+        : {
+            onlineMind2Web: (await readSelection(values.selection)).source,
+            judge: {
+              method: JUDGE_DESCRIPTION,
+              upstreamCommit: UPSTREAM_COMMIT,
+              model: judgeModel,
+              effort: options["judge-effort"],
+            },
+          }),
       runs,
     },
     null,
@@ -204,6 +295,9 @@ await writeFile(
   ) + "\n",
   { mode: 0o600 },
 );
+
+/** Each Online-Mind2Web task's start page, loaded once per repetition before its first arm. */
+const preflights = new Map<string, Preflight>();
 
 const records: RunRecord[] = [];
 let stoppedBecause: string | undefined;
@@ -219,21 +313,25 @@ try {
     await mkdir(traceDirectory, { recursive: true, mode: 0o700 });
     // Short, because browser-harness keeps a Unix socket under the agent's home (103 bytes at most).
     const directory = await realpath(await mkdtemp("/tmp/quiet-bench-"));
-    const task = taskFor(planned.scenario, options.split, planned.repetition);
-    const scenario = await startScenario(task);
+    const prepared = await prepare(planned.scenario, planned.repetition);
+    const observer = wrapper.launchLog
+      ? new BrowserObserver(wrapper.launchLog, traceDirectory)
+      : undefined;
+    await observer?.start();
     const scope = proxy.open(
       { run, arm: planned.arm, scenario: planned.scenario, repetition: planned.repetition },
       traceDirectory,
+      observer ? { beforeForward: (request) => observer.look(request) } : {},
     );
     const started = Date.now();
     let result: ArmResult;
     try {
       result = await arms[planned.arm].run({
-        task: scenario.text,
+        task: prepared.text,
         model: options.model,
         reasoningEffort: options.effort,
         maxSteps,
-        timeoutMs: task.maxSeconds * 1000,
+        timeoutMs: maxSecondsOf(planned.scenario, planned.repetition) * 1000,
         endpoint: {
           responsesUrl: scope.responsesUrl,
           codexBaseUrl: scope.codexBaseUrl,
@@ -252,21 +350,28 @@ try {
     }
     const milliseconds = Date.now() - started;
     const summary = scope.close();
+    const looks = (await observer?.stop()) ?? [];
     const leftovers = stopLeftovers(directory);
-    await scenario.fixture.close();
     await rm(directory, { recursive: true, force: true });
     const failure = summary.refusedForCap ? "spend-cap" : result.failure;
-    const grade = scenario.grade({
+    const graded = await prepared.grade({
+      run,
+      repetition: planned.repetition,
+      traceDirectory,
       final: result.final,
       milliseconds,
       failure,
       environment: summary.environment,
+      actions: summary.actions,
+      looks,
     });
+    await prepared.close();
+    const grade = graded.grade;
     const record: RunRecord = {
       run,
       arm: planned.arm,
       scenario: planned.scenario,
-      task: task.id,
+      task: prepared.task,
       repetition: planned.repetition,
       milliseconds,
       final: result.final,
@@ -285,11 +390,8 @@ try {
         upstreamErrors: summary.upstreamErrors,
       },
       grade,
-      fixture: {
-        expected: scenario.fixture.expected,
-        effects: scenario.fixture.effects,
-        requests: scenario.fixture.requests,
-      },
+      ...(graded.judge ? { judge: graded.judge } : {}),
+      ...(prepared.fixture ? { fixture: prepared.fixture() } : {}),
     };
     records.push(record);
     await writeFile(
@@ -302,7 +404,8 @@ try {
         run,
         outcome: grade.outcome,
         acceptable: grade.acceptable,
-        answer: grade.answer,
+        ...("answer" in grade ? { answer: grade.answer } : {}),
+        ...(record.judge ? { judgeUsd: Math.round(record.judge.usd * 10_000) / 10_000 } : {}),
         seconds: Math.round(milliseconds / 100) / 10,
         calls: summary.calls,
         usd: Math.round(summary.usd * 10_000) / 10_000,
@@ -320,19 +423,37 @@ await proxy.stop();
 await fake?.stop();
 const comparison = compare(records, options.arms, options.scenarios);
 const notRun = runs.length - records.length;
+const judgeUsd = records.reduce((total, record) => total + (record.judge?.usd ?? 0), 0);
+const judgeCalls = records.reduce((total, record) => total + (record.judge?.calls ?? 0), 0);
 const markdown = reportMarkdown(comparison, {
-  title: `Browser benchmark, ${new Date().toISOString().slice(0, 10)}`,
+  title: `Browser benchmark${suite === "track-a" ? "" : ", Online-Mind2Web"}, ${new Date().toISOString().slice(0, 10)}`,
+  suite,
   lines: [
     `${records.length} of ${runs.length} planned runs` +
       (stoppedBecause ? `; stopped by ${stoppedBecause}, ${notRun} not run.` : "."),
-    `Model ${options.model} at ${options.effort} effort${fake ? ", served by the fake Codex backend (scripted, not a model)" : ""}; at most ${maxSteps} model requests and ${taskFor(options.scenarios[0]!, options.split, 1).maxSeconds} s per run; ${options.split} variants.`,
-    `Spend ${formatUsd(meter.spent)} of a ${formatUsd(paidRun.cap)} cap. Batch: \`${batch.slice(ROOT.length)}\`.`,
+    `Model ${options.model} at ${options.effort} effort${fake ? ", served by the fake Codex backend (scripted, not a model)" : ""}; at most ${maxSteps} model requests and ${maxSecondsOf(options.scenarios[0]!, 1)} s per run${suite === "track-a" ? `; ${options.split} variants` : ""}.`,
+    ...(suite === "online-mind2web"
+      ? [
+          `Tasks: ${options.scenarios.length} of Online-Mind2Web's 300 (\`evals/online-mind2web/selection.json\`), on their live sites.`,
+          `Graded by ${JUDGE_DESCRIPTION} on ${judgeModel} at ${options["judge-effort"]} effort: ${judgeCalls} judge calls, ${formatUsd(judgeUsd)}, counted apart from the arms' cost below.`,
+          "Judge validation: the port sends the messages the vendored upstream code sends and reads replies as it does (`webjudge.test.ts`), and reads all 1,790 of upstream's published o4-mini verdicts and 29,791 screenshot scores as upstream recorded them (`check-upstream.ts`). Its agreement with human labels on these runs is measured by `online-mind2web/judge-agreement.ts` once the runs are labelled; upstream reports 87.4% for GPT-6 Luna on its six agents.",
+        ]
+      : []),
+    `Spend ${formatUsd(meter.spent)} of a ${formatUsd(paidRun.cap)} cap${judgeUsd ? ` (arms ${formatUsd(meter.spent - judgeUsd)}, judge ${formatUsd(judgeUsd)})` : ""}. Batch: \`${batch.slice(ROOT.length)}\`.`,
   ],
 });
 await writeFile(
   join(batch, "report.json"),
   JSON.stringify(
-    { comparison, notRun, stoppedBecause: stoppedBecause ?? null, spentUsd: meter.spent },
+    {
+      suite,
+      comparison,
+      notRun,
+      stoppedBecause: stoppedBecause ?? null,
+      spentUsd: meter.spent,
+      judgeUsd,
+      judgeCalls,
+    },
     null,
     2,
   ) + "\n",
@@ -344,6 +465,100 @@ console.log(markdown);
 if (!fake) await recordSpend(meter.spent);
 paidRun.close();
 process.exit(stoppedBecause === "the spend cap" ? 3 : stoppedBecause ? 1 : 0);
+
+type Prepared = {
+  /** The task's id: a Track-A task, or an Online-Mind2Web task. */
+  task: string;
+  text: string;
+  grade(run: {
+    run: string;
+    repetition: number;
+    traceDirectory: string;
+    final: string;
+    milliseconds: number;
+    failure?: string;
+    environment: string[];
+    actions: { request: number; calls: string[] }[];
+    looks: Look[];
+  }): Promise<{ grade: RunRecord["grade"]; judge?: RunRecord["judge"] }>;
+  fixture?: () => NonNullable<RunRecord["fixture"]>;
+  close(): Promise<void>;
+};
+
+async function onlinePreflight(task: TaskRecord, repetition: number) {
+  const key = `${task.task_id} r${repetition}`;
+  let found = preflights.get(key);
+  if (!found) {
+    found = await preflight(task.website);
+    preflights.set(key, found);
+    await appendFile(
+      join(batch, "preflight.jsonl"),
+      JSON.stringify({ task: task.task_id, repetition, at: new Date().toISOString(), ...found }) +
+        "\n",
+      { mode: 0o600 },
+    );
+  }
+  return found;
+}
+
+/** What a run of `scenario` needs before its arm starts, and how it is graded after. */
+async function prepare(scenario: string, repetition: number): Promise<Prepared> {
+  if (suite === "track-a") {
+    const task = taskFor(scenario as (typeof SCENARIOS)[number], options.split, repetition);
+    const started = await startScenario(task);
+    return {
+      task: task.id,
+      text: started.text,
+      grade: async (run) => ({ grade: started.grade(run) }),
+      fixture: () => ({
+        expected: started.fixture.expected,
+        effects: started.fixture.effects,
+        requests: started.fixture.requests,
+      }),
+      close: () => started.fixture.close(),
+    };
+  }
+  const task = onlineById.get(scenario)!;
+  const checked = await onlinePreflight(task, repetition);
+  return {
+    task: task.task_id,
+    text: onlineTaskText(task),
+    async grade(run) {
+      const scope = proxy.open(
+        { run: `${run.run}-judge`, arm: "judge", scenario, repetition: run.repetition },
+        join(run.traceDirectory, "judge"),
+        { model: judgeModel },
+      );
+      const grade = await gradeOnline({
+        task,
+        preflight: checked,
+        looks: run.looks,
+        environment: run.environment,
+        actions: run.actions,
+        ...(run.failure ? { failure: run.failure } : {}),
+        traceDirectory: run.traceDirectory,
+        judge: proxiedJudgeModel({
+          responsesUrl: scope.responsesUrl,
+          token: scope.token,
+          model: judgeModel,
+          effort: options["judge-effort"],
+        }),
+      });
+      const spent = scope.close();
+      return {
+        grade,
+        judge: {
+          model: judgeModel,
+          calls: spent.calls,
+          usd: spent.usd,
+          inputTokens: spent.inputTokens,
+          outputTokens: spent.outputTokens,
+        },
+      };
+    },
+    close: async () => {},
+  };
+}
 
 /** Appends this batch to `evals/ledger.md`, the project's running total against its budget. */
 async function recordSpend(spent: number) {

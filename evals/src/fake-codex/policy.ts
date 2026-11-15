@@ -14,6 +14,7 @@
 import { answerFormatRule } from "../../../packages/browser/evals/shared/gemini";
 import { decodePng } from "./png";
 import { scenarioOfText, type ScenarioName } from "../scenarios";
+import { PROMPTS } from "../online-mind2web/webjudge";
 
 export type RequestView = {
   tools: string[];
@@ -26,6 +27,8 @@ export type RequestView = {
   outputs: string[];
   /** Each PNG image the tool results carried, base64 encoded, in order. */
   images: string[];
+  /** Images the user messages carried, as the judge's requests do. */
+  userImages: number;
 };
 export type FakeTurn = {
   reasoning?: string;
@@ -470,7 +473,71 @@ function competitor(request: RequestView, task: Task, tool: "python" | "javascri
   return { call: { name: "finish", arguments: { result: answer(value) } } };
 }
 
+/**
+ * WebJudge, scripted: it lists one key point, gives every screenshot it is shown a 4, and calls
+ * a trajectory a success when screenshots reached its outcome step, so a run fails if the
+ * harness stops capturing them or stops sending them to the judge.
+ */
+function judge(request: RequestView): FakeTurn {
+  if (request.instructions.includes(PROMPTS.keyPointsSystem))
+    return { message: "**Key Points**:\n1. Open the page the task names" };
+  if (request.instructions.includes(PROMPTS.imageSystem))
+    return {
+      message:
+        request.userImages === 1
+          ? "1. **Reasoning**: The screenshot shows the page the task names.\n\n2. **Score**: 4"
+          : "1. **Reasoning**: No screenshot arrived.\n\n2. **Score**: 1",
+    };
+  return {
+    message: request.userImages
+      ? 'Thoughts: The key screenshots show the page.\nStatus: "success"'
+      : 'Thoughts: No screenshot shows the page.\nStatus: "failure"',
+  };
+}
+
+/** An Online-Mind2Web task's start page, when the task is one (`online-mind2web/suite.ts`). */
+function onlineStart(text: string) {
+  if (!text.includes("Work in this browser without signing in")) return undefined;
+  return /Start at (\S+?)\. Work in this browser/.exec(text)?.[1];
+}
+
+/** A live task, scripted: open the start page in the arm's own browser, read its title, and stop. */
+function online(request: RequestView, url: string): FakeTurn {
+  const seen = request.outputs.map(textOf).join("\n");
+  if (request.tools.includes("browser_manage")) {
+    if (!request.outputs.length) {
+      const identity = request.identities.includes("agent") ? "agent" : request.identities[0];
+      return {
+        call: { name: "browser_manage", arguments: { operation: "open", url, identity } },
+      };
+    }
+    return { message: `Opened the start page: ${seen.slice(0, 200)}` };
+  }
+  const tool = request.tools.includes("python") ? "python" : "javascript";
+  if (!request.outputs.length)
+    return {
+      call: {
+        name: tool,
+        arguments: {
+          code:
+            tool === "python"
+              ? `new_tab(${literal(url)})\nwait_for_load()\nprint(js("document.title"))`
+              : `page = await tabs.open(${literal(url)});\nawait page.evaluate("document.title")`,
+        },
+      },
+    };
+  return {
+    call: { name: "finish", arguments: { result: `Opened the start page: ${seen.slice(0, 200)}` } },
+  };
+}
+
 export const scriptedBrowserAgent: Policy = (request) => {
+  const judging = [PROMPTS.keyPointsSystem, PROMPTS.imageSystem, PROMPTS.outcomeSystem].some(
+    (prompt) => request.instructions.includes(prompt),
+  );
+  if (judging) return judge(request);
+  const start = onlineStart(request.userText);
+  if (start) return online(request, start);
   const task = taskOf(request.userText);
   if (request.tools.includes("browser_manage")) return quiet(request, task);
   if (request.tools.includes("python")) return competitor(request, task, "python");

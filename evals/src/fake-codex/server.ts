@@ -117,12 +117,22 @@ function viewOf(body: CodexRequest): RequestView {
   const user: string[] = [];
   const outputs: string[] = [];
   const images: string[] = [];
+  let userImages = 0;
   for (const entry of body.input) {
     if (entry.type === "function_call_output") {
       outputs.push(textOf(entry.output));
       images.push(...imagesOf(entry.output));
-    } else if ((entry.type === undefined || entry.type === "message") && entry.role === "user")
+    } else if ((entry.type === undefined || entry.type === "message") && entry.role === "user") {
       user.push(textOf(entry.content));
+      if (Array.isArray(entry.content))
+        userImages += entry.content.filter(
+          (part) =>
+            z
+              .object({ type: z.literal("input_image") })
+              .loose()
+              .safeParse(part).success,
+        ).length;
+    }
   }
   const manage = body.tools?.find((tool) => tool.name === "browser_manage");
   return {
@@ -132,6 +142,7 @@ function viewOf(body: CodexRequest): RequestView {
     userText: user.join("\n"),
     outputs,
     images,
+    userImages,
   };
 }
 

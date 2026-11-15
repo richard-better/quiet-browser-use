@@ -1,5 +1,6 @@
 /** One run as the batch keeps it in `runs/<run>/result.json`, and as the report reads it. */
 import type { ArmResult } from "./arms/arm";
+import type { OnlineGrade } from "./online-mind2web/suite";
 import type { Grade } from "./scenarios";
 
 export type RunRecord = {
@@ -27,6 +28,10 @@ export type RunRecord = {
     efforts: string[];
     upstreamErrors: string[];
   };
-  grade: Grade;
-  fixture: { expected: string; effects: string[]; requests: string[] };
+  /** Track A's grade, or WebJudge's on an Online-Mind2Web run. */
+  grade: Grade | OnlineGrade;
+  /** What grading the run cost: WebJudge's calls, counted apart from the arm's. */
+  judge?: { model: string; calls: number; usd: number; inputTokens: number; outputTokens: number };
+  /** Track A's fixture state; an Online-Mind2Web run has none. */
+  fixture?: { expected: string; effects: string[]; requests: string[] };
 };

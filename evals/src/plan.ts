@@ -1,12 +1,12 @@
 /** What a batch will run, in what order, and what it may cost. */
 import type { PlannedCalls } from "@quietlabs/development-support/spend-guard";
 import type { ArmName } from "./arms/arm";
-import type { ScenarioName } from "./scenarios";
 
 export type PlannedRun = {
   index: number;
   repetition: number;
-  scenario: ScenarioName;
+  /** A Track-A family, or an Online-Mind2Web task id. */
+  scenario: string;
   arm: ArmName;
 };
 
@@ -17,7 +17,7 @@ export type PlannedRun = {
  */
 export function schedule(options: {
   arms: readonly ArmName[];
-  scenarios: readonly ScenarioName[];
+  scenarios: readonly string[];
   repetitions: number;
 }): PlannedRun[] {
   const runs: PlannedRun[] = [];
@@ -35,16 +35,37 @@ export function callsPerRun(arm: ArmName, maxSteps: number) {
   return arm === "quiet" ? maxSteps : maxSteps + 1;
 }
 
+/** What one Online-Mind2Web run's WebJudge may ask, per call kind (`online-mind2web/webjudge.ts`). */
+export const JUDGE_CALLS = {
+  /** One call: the task in, a numbered list out (reasoning included). */
+  keyPoints: { inputTokens: 1_000, outputTokens: 2_000 },
+  /** One call per look, and the observer looks once per model request: a screenshot at high detail. */
+  screenshot: { inputTokens: 3_000, outputTokens: 2_000 },
+  /** One call: up to 50 screenshots, their reasons and the action history. */
+  outcome: { inputTokens: 80_000, outputTokens: 4_000 },
+} as const;
+
 /**
- * The spend guard's plan: every run at its call limit, each call at 20,000 uncached input and
- * 1,500 output tokens, the convention of `packages/browser/evals/shared/spend.ts`. It errs high;
- * these tasks usually take a handful of calls.
+ * The spend guard's plan: every run at its call limit, each call at `inputTokens` uncached input
+ * (20,000 by default, the convention of `packages/browser/evals/shared/spend.ts`) and 1,500
+ * output tokens. It errs high; these tasks usually take a handful of calls. With a judge, every
+ * run is also judged at its worst: a screenshot call for each of its model calls.
  */
 export function spendPlan(
   runs: readonly PlannedRun[],
   model: string,
   maxSteps: number,
+  options: { inputTokens?: number; judgeModel?: string } = {},
 ): PlannedCalls[] {
   const calls = runs.reduce((total, run) => total + callsPerRun(run.arm, maxSteps), 0);
-  return [{ model, calls, inputTokens: 20_000, outputTokens: 1_500 }];
+  const plan: PlannedCalls[] = [
+    { model, calls, inputTokens: options.inputTokens ?? 20_000, outputTokens: 1_500 },
+  ];
+  if (options.judgeModel)
+    plan.push(
+      { model: options.judgeModel, calls: runs.length, ...JUDGE_CALLS.keyPoints },
+      { model: options.judgeModel, calls, ...JUDGE_CALLS.screenshot },
+      { model: options.judgeModel, calls: runs.length, ...JUDGE_CALLS.outcome },
+    );
+  return plan;
 }
