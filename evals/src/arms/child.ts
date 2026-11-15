@@ -28,7 +28,11 @@ export const driverResult = z.object({
  * out of reach of the driver's process group.
  */
 export function stopLeftovers(directory: string) {
-  const listing = execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" });
+  // Every process on a busy machine, with full command lines, runs to several megabytes.
+  const listing = execFileSync("ps", ["-axo", "pid=,command="], {
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+  });
   const stopped: number[] = [];
   for (const line of listing.split("\n")) {
     const match = /^\s*(\d+)\s+(.*)$/.exec(line);
