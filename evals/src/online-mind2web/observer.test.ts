@@ -4,13 +4,15 @@
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "patchright";
 import { signalProcessGroup } from "@quietlabs/development-support/process-group";
 import { writeChromiumWrapper } from "../chromium";
-import { BrowserObserver } from "./observer";
+import { agentPage, BrowserObserver, notAgentPage } from "./observer";
+
+const TITLES: Record<string, string> = { "/second": "Second page", "/results": "Results page" };
 
 let directory: string;
 let server: ReturnType<typeof Bun.serve>;
@@ -24,7 +26,7 @@ beforeAll(async () => {
     hostname: "127.0.0.1",
     fetch: (request) =>
       new Response(
-        `<!doctype html><title>${new URL(request.url).pathname === "/second" ? "Second page" : "Observer fixture"}</title><h1>Opening hours: 9 to 5</h1>`,
+        `<!doctype html><title>${TITLES[new URL(request.url).pathname] ?? "Observer fixture"}</title><h1>Opening hours: 9 to 5</h1>`,
         { headers: { "content-type": "text/html" } },
       ),
   });
@@ -99,5 +101,86 @@ test("a browser started with its own port and profile is seen", async () => {
   } finally {
     await observer.stop();
     if (child.pid) signalProcessGroup(child.pid, "SIGKILL");
+  }
+}, 60_000);
+
+test("only web pages can be the agent's, and the one it last opened or navigated is", () => {
+  for (const url of [
+    "about:blank",
+    "chrome://omnibox-popup.top-chrome/",
+    "chrome-extension://abc/background.html",
+    "devtools://devtools/bundled/inspector.html",
+    "data:text/html,<title>x</title>",
+    "https://encoder.invalid/",
+    "http://helper.invalid:8080/x",
+  ])
+    expect(notAgentPage(url)).toBeString();
+  expect(notAgentPage("https://www.example.com/a")).toBeUndefined();
+  expect(notAgentPage("http://127.0.0.1:3000/")).toBeUndefined();
+  const pages = [
+    { url: "https://shop.example/", activity: 3 },
+    { url: "https://shop.example/popup", activity: 2 },
+    { url: "https://encoder.invalid/", activity: 4 },
+    { url: "about:blank", activity: 5 },
+  ];
+  expect(agentPage(pages)?.url).toBe("https://shop.example/");
+  expect(agentPage([{ url: "about:blank", activity: 1 }])).toBeUndefined();
+});
+
+// timeout-justified: each test starts Chromium, which took over 5 s at a load average of 53.
+test("the look follows the agent's page past a helper page, a tab it left and a blank tab", async () => {
+  const trace = join(directory, "helper");
+  const observer = new BrowserObserver(wrapper.launchLog!, trace);
+  await observer.start();
+  const browser = await chromium.launch({ executablePath: wrapper.path, headless: true });
+  const origin = `http://127.0.0.1:${server.port}`;
+  try {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await page.goto(`${origin}/`);
+    expect((await observer.look(1)).title).toBe("Observer fixture");
+    // Quiet's evidence recorder, as it opens its encoder: a page in a context of its own, at
+    // https://encoder.invalid/, opened after the agent's tab and left open.
+    const helper = await (await browser.newContext()).newPage();
+    await helper.route("https://encoder.invalid/**", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Quiet</title>" }),
+    );
+    await helper.goto("https://encoder.invalid/");
+    const past = await observer.look(2);
+    expect(past).toMatchObject({ url: `${origin}/`, title: "Observer fixture" });
+    expect(past.others).toContain("https://encoder.invalid/");
+    // A tab the agent opens is its page until it goes back to work in the first one.
+    const second = await context.newPage();
+    await second.goto(`${origin}/second`);
+    expect((await observer.look(3)).title).toBe("Second page");
+    await page.goto(`${origin}/results`);
+    const back = await observer.look(4);
+    expect(back).toMatchObject({ url: `${origin}/results`, title: "Results page" });
+    expect(back.others).toEqual(
+      expect.arrayContaining(["https://encoder.invalid/", `${origin}/second`]),
+    );
+    await context.newPage();
+    expect((await observer.look(5)).title).toBe("Results page");
+  } finally {
+    await browser.close();
+    await observer.stop();
+  }
+}, 60_000);
+
+// timeout-justified: each test starts Chromium, which took over 5 s at a load average of 53.
+test("a browser with no web page open gives a look without a screenshot", async () => {
+  const trace = join(directory, "blank");
+  await mkdir(trace);
+  const observer = new BrowserObserver(wrapper.launchLog!, trace);
+  await observer.start();
+  const browser = await chromium.launch({ executablePath: wrapper.path, headless: true });
+  try {
+    await (await browser.newContext()).newPage();
+    const look = await observer.look(1);
+    expect(look).toMatchObject({ error: "The browser has no web page open.", url: "" });
+    expect(look.screenshot).toBeUndefined();
+  } finally {
+    await browser.close();
+    await observer.stop();
   }
 }, 60_000);

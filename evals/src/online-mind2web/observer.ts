@@ -8,8 +8,15 @@
  * the last one is the page the agent gave its final answer on.
  *
  * It connects with a separate DevTools client and enables no domain on the page; the text is read
- * in an isolated world the page's scripts cannot see. The page is the most recently opened tab
- * still open, which is where every arm works.
+ * in an isolated world the page's scripts cannot see.
+ *
+ * Which page: the agent's working page, chosen by one rule for every arm (`agentPage`). Only web
+ * pages count: an `about:`, `chrome:`, `data:` or extension page, a worker, or a page on the
+ * reserved `.invalid` domain (Quiet's evidence encoder, `https://encoder.invalid/`) is never the
+ * agent's. Among the web pages, the one the agent last opened or navigated, as Chrome reports
+ * every target's creation and URL changes to a browser-level client. Focus says nothing here:
+ * Patchright shows every page as visible and focused, and browser-use's `switch_tab` and
+ * browser-use-pi's `tabs.get` attach to a tab without bringing it to the front.
  */
 import { readFile, stat, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -23,6 +30,8 @@ export type Look = PageLook & {
   at: string;
   /** The screenshot's file under the run's trace directory, when one was taken. */
   screenshot?: string;
+  /** The URLs of the other page targets open at the look, which the rule passed over. */
+  others?: string[];
   error?: string;
 };
 
@@ -34,6 +43,33 @@ const TEXT_CHARACTERS = 2_000;
 const DEFAULT_PROFILE = "Library/Application Support/Google/Chrome for Testing";
 
 type TargetInfo = { targetId: string; type: string; url: string; title: string };
+/** A page target and when the agent last opened or navigated it, in the observer's own order. */
+type TrackedPage = TargetInfo & { activity: number };
+
+/** Why a page target is not the agent's working page, or undefined when it can be. */
+export function notAgentPage(url: string): string | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return "not a web page";
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "not a web page";
+  // RFC 6761 reserves `.invalid`: it never resolves, so no site the agent visits is on it.
+  if (parsed.hostname === "invalid" || parsed.hostname.endsWith(".invalid")) return "a helper page";
+  return undefined;
+}
+
+/**
+ * The agent's working page among the open page targets: the web page it most recently opened or
+ * navigated. Undefined when no web page is open.
+ */
+export function agentPage<T extends { url: string; activity: number }>(pages: Iterable<T>) {
+  let chosen: T | undefined;
+  for (const page of pages)
+    if (!notAgentPage(page.url) && (!chosen || page.activity > chosen.activity)) chosen = page;
+  return chosen;
+}
 
 /** A DevTools protocol client over one WebSocket, with flattened sessions. */
 class Cdp {
@@ -148,8 +184,9 @@ export class BrowserObserver {
   readonly looks: Look[] = [];
   #cdp: Cdp | undefined;
   #launch: Launch | undefined;
-  /** Open page targets, in the order they were created. */
-  readonly #targets = new Map<string, TargetInfo>();
+  /** Open page targets, each with its latest activity. */
+  readonly #targets = new Map<string, TrackedPage>();
+  #activity = 0;
   #logOffset = 0;
 
   constructor(
@@ -193,13 +230,21 @@ export class BrowserObserver {
     return cdp;
   }
 
+  /**
+   * Keeps a page target's URL and title, and counts its creation and every change of its URL as
+   * activity. Other changes (a title, or a client attaching, as each look does) are not.
+   */
   #track(params: unknown) {
     const info = targetInfo.parse(z.object({ targetInfo: z.unknown() }).parse(params).targetInfo);
-    if (info.type !== "page" || /^(devtools|chrome-extension|chrome-untrusted):/.test(info.url))
-      return;
-    const known = this.#targets.get(info.targetId);
-    if (known) Object.assign(known, info);
-    else this.#targets.set(info.targetId, info);
+    if (info.type !== "page") return;
+    const { targetId, type, url, title } = info;
+    const known = this.#targets.get(targetId);
+    if (!known)
+      this.#targets.set(targetId, { targetId, type, url, title, activity: ++this.#activity });
+    else {
+      if (known.url !== url) known.activity = ++this.#activity;
+      Object.assign(known, { url, title });
+    }
   }
 
   /** Looks at the agent's page now, for the model request numbered `request`. */
@@ -232,8 +277,10 @@ export class BrowserObserver {
       current.add(targetInfo.parse(info).targetId);
     }
     for (const id of this.#targets.keys()) if (!current.has(id)) this.#targets.delete(id);
-    const target = [...this.#targets.values()].at(-1);
-    if (!target) throw new Error("The browser has no page open.");
+    const target = agentPage(this.#targets.values());
+    const others = [...this.#targets.values()].filter((page) => page !== target);
+    if (others.length) look.others = others.map((page) => page.url);
+    if (!target) throw new Error("The browser has no web page open.");
     look.url = target.url;
     look.title = target.title;
     const { sessionId } = z

@@ -152,10 +152,34 @@ site. Browser Use publishes its own scores on this benchmark, so ours can be set
 - **What the judge sees.** At every model request the proxy carries, the harness looks at the
   arm's browser itself (`src/online-mind2web/observer.ts`): the Chromium wrapper logs each launch
   and gives every browser a DevTools port, and the observer, a separate DevTools client, saves
-  the newest tab's JPEG screenshot, URL, title and the start of its text. The same capture for
-  every arm, at the moment the agent waits on the model; the last look is the page it answered
-  on. The action history is the agent's tool calls, each with the page it was chosen on, without
-  the answer tools (`finish`, `finish_from_repl`, `finish_from_js`).
+  the agent's working page's JPEG screenshot, URL, title and the start of its text. The same
+  capture for every arm, at the moment the agent waits on the model; the last look is the page it
+  answered on. The action history is the agent's tool calls, each with the page it was chosen on,
+  without the answer tools (`finish`, `finish_from_repl`, `finish_from_js`).
+- **Which page is the agent's.** One rule for every arm (`agentPage` in `observer.ts`):
+  1. Only web pages count: `http:` and `https:` page targets. `about:`, `chrome:`, `data:`,
+     `devtools:` and extension pages, workers, and pages on the reserved `.invalid` domain are
+     never the agent's. Quiet's failure-evidence recorder opens `https://encoder.invalid/` in its
+     own context whenever an operation ends failed or uncertain, and keeps it open; under the
+     earlier rule (the newest tab) every later look showed that blank page.
+  2. Among the web pages, the one the agent last opened or navigated: Chrome reports every page's
+     creation and every change of its URL to the observer's browser-level client, which counts
+     them in order. A look, a title change or a client attaching does not count.
+  3. With no web page open (a competitor's start-up `about:blank`, Quiet before its first open),
+     the look has no screenshot.
+
+  Why this rule and not focus or the newest tab: Patchright (Quiet) reports every page as
+  visible and focused, browser-use's `switch_tab` and browser-use-pi's `tabs.get` attach to a tab
+  without bringing it to the front, and browser-use's `new_tab` opens in the background, so focus
+  names the wrong tab for every arm. The newest tab is wrong whenever a page opens after the
+  agent's: Quiet's encoder, or a popup the agent leaves (browser-use-pi in the first batch clicked
+  a chart link twice, worked in the first popup, and was captured on the second). Each arm's own
+  way of naming its tab (Quiet's `tab` argument, browser-use's harness session, browser-use-pi's
+  `page`) cannot be read the same way from outside, while opening and navigating are seen alike.
+  What the rule misses: an agent that goes back to an older tab and only reads it or acts on it
+  without changing its URL stays captured on the tab it navigated last. Each look lists the other
+  open page targets it passed over in `others`, so a batch shows what was left out.
+
 - **Grading.** WebJudge, the dataset's published judge, ported step for step
   (`src/online-mind2web/webjudge.ts`, prompts read from the vendored upstream code in
   [`online-mind2web/upstream/`](online-mind2web/upstream/README.md)): key points, a 1-5 score per
