@@ -216,104 +216,111 @@ await writeFile(
 
 const records: RunRecord[] = [];
 let stoppedBecause: string | undefined;
-for (const planned of runs) {
-  if (proxy.capReached) stoppedBecause = "the spend cap";
-  if (proxy.upstreamAuthFailed) stoppedBecause = "the Codex backend refusing the access token";
-  if (stoppedBecause) break;
-  const run = `${String(planned.index).padStart(3, "0")}-${planned.scenario}-${planned.arm}-r${planned.repetition}`;
-  const traceDirectory = join(batch, "runs", run);
-  await mkdir(traceDirectory, { recursive: true, mode: 0o700 });
-  // Short, because browser-harness keeps a Unix socket under the agent's home (103 bytes at most).
-  const directory = await realpath(await mkdtemp("/tmp/quiet-bench-"));
-  const task = taskFor(planned.scenario, options.split, planned.repetition);
-  const scenario = await startScenario(task);
-  const scope = proxy.open(
-    { run, arm: planned.arm, scenario: planned.scenario, repetition: planned.repetition },
-    traceDirectory,
-  );
-  const started = Date.now();
-  let result: ArmResult;
-  try {
-    result = await arms[planned.arm].run({
-      task: scenario.text,
-      model: options.model,
-      reasoningEffort: options.effort,
-      maxSteps,
-      timeoutMs: task.maxSeconds * 1000,
-      endpoint: {
-        responsesUrl: scope.responsesUrl,
-        codexBaseUrl: scope.codexBaseUrl,
-        token: scope.token,
-      },
-      chromium: { executablePath: chromiumWrapper, headless: !options.headed },
-      directory,
+// A harness failure stops the batch, but the runs so far are still reported and their spend
+// still reaches the ledger.
+try {
+  for (const planned of runs) {
+    if (proxy.capReached) stoppedBecause = "the spend cap";
+    if (proxy.upstreamAuthFailed) stoppedBecause = "the Codex backend refusing the access token";
+    if (stoppedBecause) break;
+    const run = `${String(planned.index).padStart(3, "0")}-${planned.scenario}-${planned.arm}-r${planned.repetition}`;
+    const traceDirectory = join(batch, "runs", run);
+    await mkdir(traceDirectory, { recursive: true, mode: 0o700 });
+    // Short, because browser-harness keeps a Unix socket under the agent's home (103 bytes at most).
+    const directory = await realpath(await mkdtemp("/tmp/quiet-bench-"));
+    const task = taskFor(planned.scenario, options.split, planned.repetition);
+    const scenario = await startScenario(task);
+    const scope = proxy.open(
+      { run, arm: planned.arm, scenario: planned.scenario, repetition: planned.repetition },
       traceDirectory,
+    );
+    const started = Date.now();
+    let result: ArmResult;
+    try {
+      result = await arms[planned.arm].run({
+        task: scenario.text,
+        model: options.model,
+        reasoningEffort: options.effort,
+        maxSteps,
+        timeoutMs: task.maxSeconds * 1000,
+        endpoint: {
+          responsesUrl: scope.responsesUrl,
+          codexBaseUrl: scope.codexBaseUrl,
+          token: scope.token,
+        },
+        chromium: { executablePath: chromiumWrapper, headless: !options.headed },
+        directory,
+        traceDirectory,
+      });
+    } catch (error) {
+      result = {
+        final: "",
+        failure: "agent-crash",
+        error: error instanceof Error ? (error.stack ?? error.message) : String(error),
+      };
+    }
+    const milliseconds = Date.now() - started;
+    const summary = scope.close();
+    const leftovers = stopLeftovers(directory);
+    await scenario.fixture.close();
+    await rm(directory, { recursive: true, force: true });
+    const failure = summary.refusedForCap ? "spend-cap" : result.failure;
+    const grade = scenario.grade({
+      final: result.final,
+      milliseconds,
+      failure,
+      environment: summary.environment,
     });
-  } catch (error) {
-    result = {
-      final: "",
-      failure: "agent-crash",
-      error: error instanceof Error ? (error.stack ?? error.message) : String(error),
-    };
-  }
-  const milliseconds = Date.now() - started;
-  const summary = scope.close();
-  const leftovers = stopLeftovers(directory);
-  await scenario.fixture.close();
-  await rm(directory, { recursive: true, force: true });
-  const failure = summary.refusedForCap ? "spend-cap" : result.failure;
-  const grade = scenario.grade({
-    final: result.final,
-    milliseconds,
-    failure,
-    environment: summary.environment,
-  });
-  const record: RunRecord = {
-    run,
-    arm: planned.arm,
-    scenario: planned.scenario,
-    task: task.id,
-    repetition: planned.repetition,
-    milliseconds,
-    final: result.final,
-    ...(failure ? { failure } : {}),
-    ...(result.status ? { status: result.status } : {}),
-    ...(result.error ? { error: result.error } : {}),
-    ...(result.steps !== undefined ? { steps: result.steps } : {}),
-    model: {
-      calls: summary.calls,
-      usd: summary.usd,
-      inputTokens: summary.inputTokens,
-      cachedInputTokens: summary.cachedInputTokens,
-      outputTokens: summary.outputTokens,
-      efforts: summary.efforts,
-      upstreamErrors: summary.upstreamErrors,
-    },
-    grade,
-    fixture: {
-      expected: scenario.fixture.expected,
-      effects: scenario.fixture.effects,
-      requests: scenario.fixture.requests,
-    },
-  };
-  records.push(record);
-  await writeFile(
-    join(traceDirectory, "run.json"),
-    JSON.stringify({ ...record, leftoverProcessesStopped: leftovers }, null, 2) + "\n",
-    { mode: 0o600 },
-  );
-  console.error(
-    JSON.stringify({
+    const record: RunRecord = {
       run,
-      outcome: grade.outcome,
-      acceptable: grade.acceptable,
-      answer: grade.answer,
-      seconds: Math.round(milliseconds / 100) / 10,
-      calls: summary.calls,
-      usd: Math.round(summary.usd * 10_000) / 10_000,
-      spentUsd: Math.round(meter.spent * 10_000) / 10_000,
-    }),
-  );
+      arm: planned.arm,
+      scenario: planned.scenario,
+      task: task.id,
+      repetition: planned.repetition,
+      milliseconds,
+      final: result.final,
+      ...(failure ? { failure } : {}),
+      ...(result.status ? { status: result.status } : {}),
+      ...(result.error ? { error: result.error } : {}),
+      ...(result.steps !== undefined ? { steps: result.steps } : {}),
+      model: {
+        calls: summary.calls,
+        usd: summary.usd,
+        inputTokens: summary.inputTokens,
+        cachedInputTokens: summary.cachedInputTokens,
+        outputTokens: summary.outputTokens,
+        efforts: summary.efforts,
+        upstreamErrors: summary.upstreamErrors,
+      },
+      grade,
+      fixture: {
+        expected: scenario.fixture.expected,
+        effects: scenario.fixture.effects,
+        requests: scenario.fixture.requests,
+      },
+    };
+    records.push(record);
+    await writeFile(
+      join(traceDirectory, "run.json"),
+      JSON.stringify({ ...record, leftoverProcessesStopped: leftovers }, null, 2) + "\n",
+      { mode: 0o600 },
+    );
+    console.error(
+      JSON.stringify({
+        run,
+        outcome: grade.outcome,
+        acceptable: grade.acceptable,
+        answer: grade.answer,
+        seconds: Math.round(milliseconds / 100) / 10,
+        calls: summary.calls,
+        usd: Math.round(summary.usd * 10_000) / 10_000,
+        spentUsd: Math.round(meter.spent * 10_000) / 10_000,
+      }),
+    );
+  }
+} catch (error) {
+  stoppedBecause = `a harness error (${error instanceof Error ? error.message : String(error)})`;
+  console.error(error);
 }
 
 await proxy.stop();
