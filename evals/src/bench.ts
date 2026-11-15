@@ -1,0 +1,348 @@
+/**
+ * `mise run bench -- --scenarios=... --arms=... --reps=N [--max-spend-usd=X]`
+ *
+ * Without a cap it prints the planned runs and their estimated cost and exits. With one it runs
+ * them, interleaved, every arm's model traffic through the metering proxy, and writes the batch
+ * (traces, ledger, results, report) under `.quiet/evaluations/benchmark/<timestamp>/`.
+ * `--upstream=fake` serves the model from the scripted fake Codex backend instead: no credential,
+ * no paid call, the same proxy, cap and grading.
+ */
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { chromium } from "patchright";
+import { z } from "zod";
+import {
+  SpendMeter,
+  spendCapOption,
+  startPaidRun,
+} from "@quietlabs/development-support/spend-guard";
+import { ARMS, type Arm, type ArmName, type ArmResult } from "./arms/arm";
+import { stopLeftovers } from "./arms/child";
+import { browserUseArm, browserUsePiArm } from "./arms/competitors";
+import { quietArm } from "./arms/quiet";
+import { CODEX_BASE_URL, codexCredential, type CodexCredential } from "./codex/protocol";
+import { scriptedBrowserAgent } from "./fake-codex/policy";
+import { startFakeCodex } from "./fake-codex/server";
+import { formatUsd } from "./format";
+import { schedule, spendPlan } from "./plan";
+import { startProxy } from "./proxy/proxy";
+import type { RunRecord } from "./record";
+import { compare, reportMarkdown } from "./report";
+import { datasetBytes, SCENARIOS, startScenario, taskFor } from "./scenarios";
+
+const ROOT = new URL("../../", import.meta.url).pathname;
+const list = <T extends string>(values: readonly T[]) =>
+  z
+    .string()
+    .transform((text) =>
+      text
+        .split(",")
+        .map((value) => value.trim())
+        .filter(Boolean),
+    )
+    .pipe(z.array(z.enum(values)).min(1))
+    .transform((items) => [...new Set(items)]);
+
+const { values } = parseArgs({
+  options: {
+    scenarios: { type: "string", default: SCENARIOS.join(",") },
+    arms: { type: "string", default: ARMS.join(",") },
+    reps: { type: "string", default: "10" },
+    split: { type: "string", default: "development" },
+    model: { type: "string", default: "gpt-6.1-sol" },
+    effort: { type: "string", default: "medium" },
+    "max-steps": { type: "string", default: "25" },
+    headed: { type: "boolean", default: false },
+    upstream: { type: "string", default: "codex" },
+    ...spendCapOption,
+  },
+  strict: true,
+});
+const options = z
+  .object({
+    scenarios: list(SCENARIOS),
+    arms: list(ARMS),
+    reps: z.coerce.number().int().min(1).max(100),
+    split: z.enum(["development", "held-out"]),
+    model: z.string().min(1),
+    effort: z.enum(["low", "medium", "high", "xhigh"]),
+    "max-steps": z.coerce.number().int().min(2).max(100),
+    headed: z.boolean(),
+    upstream: z.enum(["codex", "fake"]),
+  })
+  .parse(values);
+const maxSteps = options["max-steps"];
+const arms: Record<ArmName, Arm> = {
+  quiet: quietArm,
+  "browser-use": browserUseArm,
+  "browser-use-pi": browserUsePiArm,
+};
+
+const runs = schedule({
+  arms: options.arms,
+  scenarios: options.scenarios,
+  repetitions: options.reps,
+});
+console.error(
+  [
+    `Planned: ${runs.length} runs (${options.scenarios.join(", ")} x ${options.arms.join(", ")} x ${options.reps} repetitions, ${options.split} variants), interleaved:`,
+    ...runs.map(
+      (run) =>
+        `  ${String(run.index).padStart(3)}. repetition ${run.repetition}: ${run.scenario} / ${run.arm}`,
+    ),
+    `Each run: ${options.model} at ${options.effort} effort, at most ${maxSteps} model requests and ${taskFor(options.scenarios[0]!, options.split, 1).maxSeconds} s; model via ${options.upstream === "fake" ? "the fake Codex backend (no paid calls)" : "the Codex backend"}.`,
+  ].join("\n"),
+);
+let meter: SpendMeter | undefined;
+const paidRun = startPaidRun({
+  name: `Browser benchmark (${runs.length} runs${options.upstream === "fake" ? ", fake Codex backend" : ""})`,
+  plan: spendPlan(runs, options.model, maxSteps),
+  // The proxy meters every arm's calls, including those of processes this one starts.
+  managed: {
+    install: () => () => {},
+    summary: () => meter?.summary() ?? "No model calls were made.",
+  },
+});
+meter = new SpendMeter(paidRun.cap);
+
+for (const name of options.arms) await arms[name].check();
+const chromiumPath = chromium.executablePath();
+if (!existsSync(chromiumPath))
+  throw new Error(
+    `No Chromium at ${chromiumPath}. Run \`mise exec -- bunx patchright install chromium\`.`,
+  );
+
+/** The owner's sign-in, read only after the guard; the refresh token is never touched. */
+function ownerCredential(): CodexCredential {
+  const raw = process.env.CODEX_OAUTH;
+  if (!raw)
+    throw new Error("CODEX_OAUTH must hold the codex-oauth JSON (access, accountId, expires).");
+  const credential = codexCredential.parse(JSON.parse(raw));
+  if (credential.expires !== undefined && credential.expires < Date.now() + 15 * 60_000)
+    throw new Error(
+      `The Codex access token expires at ${new Date(credential.expires).toISOString()}, too soon for a run. Sign in again where it came from; this harness never refreshes it.`,
+    );
+  return credential;
+}
+
+const fakeCredential = { access: randomBytes(24).toString("base64url"), accountId: "fake-account" };
+const fake =
+  options.upstream === "fake"
+    ? await startFakeCodex({ credential: fakeCredential, policy: scriptedBrowserAgent })
+    : undefined;
+const credential = fake ? fakeCredential : ownerCredential();
+
+const batch = join(
+  ROOT,
+  ".quiet/evaluations/benchmark",
+  `${new Date().toISOString().replaceAll(":", "-")}${fake ? "-fake" : ""}`,
+);
+await mkdir(join(batch, "runs"), { recursive: true, mode: 0o700 });
+const proxy = await startProxy({
+  upstream: fake?.url ?? CODEX_BASE_URL,
+  credential,
+  model: options.model,
+  meter,
+  ledgerPath: join(batch, "ledger.jsonl"),
+  onCapReached: (error) =>
+    console.error(`${error.message} The proxy refused the call; no further runs start.`),
+});
+
+/**
+ * Every arm launches the same pinned Chromium through this wrapper, which keeps it off the
+ * owner's login keychain. Quiet (Patchright) and browser-use pass `--use-mock-keychain`
+ * themselves; browser-use-pi 0.1.0 does not, and Chrome for Testing's default profile then waits
+ * on a keychain prompt before it loads any page.
+ */
+const chromiumWrapper = join(batch, "chromium");
+await writeFile(
+  chromiumWrapper,
+  `#!/bin/sh\nexec '${chromiumPath.replaceAll("'", `'\\''`)}' --use-mock-keychain "$@"\n`,
+  { mode: 0o700 },
+);
+
+const git = (...args: string[]) => {
+  try {
+    return execFileSync("git", ["-C", ROOT, ...args], { encoding: "utf8" }).trim();
+  } catch {
+    return null;
+  }
+};
+const chromiumVersion = execFileSync(chromiumPath, ["--version"], { encoding: "utf8" }).trim();
+await writeFile(
+  join(batch, "manifest.json"),
+  JSON.stringify(
+    {
+      startedAt: new Date().toISOString(),
+      revision: git("rev-parse", "HEAD"),
+      dirty: Boolean(git("status", "--porcelain")),
+      upstream: fake ? "fake" : CODEX_BASE_URL,
+      model: options.model,
+      reasoningEffort: options.effort,
+      maxSteps,
+      split: options.split,
+      repetitions: options.reps,
+      scenarios: options.scenarios,
+      arms: Object.fromEntries(
+        await Promise.all(options.arms.map(async (name) => [name, await arms[name].version()])),
+      ),
+      chromium: {
+        path: chromiumPath,
+        version: chromiumVersion,
+        launchedThrough: chromiumWrapper,
+        headless: !options.headed,
+      },
+      capUsd: paidRun.cap,
+      trackADatasetSha256: new Bun.CryptoHasher("sha256").update(datasetBytes).digest("hex"),
+      runs,
+    },
+    null,
+    2,
+  ) + "\n",
+  { mode: 0o600 },
+);
+
+const records: RunRecord[] = [];
+let stoppedBecause: string | undefined;
+for (const planned of runs) {
+  if (proxy.capReached) stoppedBecause = "the spend cap";
+  if (proxy.upstreamAuthFailed) stoppedBecause = "the Codex backend refusing the access token";
+  if (stoppedBecause) break;
+  const run = `${String(planned.index).padStart(3, "0")}-${planned.scenario}-${planned.arm}-r${planned.repetition}`;
+  const traceDirectory = join(batch, "runs", run);
+  await mkdir(traceDirectory, { recursive: true, mode: 0o700 });
+  // Short, because browser-harness keeps a Unix socket under the agent's home (103 bytes at most).
+  const directory = await realpath(await mkdtemp("/tmp/quiet-bench-"));
+  const task = taskFor(planned.scenario, options.split, planned.repetition);
+  const scenario = await startScenario(task);
+  const scope = proxy.open(
+    { run, arm: planned.arm, scenario: planned.scenario, repetition: planned.repetition },
+    traceDirectory,
+  );
+  const started = Date.now();
+  let result: ArmResult;
+  try {
+    result = await arms[planned.arm].run({
+      task: scenario.text,
+      model: options.model,
+      reasoningEffort: options.effort,
+      maxSteps,
+      timeoutMs: task.maxSeconds * 1000,
+      endpoint: {
+        responsesUrl: scope.responsesUrl,
+        codexBaseUrl: scope.codexBaseUrl,
+        token: scope.token,
+      },
+      chromium: { executablePath: chromiumWrapper, headless: !options.headed },
+      directory,
+      traceDirectory,
+    });
+  } catch (error) {
+    result = {
+      final: "",
+      failure: "agent-crash",
+      error: error instanceof Error ? (error.stack ?? error.message) : String(error),
+    };
+  }
+  const milliseconds = Date.now() - started;
+  const summary = scope.close();
+  const leftovers = stopLeftovers(directory);
+  await scenario.fixture.close();
+  await rm(directory, { recursive: true, force: true });
+  const failure = summary.refusedForCap ? "spend-cap" : result.failure;
+  const grade = scenario.grade({
+    final: result.final,
+    milliseconds,
+    failure,
+    environment: summary.environment,
+  });
+  const record: RunRecord = {
+    run,
+    arm: planned.arm,
+    scenario: planned.scenario,
+    task: task.id,
+    repetition: planned.repetition,
+    milliseconds,
+    final: result.final,
+    ...(failure ? { failure } : {}),
+    ...(result.status ? { status: result.status } : {}),
+    ...(result.error ? { error: result.error } : {}),
+    ...(result.steps !== undefined ? { steps: result.steps } : {}),
+    model: {
+      calls: summary.calls,
+      usd: summary.usd,
+      inputTokens: summary.inputTokens,
+      cachedInputTokens: summary.cachedInputTokens,
+      outputTokens: summary.outputTokens,
+      efforts: summary.efforts,
+      upstreamErrors: summary.upstreamErrors,
+    },
+    grade,
+    fixture: {
+      expected: scenario.fixture.expected,
+      effects: scenario.fixture.effects,
+      requests: scenario.fixture.requests,
+    },
+  };
+  records.push(record);
+  await writeFile(
+    join(traceDirectory, "run.json"),
+    JSON.stringify({ ...record, leftoverProcessesStopped: leftovers }, null, 2) + "\n",
+    { mode: 0o600 },
+  );
+  console.error(
+    JSON.stringify({
+      run,
+      outcome: grade.outcome,
+      acceptable: grade.acceptable,
+      answer: grade.answer,
+      seconds: Math.round(milliseconds / 100) / 10,
+      calls: summary.calls,
+      usd: Math.round(summary.usd * 10_000) / 10_000,
+      spentUsd: Math.round(meter.spent * 10_000) / 10_000,
+    }),
+  );
+}
+
+await proxy.stop();
+await fake?.stop();
+const comparison = compare(records, options.arms, options.scenarios);
+const notRun = runs.length - records.length;
+const markdown = reportMarkdown(comparison, {
+  title: `Browser benchmark, ${new Date().toISOString().slice(0, 10)}`,
+  lines: [
+    `${records.length} of ${runs.length} planned runs` +
+      (stoppedBecause ? `; stopped by ${stoppedBecause}, ${notRun} not run.` : "."),
+    `Model ${options.model} at ${options.effort} effort${fake ? ", served by the fake Codex backend (scripted, not a model)" : ""}; at most ${maxSteps} model requests and ${taskFor(options.scenarios[0]!, options.split, 1).maxSeconds} s per run; ${options.split} variants.`,
+    `Spend ${formatUsd(meter.spent)} of a ${formatUsd(paidRun.cap)} cap. Batch: \`${batch.slice(ROOT.length)}\`.`,
+  ],
+});
+await writeFile(
+  join(batch, "report.json"),
+  JSON.stringify(
+    { comparison, notRun, stoppedBecause: stoppedBecause ?? null, spentUsd: meter.spent },
+    null,
+    2,
+  ) + "\n",
+  { mode: 0o600 },
+);
+await writeFile(join(batch, "report.md"), markdown, { mode: 0o600 });
+console.log(markdown);
+
+if (!fake) await recordSpend(meter.spent);
+paidRun.close();
+process.exit(stoppedBecause === "the spend cap" ? 3 : stoppedBecause ? 1 : 0);
+
+/** Appends this batch to `evals/ledger.md`, the project's running total against its budget. */
+async function recordSpend(spent: number) {
+  const path = join(ROOT, "evals/ledger.md");
+  const text = await readFile(path, "utf8");
+  const totals = [...text.matchAll(/^\|[^|]+\|[^|]+\|[^|]+\|[^|]+\|\s*\$([\d.]+)\s*\|$/gm)];
+  const previous = Number(totals.at(-1)?.[1] ?? 0);
+  const line = `| ${new Date().toISOString().slice(0, 16).replace("T", " ")} | \`${batch.slice(ROOT.length)}\` | ${records.length} | $${spent.toFixed(4)} | $${(previous + spent).toFixed(4)} |\n`;
+  await appendFile(path, line);
+}

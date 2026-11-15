@@ -3,9 +3,17 @@ bun = "1.4.3"
 node = "24.22.0"
 uv = "0.13.1"
 
+[tasks.bench]
+description = "Run the browser benchmark; without --max-spend-usd it prints the plan and its estimated cost"
+run = "bun --no-env-file evals/src/bench.ts"
+
 [tasks."bench:setup"]
 description = "Install the competing agents exactly as pinned in evals/arms"
 run = [
   "cd evals/arms/browser-use && UV_PYTHON_PREFERENCE=only-managed uv sync --frozen",
   "cd evals/arms/browser-use-pi && npm ci --no-audit --no-fund",
 ]
+
+[tasks."bench:test"]
+description = "Test the benchmark harness against the fake Codex backend (no paid calls)"
+run = "bun test ./evals/src"
