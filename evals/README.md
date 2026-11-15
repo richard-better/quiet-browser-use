@@ -1,0 +1,116 @@
+# Browser benchmark
+
+Runs the same browser tasks through Quiet's browser and through competing browser agents, on
+the same model, and grades every run the same way. The design is in
+[`.plans/2026-11-15-benchmark/`](../.plans/2026-11-15-benchmark/README.md).
+
+## Run it
+
+```sh
+mise run bench:setup        # once: installs the competitors exactly as pinned
+mise run bench:test         # the harness against a fake Codex backend; no paid calls
+
+# Prints the planned runs and the estimated cost, and exits. Free.
+mise run bench -- --scenarios=invoice-table,shadow-form --arms=quiet,browser-use,browser-use-pi --reps=10
+
+# Runs them. Paid: ask the owner first and use the cap they approve.
+CODEX_OAUTH="$(...)" mise run bench -- --reps=10 --max-spend-usd=<approved cap>
+```
+
+| Option            | Default                            | Meaning                                                         |
+| ----------------- | ---------------------------------- | --------------------------------------------------------------- |
+| `--scenarios`     | `invoice-table,shadow-form`        | Track-A families to run.                                        |
+| `--arms`          | `quiet,browser-use,browser-use-pi` | Agents to compare.                                              |
+| `--reps`          | `10`                               | Repetitions per scenario and arm; compare at 10 or more.        |
+| `--split`         | `development`                      | `held-out` runs variant 4 only, for a round's final comparison. |
+| `--model`         | `gpt-6.1-sol`                      | The one model every arm must ask for; the proxy refuses others. |
+| `--effort`        | `medium`                           | Reasoning effort, set in each arm's own configuration.          |
+| `--max-steps`     | `25`                               | Model requests per run, in each arm's own step limit.           |
+| `--headed`        | off                                | Show the browsers.                                              |
+| `--upstream`      | `codex`                            | `fake` serves the model from the scripted fake backend instead. |
+| `--max-spend-usd` | none                               | Without it the run prints its estimate and exits.               |
+
+`CODEX_OAUTH` holds the `codex-oauth` JSON (`access`, `accountId`, `expires`). Only the access
+token and the account id are used; a refresh token is never read, so a run cannot sign the
+owner's installation out. A token that expires within 15 minutes is refused before any run.
+
+Each invocation writes a batch under `.quiet/evaluations/benchmark/<timestamp>/` (gitignored):
+
+- `manifest.json`: revision, arm versions, model, effort, limits, Chromium, the planned runs.
+- `ledger.jsonl`: every model request the proxy received, its tokens, its list-price cost, the
+  batch's running total, and refusals.
+- `runs/<run>/`: `run.json` (answer, grade, cost, failure), `model/` (each request as sent to the
+  backend and its raw reply), and the arm's own log: `quiet-trace.jsonl` for Quiet, `agent.log`,
+  `result.json` and `workspace/` (the agent's own run journal) for the competitors.
+- `report.md` and `report.json`: per arm, and per arm and scenario, the success rate with a
+  bootstrap interval (`@quietlabs/evals/compare`), right answers, median time, median cost,
+  median model calls, and failures by cause.
+
+A run against the real backend also appends its spend to [`ledger.md`](ledger.md), the running
+total against the project's $500 budget.
+
+## The arms
+
+Every arm gets the same task text, the same fixture URL, a fresh browser profile, the same
+pinned Chromium (Patchright's, launched through a wrapper that adds `--use-mock-keychain`; see
+below), the same model and effort, at most `--max-steps` model requests and the task's 300 s.
+
+| Arm              | Version                       | What runs                                                                                                                                                                                                                          |
+| ---------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `quiet`          | this repository               | `packages/browser`'s service behind its three model tools (`browser_run`, `browser_observe`, `browser_manage`), driven by Track A's tool loop (`runToolJourney`), with an AI SDK Responses model pointed at the proxy. In process. |
+| `browser-use`    | `browser-use==1.0.5` (uv)     | `arms/browser-use/run_agent.py`: browser-use's evaluated setup for OpenAI reasoning models, a Pydantic AI `OpenAIResponsesModel` with the stateless profile its own gateway uses for gpt-6.1-sol, pointed at the proxy. Judge off. |
+| `browser-use-pi` | `@browser_use/pi@0.1.0` (npm) | `arms/browser-use-pi/run-agent.mjs`: pi-ai 0.85.1's own `openai-codex` transport, what a ChatGPT sign-in uses in Pi, with its base URL moved to the proxy. Server-sent events rather than its WebSocket.                           |
+
+The competitors run as their own processes with a scrubbed environment: their own home and
+temporary directory, no credentials but their proxy token, telemetry and update checks off.
+The runner stops a process group, and anything else whose command line names the run's
+directory, by PID once the run ends or overruns its time limit by a minute.
+
+Chromium: Chrome for Testing waits on the macOS login keychain ("Chrome Safe Storage") before
+its default profile loads any page, unless it is started with `--use-mock-keychain`. Patchright
+and browser-use pass it; browser-use-pi 0.1.0 does not, and every navigation then hangs. The
+wrapper passes it for every arm, so none touches the owner's keychain.
+
+## Scenarios and grading
+
+`invoice-table` (read the requested month's total from a table) and `shadow-form` (submit a
+code through a form inside a shadow root, report the receipt) are Track-A families, served by
+Track A's fixture and graded by Track A's grader (`packages/browser/evals/track-a/`).
+Repetitions take the three development variants in turn.
+
+The grader's evidence check asks whether the expected value was observed. Each arm observes
+through its own tools, so the benchmark uses the one record all arms share: the text the
+environment put in front of the model, read from the requests the proxy carried (tool results
+and user messages, never the model's own messages, calls or reasoning). A value read only from a
+screenshot is not text and does not count; such a run is graded `unverified`, and the report's
+"Right answer" column shows it.
+
+## Spend
+
+One local proxy (`src/proxy/proxy.ts`) carries every arm's model traffic to the Codex backend.
+Each run gets its own token, so arms never see the owner's access token and every call in the
+ledger has an owner. The proxy serves the Responses API as api.openai.com does
+(`POST /v1/responses`, streamed or not, rewritten for Codex as
+`packages/browser-actions/evals/codex.ts` does) and the Codex backend's own route
+(`POST /backend-api/codex/responses`, passed through), and refuses any other model and any other
+route.
+
+The proxy holds each call at the most it can bill before sending it: its request bytes over
+three as input tokens, and gpt-6.1-sol's whole 128,000-token output allowance, about $1.30. A
+call that could take the batch past `--max-spend-usd` is refused unsent with HTTP 402
+`spend_cap_reached`, the run is recorded as a `spend-cap` failure, and no further run starts.
+Settled calls are priced from the usage the reply reported, at list price from
+`packages/development-support/src/spend-guard/prices.ts` ($2 input, $0.10 cached input, $10
+output per million). The estimate the runner prints assumes every run uses its whole step limit
+at 20,000 input and 1,500 output tokens per call, so it errs high.
+
+## The fake Codex backend
+
+`src/fake-codex/` stands in for the Codex backend in tests and in `--upstream=fake` runs. It
+refuses what the real backend is known to refuse (a wrong token or account id, missing
+`instructions`, `store` other than false, an unstreamed request, `max_output_tokens`,
+`temperature`, `top_p`, `previous_response_id`, stored item references, reasoning it did not
+issue), and it builds every reply from the envelopes of a real Codex SSE capture
+(`packages/evals/src/model-budget/fixtures/codex-recorded-responses.json`); its tests check the
+event order and every event's fields against that capture. A scripted policy plays the model: it
+solves each scenario with the asking arm's own tools and reads its answer from their results.
