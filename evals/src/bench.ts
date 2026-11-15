@@ -35,11 +35,10 @@ import { quietArm } from "./arms/quiet";
 import { CODEX_BASE_URL, codexCredential, type CodexCredential } from "./codex/protocol";
 import { scriptedBrowserAgent } from "./fake-codex/policy";
 import { startFakeCodex } from "./fake-codex/server";
-import { formatUsd } from "./format";
-import { schedule, spendPlan } from "./plan";
+import { parsePart, schedule, spendPlan } from "./plan";
 import { startProxy } from "./proxy/proxy";
 import type { RunRecord } from "./record";
-import { compare, reportMarkdown } from "./report";
+import { batchReport } from "./report";
 import { datasetBytes, DEFAULT_SCENARIOS, SCENARIOS, startScenario, taskFor } from "./scenarios";
 import type { Preflight } from "./online-mind2web/blocking";
 import {
@@ -91,6 +90,7 @@ const { values } = parseArgs({
     "judge-model": { type: "string", default: "gpt-6-luna" },
     "judge-effort": { type: "string", default: "medium" },
     ledger: { type: "string" },
+    part: { type: "string" },
     ...spendCapOption,
   },
   strict: true,
@@ -140,21 +140,28 @@ const arms: Record<ArmName, Arm> = {
   "browser-use-pi": browserUsePiArm,
 };
 
+/** `--part=k/n`: this sitting runs the k-th of n parts of the schedule (`plan.ts`). */
+const part = values.part === undefined ? undefined : parsePart(values.part);
 const runs = schedule({
   arms: options.arms,
   scenarios: options.scenarios,
   repetitions: options.reps,
+  ...(part ? { part } : {}),
 });
+if (!runs.length)
+  throw new Error(`Part ${values.part} has no runs: it has more parts than blocks.`);
+/** A run's time limit as the plan and the report print it: the first scenario's. */
+const maxSeconds = maxSecondsOf(options.scenarios[0]!, 1);
 console.error(
   [
     suite === "track-a"
-      ? `Planned: ${runs.length} runs (${options.scenarios.join(", ")} x ${options.arms.join(", ")} x ${options.reps} repetitions, ${options.split} variants), interleaved:`
-      : `Planned: ${runs.length} runs (${options.scenarios.length} Online-Mind2Web tasks x ${options.arms.join(", ")} x ${options.reps} repetitions), interleaved:`,
+      ? `Planned: ${runs.length} runs (${options.scenarios.join(", ")} x ${options.arms.join(", ")} x ${options.reps} repetitions, ${options.split} variants${part ? `; part ${part.index} of ${part.count}` : ""}), interleaved:`
+      : `Planned: ${runs.length} runs (${options.scenarios.length} Online-Mind2Web tasks x ${options.arms.join(", ")} x ${options.reps} repetitions${part ? `; part ${part.index} of ${part.count}` : ""}), interleaved:`,
     ...runs.map(
       (run) =>
         `  ${String(run.index).padStart(3)}. repetition ${run.repetition}: ${run.scenario} / ${run.arm}`,
     ),
-    `Each run: ${options.model} at ${options.effort} effort, at most ${maxSteps} model requests and ${maxSecondsOf(options.scenarios[0]!, 1)} s; model via ${options.upstream === "fake" ? "the fake Codex backend (no paid calls)" : "the Codex backend"}.`,
+    `Each run: ${options.model} at ${options.effort} effort, at most ${maxSteps} model requests and ${maxSeconds} s; model via ${options.upstream === "fake" ? "the fake Codex backend (no paid calls)" : "the Codex backend"}.`,
     ...(suite === "online-mind2web"
       ? [
           `Each run is graded by ${JUDGE_DESCRIPTION} on ${judgeModel} at ${options["judge-effort"]} effort, through the same proxy and cap; its calls are counted apart from the arms'.`,
@@ -280,8 +287,10 @@ await writeFile(
       model: options.model,
       reasoningEffort: options.effort,
       maxSteps,
+      maxSeconds,
       split: options.split,
       repetitions: options.reps,
+      ...(part ? { part } : {}),
       scenarios: options.scenarios,
       arms: Object.fromEntries(
         await Promise.all(options.arms.map(async (name) => [name, await arms[name].version()])),
@@ -470,44 +479,30 @@ try {
 
 await proxy.stop();
 await fake?.stop();
-const comparison = compare(records, options.arms, options.scenarios);
-const notRun = runs.length - records.length;
-const judgeUsd = records.reduce((total, record) => total + (record.judge?.usd ?? 0), 0);
-const judgeCalls = records.reduce((total, record) => total + (record.judge?.calls ?? 0), 0);
-const markdown = reportMarkdown(comparison, {
-  title: `Browser benchmark${suite === "track-a" ? "" : ", Online-Mind2Web"}, ${new Date().toISOString().slice(0, 10)}`,
+const { json: report, markdown } = batchReport(records, {
   suite,
-  lines: [
-    `${records.length} of ${runs.length} planned runs` +
-      (stoppedBecause ? `; stopped by ${stoppedBecause}, ${notRun} not run.` : "."),
-    `Model ${options.model} at ${options.effort} effort${fake ? ", served by the fake Codex backend (scripted, not a model)" : ""}; at most ${maxSteps} model requests and ${maxSecondsOf(options.scenarios[0]!, 1)} s per run${suite === "track-a" ? `; ${options.split} variants` : ""}.`,
-    ...(suite === "online-mind2web"
-      ? [
-          `Tasks: ${options.scenarios.length} of Online-Mind2Web's 300 (\`evals/online-mind2web/selection.json\`), on their live sites.`,
-          `Graded by ${JUDGE_DESCRIPTION} on ${judgeModel} at ${options["judge-effort"]} effort: ${judgeCalls} judge calls, ${formatUsd(judgeUsd)}, counted apart from the arms' cost below.`,
-          "Judge validation: the port sends the messages the vendored upstream code sends and reads replies as it does (`webjudge.test.ts`), and reads all 1,790 of upstream's published o4-mini verdicts and 29,791 screenshot scores as upstream recorded them (`check-upstream.ts`). Its agreement with human labels on these runs is measured by `online-mind2web/judge-agreement.ts` once the runs are labelled; upstream reports 87.4% for GPT-6 Luna on its six agents.",
-        ]
-      : []),
-    `Spend ${formatUsd(meter.spent)} of a ${formatUsd(paidRun.cap)} cap${judgeUsd ? ` (arms ${formatUsd(meter.spent - judgeUsd)}, judge ${formatUsd(judgeUsd)})` : ""}. Batch: \`${batch.slice(ROOT.length)}\`.`,
-  ],
+  model: options.model,
+  effort: options.effort,
+  fake: Boolean(fake),
+  maxSteps,
+  maxSeconds,
+  split: options.split,
+  arms: options.arms,
+  scenarios: options.scenarios,
+  ...(suite === "online-mind2web"
+    ? { judge: { method: JUDGE_DESCRIPTION, model: judgeModel, effort: options["judge-effort"] } }
+    : {}),
+  planned: runs.length,
+  stopped: stoppedBecause ? [stoppedBecause] : [],
+  spentUsd: meter.spent,
+  capUsd: paidRun.cap,
+  batches: [batch.slice(ROOT.length)],
+  ...(part ? { parts: `part ${part.index} of ${part.count}` } : {}),
+  date: new Date().toISOString().slice(0, 10),
 });
-await writeFile(
-  join(batch, "report.json"),
-  JSON.stringify(
-    {
-      suite,
-      comparison,
-      notRun,
-      stoppedBecause: stoppedBecause ?? null,
-      spentUsd: meter.spent,
-      judgeUsd,
-      judgeCalls,
-    },
-    null,
-    2,
-  ) + "\n",
-  { mode: 0o600 },
-);
+await writeFile(join(batch, "report.json"), JSON.stringify(report, null, 2) + "\n", {
+  mode: 0o600,
+});
 await writeFile(join(batch, "report.md"), markdown, { mode: 0o600 });
 console.log(markdown);
 

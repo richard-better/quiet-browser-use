@@ -10,23 +10,54 @@ export type PlannedRun = {
   arm: ArmName;
 };
 
+/** One part of a suite split to run in several sittings: `index` of `count`, from 1. */
+export type Part = { index: number; count: number };
+
+/** `--part=2/3`, checked. */
+export function parsePart(text: string): Part {
+  const match = /^(\d+)\/(\d+)$/.exec(text.trim());
+  const index = Number(match?.[1]);
+  const count = Number(match?.[2]);
+  if (!match || count < 1 || index < 1 || index > count)
+    throw new Error(
+      `--part takes <index>/<count>, as 2/3, with 1 <= index <= count; got "${text}".`,
+    );
+  return { index, count };
+}
+
 /**
  * Every arm runs every scenario once per repetition, interleaved: within a repetition the
  * scenarios alternate, and the arms' order rotates from one scenario and repetition to the next,
  * so no arm always goes first, last, or straight after another one.
+ *
+ * With `part`, the schedule's blocks (a scenario in a repetition, every arm once) are dealt to the
+ * parts in turn, and the arms' order rotates over the part's own blocks, so each part is a fair
+ * comparison on its own. A run keeps the index of its block's place in the whole schedule, so the
+ * parts' runs never share a name, and together they are every run of the whole schedule.
  */
 export function schedule(options: {
   arms: readonly ArmName[];
   scenarios: readonly string[];
   repetitions: number;
+  part?: Part;
 }): PlannedRun[] {
+  const part = options.part ?? { index: 1, count: 1 };
   const runs: PlannedRun[] = [];
-  for (let repetition = 1; repetition <= options.repetitions; repetition++)
-    options.scenarios.forEach((scenario, offset) => {
-      const shift = (repetition - 1 + offset) % options.arms.length;
-      const order = [...options.arms.slice(shift), ...options.arms.slice(0, shift)];
-      for (const arm of order) runs.push({ index: runs.length + 1, repetition, scenario, arm });
-    });
+  let block = 0;
+  for (let repetition = 1; repetition <= options.repetitions; repetition++) {
+    let position = 0;
+    for (const scenario of options.scenarios) {
+      if (block % part.count === part.index - 1) {
+        const shift = (repetition - 1 + position) % options.arms.length;
+        const order = [...options.arms.slice(shift), ...options.arms.slice(0, shift)];
+        order.forEach((arm, slot) =>
+          runs.push({ index: block * options.arms.length + slot + 1, repetition, scenario, arm }),
+        );
+        position++;
+      }
+      block++;
+    }
+  }
   return runs;
 }
 

@@ -35,6 +35,7 @@ mise run bench -- --suite=online-mind2web --reps=10  # prints the plan and estim
 | `--upstream`      | `codex`                            | `fake` serves the model from the scripted fake backend instead. |
 | `--max-spend-usd` | none                               | Without it the run prints its estimate and exits.               |
 | `--ledger`        | `evals/ledger.md` (Codex only)     | The spend ledger the batch appends its row to.                  |
+| `--part`          | the whole schedule                 | `k/n` runs the k-th of n parts (below).                         |
 | `--judge-model`   | `gpt-6-luna`                       | Online-Mind2Web: WebJudge's model, upstream's recommendation.   |
 | `--judge-effort`  | `medium`                           | Online-Mind2Web: WebJudge's reasoning effort.                   |
 | `--dataset`       | `.quiet/evaluations/datasets/...`  | Online-Mind2Web: the local copy of `Online_Mind2Web.json`.      |

@@ -203,3 +203,68 @@ export function reportMarkdown(
     "",
   ].join("\n");
 }
+
+/** What a report says about the batch, or the batches, its runs came from. */
+export type ReportSource = {
+  suite: Suite;
+  model: string;
+  effort: string;
+  fake: boolean;
+  maxSteps: number;
+  /** A run's time limit, when the batch recorded it. */
+  maxSeconds?: number;
+  split: string;
+  arms: readonly string[];
+  scenarios: readonly string[];
+  judge?: { method: string; model: string; effort: string };
+  /** Runs planned in the batches the report covers. */
+  planned: number;
+  /** Why a batch stopped early, one entry per batch that did. */
+  stopped: string[];
+  spentUsd: number;
+  capUsd: number;
+  /** The batches the runs came from, relative to the repository root. */
+  batches: string[];
+  /** Which parts of a split suite the report covers, as "part 2 of 3". */
+  parts?: string;
+  date: string;
+};
+
+/** The report of `records`: `report.json`'s content and `report.md`'s text. */
+export function batchReport(records: RunRecord[], source: ReportSource) {
+  const comparison = compare(records, source.arms, source.scenarios);
+  const notRun = source.planned - records.length;
+  const judgeUsd = records.reduce((total, record) => total + (record.judge?.usd ?? 0), 0);
+  const judgeCalls = records.reduce((total, record) => total + (record.judge?.calls ?? 0), 0);
+  const stopped = source.stopped.length ? source.stopped.join(" and ") : undefined;
+  const several = source.batches.length > 1;
+  const markdown = reportMarkdown(comparison, {
+    title: `Browser benchmark${source.suite === "track-a" ? "" : ", Online-Mind2Web"}, ${source.date}`,
+    suite: source.suite,
+    lines: [
+      `${records.length} of ${source.planned} planned runs${source.parts ? ` (${source.parts})` : ""}` +
+        (stopped ? `; stopped by ${stopped}, ${notRun} not run.` : "."),
+      `Model ${source.model} at ${source.effort} effort${source.fake ? ", served by the fake Codex backend (scripted, not a model)" : ""}; at most ${source.maxSteps} model requests${source.maxSeconds === undefined ? "" : ` and ${source.maxSeconds} s`} per run${source.suite === "track-a" ? `; ${source.split} variants` : ""}.`,
+      ...(source.suite === "online-mind2web" && source.judge
+        ? [
+            `Tasks: ${source.scenarios.length} of Online-Mind2Web's 300 (\`evals/online-mind2web/selection.json\`), on their live sites.`,
+            `Graded by ${source.judge.method} on ${source.judge.model} at ${source.judge.effort} effort: ${judgeCalls} judge calls, ${formatUsd(judgeUsd)}, counted apart from the arms' cost below.`,
+            "Judge validation: the port sends the messages the vendored upstream code sends and reads replies as it does (`webjudge.test.ts`), and reads all 1,790 of upstream's published o4-mini verdicts and 29,791 screenshot scores as upstream recorded them (`check-upstream.ts`). Its agreement with human labels on these runs is measured by `online-mind2web/judge-agreement.ts` once the runs are labelled; upstream reports 87.4% for GPT-6 Luna on its six agents.",
+          ]
+        : []),
+      `Spend ${formatUsd(source.spentUsd)} of ${several ? "caps totalling" : "a"} ${formatUsd(source.capUsd)}${several ? "" : " cap"}${judgeUsd ? ` (arms ${formatUsd(source.spentUsd - judgeUsd)}, judge ${formatUsd(judgeUsd)})` : ""}. ${several ? "Batches" : "Batch"}: ${source.batches.map((batch) => `\`${batch}\``).join(", ")}.`,
+    ],
+  });
+  const json = {
+    suite: source.suite,
+    comparison,
+    notRun,
+    stoppedBecause: stopped ?? null,
+    spentUsd: source.spentUsd,
+    judgeUsd,
+    judgeCalls,
+    batches: source.batches,
+    ...(source.parts ? { parts: source.parts } : {}),
+  };
+  return { json, markdown };
+}
