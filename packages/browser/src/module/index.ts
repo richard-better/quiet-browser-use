@@ -1130,6 +1130,48 @@ export class BrowserModule {
     }
   }
 
+  /**
+   * Runs an action's driver calls until they finish or a native dialog opens. The dialog holds
+   * the input that opened it, so the call cannot return before the dialog is resolved and would
+   * otherwise wait out the action timeout. Once one opens this fails at once, as that timeout
+   * would, and leaves the call to finish in `tab.heldDispatch`.
+   */
+  private async untilDialog(tab: Tab, dispatch: () => Promise<void>) {
+    const opened = Promise.withResolvers<"dialog">();
+    const dialogOpened = () => opened.resolve("dialog");
+    tab.page.on("dialog", dialogOpened);
+    const call = dispatch();
+    try {
+      if ((await Promise.race([call, opened.promise])) !== "dialog") return;
+    } finally {
+      tab.page.off("dialog", dialogOpened);
+    }
+    const held: Promise<void> = call
+      .catch(() => {})
+      .finally(() => {
+        if (tab.heldDispatch === held) tab.heldDispatch = undefined;
+      });
+    tab.heldDispatch = held;
+    throw new BrowserFailure("A dialog opened during the action.");
+  }
+
+  /**
+   * Waits for input a dialog held to finish, once nothing holds it any more. A dialog that opens
+   * meanwhile holds it again, and is the next action's to resolve.
+   */
+  private async finishHeldDispatch(tab: Tab) {
+    const held = tab.heldDispatch;
+    if (!held || tab.dialog) return;
+    const opened = Promise.withResolvers<void>();
+    const dialogOpened = () => opened.resolve();
+    tab.page.on("dialog", dialogOpened);
+    try {
+      await Promise.race([held, opened.promise]);
+    } finally {
+      tab.page.off("dialog", dialogOpened);
+    }
+  }
+
   private async describe(task: Task, tab: Tab): Promise<BrowserTab> {
     return {
       id: tab.id,
@@ -1439,6 +1481,7 @@ export class BrowserModule {
       throw new BrowserFailure("Resolve the observed dialog before further actions.");
     if (action.type === "dialog" && tab.dialog?.id !== action.dialog)
       throw new BrowserFailure("Dialog is stale. Observe again.");
+    if (action.type !== "dialog") await this.finishHeldDispatch(tab);
     let target: ElementHandle | undefined;
     // A verification widget has no element to resolve: its click is one real click on its box.
     const verification =
@@ -1526,125 +1569,125 @@ export class BrowserModule {
     this.checkControl(task, tab, signal);
     const guard = () => this.checkControl(task, tab, signal);
     try {
-      await this.timings.measure(
-        ["navigate", "back", "forward", "reload"].includes(action.type) ? "navigation" : "action",
-        async () => {
-          switch (action.type) {
-            case "navigate":
-              await this.loaded(tab, page.goto(action.url, { waitUntil: "commit" }));
-              break;
-            case "back":
-              await this.loaded(tab, page.goBack({ waitUntil: "commit" }));
-              break;
-            case "forward":
-              await this.loaded(tab, page.goForward({ waitUntil: "commit" }));
-              break;
-            case "reload":
-              await this.loaded(tab, page.reload({ waitUntil: "commit" }));
-              break;
-            case "click":
-              if (verification) {
-                if (!(await clickVerification(page, verification)))
-                  throw new BrowserFailure(
-                    "The verification widget is no longer on the page. Observe the tab again.",
-                    "stale_target",
-                  );
-              } else if (followLink)
-                await this.loaded(tab, page.goto(followLink, { waitUntil: "commit" }));
-              // The click is dispatched either way; waiting here for a navigation it started
-              // (a popup's, say) only turns a slow page into an uncertain result. The settle and
-              // the observation after it are what verify the effect.
-              else if (dispatchCoveredClick)
-                await target!.evaluate((node) => {
-                  if (node instanceof HTMLElement) node.click();
-                });
-              else if (this.humanInput) await clickElement(page, target!, guard, signal);
-              else await target!.click({ noWaitAfter: true });
-              break;
-            case "fill":
-              if (!(this.humanInput && (await typeText(page, target!, action.text, guard, signal))))
-                await target!.fill(action.text);
-              break;
-            case "select":
-              await target!.selectOption(action.values);
-              break;
-            case "hover":
-              if (this.humanInput) await hoverElement(page, target!, guard, signal);
-              else await target!.hover();
-              break;
-            case "press":
-              // Like a click, the key's effect is checked afterwards; waiting here for a page it
-              // started loading would fail a slow search as if the key had not been pressed.
-              if (target) await target.press(action.key, { noWaitAfter: true });
-              else await page.keyboard.press(action.key);
-              break;
-            case "upload":
-              await target!.setInputFiles(upload!);
-              break;
-            case "visual_click":
-              if (this.humanInput) await clickAt(page, action, guard, signal);
-              else await page.mouse.click(action.x, action.y);
-              break;
-            case "visual_drag":
-              if (this.humanInput) await move(page, pointerOf(page), action.from, guard, signal);
-              else await page.mouse.move(action.from.x, action.from.y);
+      const dispatch = async () => {
+        switch (action.type) {
+          case "navigate":
+            await this.loaded(tab, page.goto(action.url, { waitUntil: "commit" }));
+            break;
+          case "back":
+            await this.loaded(tab, page.goBack({ waitUntil: "commit" }));
+            break;
+          case "forward":
+            await this.loaded(tab, page.goForward({ waitUntil: "commit" }));
+            break;
+          case "reload":
+            await this.loaded(tab, page.reload({ waitUntil: "commit" }));
+            break;
+          case "click":
+            if (verification) {
+              if (!(await clickVerification(page, verification)))
+                throw new BrowserFailure(
+                  "The verification widget is no longer on the page. Observe the tab again.",
+                  "stale_target",
+                );
+            } else if (followLink)
+              await this.loaded(tab, page.goto(followLink, { waitUntil: "commit" }));
+            // The click is dispatched either way; waiting here for a navigation it started
+            // (a popup's, say) only turns a slow page into an uncertain result. The settle and
+            // the observation after it are what verify the effect.
+            else if (dispatchCoveredClick)
+              await target!.evaluate((node) => {
+                if (node instanceof HTMLElement) node.click();
+              });
+            else if (this.humanInput) await clickElement(page, target!, guard, signal);
+            else await target!.click({ noWaitAfter: true });
+            break;
+          case "fill":
+            if (!(this.humanInput && (await typeText(page, target!, action.text, guard, signal))))
+              await target!.fill(action.text);
+            break;
+          case "select":
+            await target!.selectOption(action.values);
+            break;
+          case "hover":
+            if (this.humanInput) await hoverElement(page, target!, guard, signal);
+            else await target!.hover();
+            break;
+          case "press":
+            // Like a click, the key's effect is checked afterwards; waiting here for a page it
+            // started loading would fail a slow search as if the key had not been pressed.
+            if (target) await target.press(action.key, { noWaitAfter: true });
+            else await page.keyboard.press(action.key);
+            break;
+          case "upload":
+            await target!.setInputFiles(upload!);
+            break;
+          case "visual_click":
+            if (this.humanInput) await clickAt(page, action, guard, signal);
+            else await page.mouse.click(action.x, action.y);
+            break;
+          case "visual_drag":
+            if (this.humanInput) await move(page, pointerOf(page), action.from, guard, signal);
+            else await page.mouse.move(action.from.x, action.from.y);
+            this.checkControl(task, tab, signal);
+            await page.mouse.down();
+            try {
               this.checkControl(task, tab, signal);
-              await page.mouse.down();
-              try {
-                this.checkControl(task, tab, signal);
-                if (this.humanInput) await move(page, action.from, action.to, guard, signal);
-                else await page.mouse.move(action.to.x, action.to.y, { steps: 10 });
-                this.checkControl(task, tab, signal);
-              } finally {
-                await page.mouse.up();
-              }
-              break;
-            case "dialog": {
-              const dialog = tab.dialog!;
-              if (action.accept) await dialog.value.accept(action.promptText);
-              else await dialog.value.dismiss();
-              if (tab.dialog === dialog) tab.dialog = undefined;
-              break;
+              if (this.humanInput) await move(page, action.from, action.to, guard, signal);
+              else await page.mouse.move(action.to.x, action.to.y, { steps: 10 });
+              this.checkControl(task, tab, signal);
+            } finally {
+              await page.mouse.up();
             }
-            case "scroll":
-              if (target) {
-                const moved = await target.evaluate(
-                  (node, delta) => {
-                    if (!(node instanceof Element)) return false;
-                    const before = node.scrollTop;
-                    node.scrollBy({ top: delta, behavior: "instant" });
-                    return node.scrollTop !== before;
-                  },
-                  action.direction === "down" ? action.pixels : -action.pixels,
-                );
-                if (moved) tab.regionScrolls++;
-                break;
-              }
-              if (this.humanInput) {
-                await move(page, pointerOf(page), { x: 1, y: 1 }, guard, signal);
-                await wheel(
-                  page,
-                  { x: 0, y: action.direction === "down" ? action.pixels : -action.pixels },
-                  guard,
-                  signal,
-                );
-                break;
-              }
-              await page.mouse.move(1, 1);
-              this.checkControl(task, tab, signal);
-              await page.mouse.wheel(
-                0,
+            break;
+          case "dialog": {
+            const dialog = tab.dialog!;
+            if (action.accept) await dialog.value.accept(action.promptText);
+            else await dialog.value.dismiss();
+            if (tab.dialog === dialog) tab.dialog = undefined;
+            // Resolving the dialog continues the action that opened it.
+            await this.finishHeldDispatch(tab);
+            break;
+          }
+          case "scroll":
+            if (target) {
+              const moved = await target.evaluate(
+                (node, delta) => {
+                  if (!(node instanceof Element)) return false;
+                  const before = node.scrollTop;
+                  node.scrollBy({ top: delta, behavior: "instant" });
+                  return node.scrollTop !== before;
+                },
                 action.direction === "down" ? action.pixels : -action.pixels,
               );
+              if (moved) tab.regionScrolls++;
               break;
-            case "wait":
-              await page
-                .getByText(action.text, { exact: false })
-                .first()
-                .waitFor({ state: "visible" });
+            }
+            if (this.humanInput) {
+              await move(page, pointerOf(page), { x: 1, y: 1 }, guard, signal);
+              await wheel(
+                page,
+                { x: 0, y: action.direction === "down" ? action.pixels : -action.pixels },
+                guard,
+                signal,
+              );
               break;
-          }
-        },
+            }
+            await page.mouse.move(1, 1);
+            this.checkControl(task, tab, signal);
+            await page.mouse.wheel(0, action.direction === "down" ? action.pixels : -action.pixels);
+            break;
+          case "wait":
+            await page
+              .getByText(action.text, { exact: false })
+              .first()
+              .waitFor({ state: "visible" });
+            break;
+        }
+      };
+      await this.timings.measure(
+        ["navigate", "back", "forward", "reload"].includes(action.type) ? "navigation" : "action",
+        () => (action.type === "dialog" ? dispatch() : this.untilDialog(tab, dispatch)),
       );
       this.checkControl(task, tab, signal);
       if (observeAfter) this.unsettle(tab);

@@ -3,6 +3,7 @@ import { after, before, test } from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { chromium, type Browser, type Page } from "patchright";
 import { BrowserModule } from "./index";
 import { createBrowserFixture } from "../testing/fixture";
@@ -513,6 +514,128 @@ test("a click whose uncertain result shows the dialog it opened can resolve that
     });
     assert.equal(again.status, "failed");
     assert.equal(await s.page.locator("output").textContent(), "Received 1");
+  } finally {
+    await s.close();
+  }
+});
+
+const UNCERTAIN =
+  "The operation was dispatched but completion could not be verified. Observe its effects before deciding whether to retry.";
+
+test("a click that opens a dialog returns as soon as it opens, by every way of clicking", async () => {
+  const html = `<button onclick="if(confirm('Submit once?')){window.sent=(window.sent||0)+1;document.querySelector('output').textContent='Received '+window.sent}">Submit</button><output>Waiting</output>`;
+  const clicks = [
+    {
+      way: "browser_act",
+      name: "browser_act",
+      input: (ref: string) => ({ action: { type: "click", target: ref } }),
+    },
+    {
+      way: "browser_batch",
+      name: "browser_batch",
+      input: (ref: string) => ({ actions: [{ type: "click", target: ref }] }),
+    },
+    {
+      way: "browser.act in browser_run",
+      name: "browser_run",
+      input: (ref: string) => ({
+        code: `return await browser.act({ type: "click", target: ${JSON.stringify(ref)} });`,
+        includeObservation: true,
+      }),
+    },
+    {
+      way: "a locator in browser_run",
+      name: "browser_run",
+      input: () => ({ code: `await page.getByRole("button", { name: "Submit" }).click();` }),
+    },
+  ] as const;
+  for (const { way, name, input } of clicks) {
+    // The action timeout the service runs with: the dialog opens within milliseconds, and the
+    // click used to wait all of this out before returning.
+    const s = await setup(html, 5000);
+    try {
+      const ref = (await s.capability.execute("browser_observe", { tab: s.tab })).observation!
+        .elements[0]!.ref;
+      const started = performance.now();
+      const clicked = await s.capability.execute(name, { tab: s.tab, ...input(ref) });
+      const elapsed = performance.now() - started;
+      assert.ok(elapsed < 2500, `${way}: the click took ${Math.round(elapsed)} ms`);
+      assert.equal(clicked.status, "uncertain", way);
+      assert.equal(
+        clicked.message,
+        way === "browser_batch"
+          ? `Batch stopped at step 1. ${UNCERTAIN} Later steps were not run.`
+          : UNCERTAIN,
+        way,
+      );
+      const dialog =
+        way === "browser_act"
+          ? (await s.capability.execute("browser_observe", { tab: s.tab })).observation!.dialog!
+          : clicked.observation!.dialog!;
+      assert.equal(dialog.message, "Submit once?", way);
+      assert.equal(dialog.type, "confirm", way);
+      const accepted = await s.capability.execute("browser_act", {
+        tab: s.tab,
+        action: { type: "dialog", dialog: dialog.id, accept: true },
+      });
+      assert.equal(accepted.status, "succeeded", `${way}: ${accepted.message}`);
+      assert.match(accepted.observation!.text, /Received 1/, way);
+      assert.equal(await s.page.locator("output").textContent(), "Received 1", way);
+    } finally {
+      await s.close();
+    }
+  }
+});
+
+test("input a dialog held finishes inside the action that resolves the dialog", async () => {
+  // The dialog opens on the button press, so the release that completes the click is still to
+  // come when the click returns.
+  const s = await setup(
+    `<button onmousedown="confirm('Press once?')" onclick="window.clicks=(window.clicks||0)+1;document.querySelector('output').textContent='Clicked '+window.clicks">Submit</button><output>Waiting</output>`,
+    5000,
+  );
+  try {
+    const ref = (await s.capability.execute("browser_observe", { tab: s.tab })).observation!
+      .elements[0]!.ref;
+    const clicked = await s.capability.execute("browser_run", {
+      tab: s.tab,
+      code: `return await browser.act({ type: "click", target: ${JSON.stringify(ref)} });`,
+      includeObservation: true,
+    });
+    assert.equal(clicked.status, "uncertain", clicked.message);
+    const accepted = await s.capability.execute("browser_run", {
+      tab: s.tab,
+      code: `return await browser.act({ type: "dialog", dialog: ${JSON.stringify(clicked.observation!.dialog!.id)}, accept: true });`,
+    });
+    assert.equal(accepted.status, "succeeded", accepted.message);
+    assert.match(accepted.observation!.text, /Clicked 1/);
+    assert.equal(await s.page.locator("output").textContent(), "Clicked 1");
+  } finally {
+    await s.close();
+  }
+});
+
+test("a click whose dialog outlasts the action timeout fails quietly and does not click again", async () => {
+  const s = await setup(
+    `<button onclick="if(confirm('Submit once?')){window.sent=(window.sent||0)+1;document.querySelector('output').textContent='Received '+window.sent}">Submit</button><output>Waiting</output>`,
+    500,
+  );
+  try {
+    const clicked = await s.capability.execute("browser_run", {
+      tab: s.tab,
+      code: `await page.getByRole("button", { name: "Submit" }).click();`,
+    });
+    assert.equal(clicked.status, "uncertain", clicked.message);
+    // The held click times out while the dialog stays open; its failure is nobody's to report.
+    await sleep(1000);
+    const accepted = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "dialog", dialog: clicked.observation!.dialog!.id, accept: true },
+    });
+    assert.equal(accepted.status, "succeeded", accepted.message);
+    assert.equal(await s.page.locator("output").textContent(), "Received 1");
+    const observed = await s.capability.execute("browser_observe", { tab: s.tab });
+    assert.equal(observed.observation!.dialog, undefined);
   } finally {
     await s.close();
   }

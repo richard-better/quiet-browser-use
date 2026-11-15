@@ -34,6 +34,13 @@ export type Tab = {
   handoff?: BrowserHandoff;
   visual?: VisualGrounding;
   dialog?: { id: string; value: Dialog };
+  /**
+   * The input an open dialog holds: a native dialog keeps the driver call that opened it from
+   * returning until it is resolved, so the action returns as soon as the dialog opens and leaves
+   * the call running here. It settles once the dialog is resolved, never rejecting, and the next
+   * action waits for it first, so the held input lands inside the action that resolves its dialog.
+   */
+  heldDispatch?: Promise<void>;
   title: string;
   id: string;
   identity: BrowserIdentity;
