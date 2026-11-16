@@ -9,7 +9,7 @@
  *
  * The rule, recorded in the file it writes:
  * - Leave out every task of the Quiet monorepo's Online-Mind2Web selection
- *   (`packages/browser/evals/datasets/online-mind2web-40.json`), by its id before any update
+ *   (`evals/datasets/online-mind2web-40.json`), by its id before any update
  *   suffix, and every other task on those tasks' sites: Quiet's browser was hill-climbed on them.
  * - Shuffle the rest with a seeded generator, then walk the order and take a task when its
  *   level's quota is not yet full, no task of its site is taken, and its start page loads
@@ -24,7 +24,7 @@ import { siteOf } from "./blocking";
 import { gitBlobId, SELECTION_PATH, taskRecord, type Selection } from "./dataset";
 import { preflight } from "./preflight";
 
-const EXCLUDED_FROM = "packages/browser/evals/datasets/online-mind2web-40.json";
+const EXCLUDED_FROM = "evals/datasets/online-mind2web-40.json";
 const ROOT = new URL("../../../", import.meta.url).pathname;
 
 const { values } = parseArgs({

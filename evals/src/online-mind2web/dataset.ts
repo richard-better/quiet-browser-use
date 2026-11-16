@@ -2,9 +2,9 @@
  * The Online-Mind2Web suite's tasks: the committed selection (`evals/online-mind2web/selection.json`:
  * task ids, levels, sites and how they were drawn) joined with the official task records, read
  * from a local copy of the dataset's `Online_Mind2Web.json`. The task text stays out of the
- * repository, as `packages/browser/evals/live/online-mind2web-subset.ts` already keeps it: the
- * dataset is gated behind its authors' access conditions. The copy must be the exact file the
- * selection was drawn from (its git blob id is pinned), so every batch runs the same tasks.
+ * repository: the dataset is gated behind its authors' access conditions. The copy must be the
+ * exact file the selection was drawn from (its git blob id is pinned), so every batch runs the
+ * same tasks.
  */
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";

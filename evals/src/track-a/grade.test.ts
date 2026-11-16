@@ -1,7 +1,7 @@
-import { test } from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { gradeTrackA } from "./track-a-grade";
-import type { EvaluationTask } from "./track-a-fixture";
+import { gradeTrackA } from "./grade";
+import type { EvaluationTask } from "./fixture";
 
 const task: EvaluationTask = {
   id: "recipe-1",

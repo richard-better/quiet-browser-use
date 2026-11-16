@@ -1,5 +1,5 @@
 /**
- * How the benchmark grades a run: Track A's grader (`packages/browser/evals/track-a/`) decides
+ * How the benchmark grades a run: Track A's grader (`track-a/grade.ts`) decides
  * the answer, the side effects, the failure and the time limit, and the evidence comes from what
  * the environment showed the model (`evidence.ts`), the one record every arm shares.
  *
@@ -23,8 +23,8 @@
  *
  * The rules and why each is fair are in `.plans/2026-11-15-benchmark/README.md`.
  */
-import type { EvaluationTask } from "../../packages/browser/evals/track-a/track-a-fixture";
-import { gradeTrackA } from "../../packages/browser/evals/track-a/track-a-grade";
+import type { EvaluationTask } from "./track-a/fixture";
+import { gradeTrackA } from "./track-a/grade";
 import { evidenceTrace } from "./evidence";
 
 /** What the grade reads from a scenario's fixture: its expected answer and recorded state. */

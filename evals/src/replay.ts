@@ -18,9 +18,9 @@ import {
   type BrowserInput,
   type BrowserResult,
 } from "@quietlabs/browser-contract";
-import type { JourneyTrace } from "../../packages/browser/evals/shared/gemini";
+import type { JourneyTrace } from "./journey/prompt";
 import { SCREENSHOT_QUALITY } from "../../packages/browser/src/module/observation/visual";
-import { runToolJourney } from "../../packages/browser/evals/shared/tool-journey";
+import { runToolJourney } from "./journey/tool-journey";
 import { quietModel } from "./arms/quiet";
 import { ResponseStream, responsesRequest, SseSplitter, toCodexRequest } from "./codex/protocol";
 import type { LedgerEntry } from "./proxy/proxy";

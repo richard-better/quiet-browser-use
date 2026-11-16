@@ -31,7 +31,7 @@ import {
   type BrowserInput,
   type BrowserResult,
 } from "@quietlabs/browser-contract";
-import { journeySystemPrompt, type JourneyTrace } from "./gemini";
+import { journeySystemPrompt, type JourneyTrace } from "./prompt";
 import { collapseSupersededPages } from "./page-history";
 
 const presentationOptions = z.object({

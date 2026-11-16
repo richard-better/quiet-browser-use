@@ -23,8 +23,8 @@ export const GRADING_SOURCES: Record<Suite, readonly string[]> = {
     "evals/src/grade.ts",
     "evals/src/evidence.ts",
     "evals/src/scenarios.ts",
-    "packages/browser/evals/track-a/",
-    "packages/browser/evals/datasets/track-a.json",
+    "evals/src/track-a/",
+    "evals/datasets/track-a.json",
   ],
   "online-mind2web": [
     "evals/src/evidence.ts",

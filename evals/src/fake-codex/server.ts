@@ -1,14 +1,14 @@
 /**
  * A Codex backend on loopback, for proving the harness without a paid call. It enforces what the
- * real backend is known to enforce (`packages/browser-actions/evals/codex.ts`, pi-ai 0.85.1's
- * `openai-codex-responses`): the access token and account id, `instructions`, `store: false`, a
- * streamed reply, no `max_output_tokens`, `temperature` or `top_p`, nothing that refers to a
- * stored item, and only reasoning it issued itself coming back encrypted.
+ * real backend is known to enforce (pi-ai 0.85.1's `openai-codex-responses`): the access token and
+ * account id, `instructions`, `store: false`, a streamed reply, no `max_output_tokens`,
+ * `temperature` or `top_p`, nothing that refers to a stored item, and only reasoning it issued
+ * itself coming back encrypted.
  *
  * Its replies copy the event envelopes of a real Codex SSE capture
- * (`packages/evals/src/model-budget/fixtures/codex-recorded-responses.json`): the same event
- * types in the same order, the same fields on each, the moderation sideband event and the usage
- * block. What the model says comes from a scripted policy (`policy.ts`).
+ * (`fixtures/codex-recorded-responses.json`): the same event types in the same order, the same
+ * fields on each, the moderation sideband event and the usage block. What the model says comes from
+ * a scripted policy (`policy.ts`).
  */
 import { createServer, type IncomingMessage } from "node:http";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
@@ -28,13 +28,7 @@ const recorded = z
   })
   .parse(
     JSON.parse(
-      readFileSync(
-        new URL(
-          "../../../packages/evals/src/model-budget/fixtures/codex-recorded-responses.json",
-          import.meta.url,
-        ),
-        "utf8",
-      ),
+      readFileSync(new URL("./fixtures/codex-recorded-responses.json", import.meta.url), "utf8"),
     ),
   );
 /** The recorded SSE reply, the template for every envelope below. */

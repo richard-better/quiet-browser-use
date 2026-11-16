@@ -7,7 +7,7 @@
  * Images carry no text here: a value read only from a screenshot is not counted as observed.
  */
 import { z } from "zod";
-import type { JourneyTrace } from "../../packages/browser/evals/shared/gemini";
+import type { JourneyTrace } from "./journey/prompt";
 
 const json = z.json();
 const textPart = z.object({ type: z.string().optional(), text: z.string() }).catchall(json);

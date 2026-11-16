@@ -11,8 +11,8 @@ import { wrapLanguageModel } from "ai";
 import { startTestBrowserService } from "@quietlabs/browser/testing/service";
 import browserPackage from "../../../packages/browser/package.json" with { type: "json" };
 import patchrightPackage from "patchright/package.json" with { type: "json" };
-import { runToolJourney } from "../../../packages/browser/evals/shared/tool-journey";
-import type { JourneyTrace } from "../../../packages/browser/evals/shared/gemini";
+import { runToolJourney } from "../journey/tool-journey";
+import type { JourneyTrace } from "../journey/prompt";
 import type { Arm, ArmResult } from "./arm";
 
 /** What Quiet's model needs from a run; `fetch` lets a replay serve recorded replies. */

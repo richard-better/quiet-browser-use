@@ -85,9 +85,9 @@ export const JUDGE_CALLS = {
 
 /**
  * The spend guard's plan: every run at its call limit, each call at `inputTokens` uncached input
- * (20,000 by default, the convention of `packages/browser/evals/shared/spend.ts`) and 1,500
- * output tokens. It errs high; these tasks usually take a handful of calls. With a judge, every
- * run is also judged at its worst: a screenshot call for each of its model calls.
+ * (20,000 by default) and 1,500 output tokens. It errs high; these tasks usually take a handful of
+ * calls. With a judge, every run is also judged at its worst: a screenshot call for each of its
+ * model calls.
  */
 export function spendPlan(
   runs: readonly PlannedRun[],

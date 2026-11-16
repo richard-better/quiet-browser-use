@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { browserTools } from "@quietlabs/browser-contract";
-import type { EvaluationTask } from "./track-a-fixture";
-import type { JourneyTrace } from "../shared/gemini";
+import type { EvaluationTask } from "./fixture";
+import type { JourneyTrace } from "../journey/prompt";
 
 export function gradeTrackA(
   task: EvaluationTask,

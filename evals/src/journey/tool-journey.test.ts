@@ -1,9 +1,9 @@
-import { test } from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import type { BrowserInput, BrowserResult } from "@quietlabs/browser-contract";
 import type { ModelMessage } from "ai";
 import { browserToolSet, keepNewestScreenshots } from "./tool-journey";
-import type { JourneyTrace } from "./gemini";
+import type { JourneyTrace } from "./prompt";
 
 function harness(results: BrowserResult[] = [{ status: "succeeded", tabs: [] }]) {
   const dispatched: { name: string; input: BrowserInput }[] = [];

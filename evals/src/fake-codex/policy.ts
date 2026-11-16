@@ -11,7 +11,7 @@
  * fails if Quiet's loop stops showing the model its screenshots. The competitors' scripts find
  * it in the canvas's pixels.
  */
-import { answerFormatRule } from "../../../packages/browser/evals/shared/gemini";
+import { answerFormatRule } from "../journey/prompt";
 import { decodeJpeg } from "./jpeg";
 import { scenarioOfText, type ScenarioName } from "../scenarios";
 import { PROMPTS } from "../online-mind2web/webjudge";

@@ -5,7 +5,7 @@
  * records the requests and side effects an agent would cause.
  */
 import { expect, test } from "bun:test";
-import { gradeTrackA } from "../../packages/browser/evals/track-a/track-a-grade";
+import { gradeTrackA } from "./track-a/grade";
 import { evidenceTrace } from "./evidence";
 import { OWN_RULE_FACTS, OWN_RULE_FAMILIES } from "./grade";
 import { SCENARIOS, scenarioTasks, startScenario, type ScenarioName } from "./scenarios";

@@ -7,7 +7,6 @@ import { test } from "node:test";
 import { z } from "zod";
 import { chromium } from "patchright";
 import { openCapabilitySession } from "@quietlabs/browser-actions";
-import { runFastBrowserTask } from "@quietlabs/browser-actions/evals/fast-loop";
 import { BrowserServiceClient } from "@quietlabs/browser-contract/client";
 import { BrowserModule } from "../module";
 import { createBrowserHost } from "../testing/http-host";
@@ -58,44 +57,31 @@ test("an undispatched stale target is observed and chosen afresh across the host
       capability,
       start: { url: `http://127.0.0.1:${port}/` },
     });
-    let decisions = 0;
-    const result = await runFastBrowserTask({
-      goal: "Save once",
-      session,
-      async decide({ page }) {
-        decisions++;
-        const ref = page.text.match(/button "Save" \[ref=([^\]]+)\]/)?.[1];
-        if (decisions === 1) {
-          const navigated = await capability.execute("browser_act", {
-            tab: session.tab(),
-            action: { type: "navigate", url: `http://127.0.0.1:${port}/?revision=2` },
-          });
-          assert.equal(navigated.status, "succeeded");
-        }
-        return {
-          operation: ref ? "CLICK" : "DONE",
-          ref,
-          operationConfidence: 1,
-          usage: { input: 0, output: 0 },
-          milliseconds: 0,
-        };
-      },
-      async writeText() {
-        throw new Error("No text field");
-      },
-      async verify({ page }) {
-        return { ok: saves === 1 && page.text.includes("Saved") };
-      },
+    const saveRef = (text: string) => text.match(/button "Save" \[ref=([^\]]+)\]/)?.[1];
+    const stale = saveRef((await session.snapshot()).text);
+    assert.ok(stale);
+    // The page changes under the observed ref before the click reaches the host.
+    const navigated = await capability.execute("browser_act", {
+      tab: session.tab(),
+      action: { type: "navigate", url: `http://127.0.0.1:${port}/?revision=2` },
     });
-    assert.equal(result.status, "done", result.reason);
+    assert.equal(navigated.status, "succeeded");
+
+    const rejected = await session.act({ type: "click", ref: stale });
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.recovery, "observe");
+    assert.equal(saves, 0);
+    const fresh = saveRef(rejected.snapshot.text);
+    assert.ok(fresh);
+    assert.notEqual(fresh, stale);
+
+    const clicked = await session.act({ type: "click", ref: fresh });
+    assert.equal(clicked.ok, true, clicked.message);
+    let page = clicked.snapshot;
+    for (let attempt = 0; !page.text.includes("Saved") && attempt < 20; attempt++)
+      page = await session.snapshot();
+    assert.ok(page.text.includes("Saved"));
     assert.equal(saves, 1);
-    assert.equal(result.trace[0]?.outcome, "rejected");
-    assert.equal(
-      result.trace.filter((step) => step.action?.type === "click" && step.outcome === "executed")
-        .length,
-      1,
-    );
-    assert.notEqual(result.trace[0]?.pick?.ref, result.trace[1]?.pick?.ref);
   } finally {
     await capability.finish();
     await host.close();

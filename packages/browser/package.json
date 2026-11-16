@@ -11,8 +11,8 @@
     }
   },
   "scripts": {
-    "check-types": "tsc --noEmit && tsc --noEmit -p evals/tsconfig.json",
-    "test": "node --import tsx --test 'evals/**/*.test.ts' 'src/**/!(*.browser).test.ts'",
+    "check-types": "tsc --noEmit",
+    "test": "node --import tsx --test 'src/**/!(*.browser).test.ts'",
     "test:file": "node --import tsx --test --test-concurrency=1",
     "test:browser": "node --import tsx --test --test-concurrency=1 'src/**/*.browser.test.ts' && bun run test:library",
     "test:library": "bun test src/service/index.browser.test.ts"
@@ -26,15 +26,11 @@
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@ai-sdk/gateway": "4.0.134",
     "@quietlabs/browser-actions": "workspace:*",
     "@quietlabs/development-support": "workspace:*",
     "@quietlabs/tsconfig": "workspace:*",
     "@types/bun": "^1.4.4",
-    "@typesafe-ai/sdk": "0.7.0",
     "@typescript/native": "npm:typescript@^7.0.2",
-    "ai": "7.0.161",
-    "dotenv": "catalog:",
     "tsx": "^4.23.15"
   }
 }

@@ -2,10 +2,9 @@
  * The Codex backend's dialect of the OpenAI Responses API, from the server side of a proxy.
  *
  * The Codex backend (`chatgpt.com/backend-api/codex`) speaks the Responses API with four
- * differences, the ones `packages/browser-actions/evals/codex.ts` and pi-ai's
- * `openai-codex-responses` handle on the client: it wants the account id and an `originator`
- * header, it requires `instructions`, `store: false` and a streamed response, and it rejects some
- * ordinary request fields. A client written for api.openai.com gets the Responses API it expects
+ * differences, the ones pi-ai's `openai-codex-responses` handles on the client: it wants the
+ * account id and an `originator` header, it requires `instructions`, `store: false` and a
+ * streamed response, and it rejects some ordinary request fields. A client written for api.openai.com gets the Responses API it expects
  * from `toCodexRequest` and `ResponseStream`; a Codex client's body passes through unchanged.
  */
 import { z } from "zod";

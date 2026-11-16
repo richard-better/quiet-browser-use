@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "bun:test";
 import assert from "node:assert/strict";
 import type { BrowserInput, BrowserResult } from "@quietlabs/browser-contract";
 import type { ModelMessage } from "ai";

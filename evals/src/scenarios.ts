@@ -1,14 +1,10 @@
 /**
  * The benchmark's scenarios: Track-A fixture families served and graded exactly as Track A does
- * (`packages/browser/evals/track-a/`), with one task text shared by every arm.
+ * (`track-a/fixture.ts`), with one task text shared by every arm.
  */
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import {
-  taskSchema,
-  trackAFixture,
-  type EvaluationTask,
-} from "../../packages/browser/evals/track-a/track-a-fixture";
+import { taskSchema, trackAFixture, type EvaluationTask } from "./track-a/fixture";
 import { gradeRun, type RunToGrade } from "./grade";
 
 /** Every Track-A family; each is graded by `grade.ts`. */
@@ -34,7 +30,7 @@ export type ScenarioName = (typeof SCENARIOS)[number];
 export const DEFAULT_SCENARIOS: readonly ScenarioName[] = SCENARIOS;
 export type Split = "development" | "held-out";
 
-const DATASET_URL = new URL("../../packages/browser/evals/datasets/track-a.json", import.meta.url);
+const DATASET_URL = new URL("../datasets/track-a.json", import.meta.url);
 export const datasetBytes = readFileSync(DATASET_URL);
 const tasks = z
   .object({ tasks: z.array(taskSchema) })
