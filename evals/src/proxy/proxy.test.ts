@@ -18,8 +18,17 @@ afterEach(async () => {
 
 type Received = { authorization?: string; accountId?: string; body: Record<string, unknown> };
 
-/** A Codex backend that answers every request with the recorded SSE capture, or a refusal. */
-async function upstream(options: { usage?: Record<string, unknown>; status?: number } = {}) {
+/**
+ * A Codex backend that answers every request with the recorded SSE capture, or a refusal.
+ * `events` replaces the capture.
+ */
+async function upstream(
+  options: {
+    usage?: Record<string, unknown>;
+    status?: number;
+    events?: typeof RECORDED_SSE_EVENTS;
+  } = {},
+) {
   const received: Received[] = [];
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
@@ -35,7 +44,7 @@ async function upstream(options: { usage?: Record<string, unknown>; status?: num
       return;
     }
     response.writeHead(200, { "content-type": "text/event-stream" });
-    for (const event of RECORDED_SSE_EVENTS) {
+    for (const event of options.events ?? RECORDED_SSE_EVENTS) {
       const sent =
         event.type === "response.completed" && options.usage
           ? {
@@ -254,4 +263,32 @@ test("a Codex client's zstd body is forwarded as it was written", async () => {
   // The Codex route passes the reply through, sideband and all.
   expect(text).toContain("response.metadata");
   expect(scope.close().calls).toBe(1);
+});
+
+test("a reply that reports no usage is held at its bound for the cap, not charged to the arm", async () => {
+  // The backend fails the stream before any usage, as it did when it was overloaded.
+  const [created] = RECORDED_SSE_EVENTS;
+  const failed = {
+    type: "response.failed",
+    response: { id: "resp_failed", status: "failed", error: { code: "server_is_overloaded" } },
+  };
+  const codex = await upstream({
+    events: [created!, failed as (typeof RECORDED_SSE_EVENTS)[number]],
+  });
+  const { proxy, scope, ledger } = await proxyFor(codex.url, 5);
+  const response = await ask(scope.responsesUrl, scope.token, { model: "gpt-6.1-sol", input: "x" });
+  expect(response.status).toBe(502);
+  const [entry] = await ledger();
+  expect(entry).toMatchObject({
+    outcome: "stream-error",
+    usageReported: false,
+    inputTokens: 0,
+    outputTokens: 0,
+    usd: 0,
+  });
+  // The cap still counts the most the call could have billed: all 128,000 output tokens.
+  expect(entry!.unmeteredUsd).toBeGreaterThan(1.28);
+  expect(entry!.totalUsd).toBeCloseTo(entry!.unmeteredUsd!, 12);
+  expect(scope.close()).toMatchObject({ calls: 1, usd: 0, unmeteredCalls: 1 });
+  expect(proxy.capReached).toBe(false);
 });

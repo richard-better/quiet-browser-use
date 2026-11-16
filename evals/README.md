@@ -157,11 +157,22 @@ call that could take the batch past `--max-spend-usd` is refused unsent with HTT
 `spend_cap_reached`, the run is recorded as a `spend-cap` failure, and no further run starts.
 Settled calls are priced from the usage the reply reported, at list price from
 `packages/development-support/src/spend-guard/prices.ts` ($2 input, $0.10 cached input, $10
-output per million). The estimate the runner prints assumes every run uses its whole step limit
-at 20,000 input and 1,500 output tokens per call, so it errs high. On the Online-Mind2Web suite it assumes
-40,000 input tokens per agent call, and adds every run's WebJudge at its worst: a key-points
-call, a screenshot call for each of the run's model calls, and an outcome call with 50
-screenshots (`JUDGE_CALLS` in `src/plan.ts`).
+output per million).
+
+A call whose reply reports no usage is unmetered: the backend failed its stream (as when it was
+overloaded), or the arm hung up before the reply was complete (as when Quiet's run reached its
+time limit mid-call). Its ledger line has no tokens and `usd` 0, and `unmeteredUsd` says what the
+spend meter holds it at: its reservation, the most it could have billed, so the cap stays
+conservative. The two totals therefore differ. The ledger's running `totalUsd`, the report's
+spend line and `ledger.md` are the cap's count, unmetered calls at their bound; an arm's cost
+(`model.usd` in `run.json`, the report's median and total) is what its replies reported, and the
+report counts unmetered calls per arm in a column of their own.
+
+The estimate the runner prints assumes every run uses its whole step limit at 20,000 input and 1,500
+output tokens per call, so it errs high. On the Online-Mind2Web suite it assumes 40,000 input tokens
+per agent call, and adds every run's WebJudge at its worst: a key-points call, a screenshot call for
+each of the run's model calls, and an outcome call with 50 screenshots (`JUDGE_CALLS` in
+`src/plan.ts`).
 
 ## The Online-Mind2Web suite
 

@@ -21,7 +21,12 @@ export type RunRecord = {
   warnings?: string[];
   model: {
     calls: number;
+    /** The arm's cost by the usage its replies reported. */
     usd: number;
+    /** Calls whose replies reported no usage: in `calls`, not in `usd` (`LedgerEntry`). */
+    unmeteredCalls: number;
+    /** What the spend cap counted those calls at, their bound. */
+    unmeteredUsd: number;
     inputTokens: number;
     cachedInputTokens: number;
     outputTokens: number;
@@ -31,7 +36,15 @@ export type RunRecord = {
   /** Track A's grade, or WebJudge's on an Online-Mind2Web run. */
   grade: Grade | OnlineGrade;
   /** What grading the run cost: WebJudge's calls, counted apart from the arm's. */
-  judge?: { model: string; calls: number; usd: number; inputTokens: number; outputTokens: number };
+  judge?: {
+    model: string;
+    calls: number;
+    usd: number;
+    unmeteredCalls: number;
+    unmeteredUsd: number;
+    inputTokens: number;
+    outputTokens: number;
+  };
   /** Track A's fixture state; an Online-Mind2Web run has none. */
   fixture?: { expected: string; effects: string[]; requests: string[] };
 };

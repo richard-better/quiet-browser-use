@@ -21,9 +21,12 @@ export type ArmSummary = {
   /** Runs whose answer was right, whatever the grader's other checks said. */
   correctAnswers: number;
   medianSeconds: number | null;
+  /** Cost by the usage the replies reported; a call that reported none adds nothing. */
   medianUsd: number | null;
   totalUsd: number;
   medianCalls: number | null;
+  /** Calls whose replies reported no usage, in every run of the arm. */
+  unmeteredCalls: number;
   failures: Record<string, number>;
   efforts: string[];
 };
@@ -65,6 +68,7 @@ function summarize(arm: string, scenario: string | null, records: RunRecord[]): 
     medianUsd: median(ran.map((record) => record.model.usd)),
     totalUsd: records.reduce((total, record) => total + record.model.usd, 0),
     medianCalls: median(ran.map((record) => record.model.calls)),
+    unmeteredCalls: records.reduce((total, record) => total + record.model.unmeteredCalls, 0),
     failures,
     efforts: [...new Set(ran.flatMap((record) => record.model.efforts))].sort(),
   };
@@ -131,6 +135,7 @@ function row(summary: ArmSummary, suite: Suite) {
     summary.medianSeconds === null ? "-" : `${summary.medianSeconds.toFixed(1)} s`,
     summary.medianUsd === null ? "-" : formatUsd(summary.medianUsd),
     summary.medianCalls === null ? "-" : String(summary.medianCalls),
+    String(summary.unmeteredCalls),
     failures,
   ];
 }
@@ -145,6 +150,7 @@ const header = (suite: Suite) => [
   "Median time",
   "Median cost",
   "Median calls",
+  "Unmetered calls",
   "Failures by cause",
 ];
 
@@ -155,12 +161,19 @@ function table(rows: string[][], suite: Suite) {
     .join("\n");
 }
 
+const UNMETERED = [
+  "Unmetered calls are calls whose replies reported no usage, such as a stream the backend",
+  "failed or the arm abandoned: they add nothing to an arm's cost, and the spend total holds",
+  "each at the most it could have billed.",
+].join(" ");
+
 const NOTES: Record<Suite, string[]> = {
   "track-a": [
     "Success is the Track-A grader's verdict: the right answer, the right side effects, the",
     "evidence seen by the model, no failure, and within the time limit. The interval is a",
     "bootstrap of the success rate (`@quietlabs/evals/compare`). Right answer counts runs whose",
     "answer matched whatever the other checks said. Cost is metered at list price by the proxy.",
+    UNMETERED,
   ],
   "online-mind2web": [
     "Success is WebJudge's verdict on the trajectory the harness captured: the same screenshots,",
@@ -169,6 +182,7 @@ const NOTES: Record<Suite, string[]> = {
     "every arm was blocked on is left out. The interval is a bootstrap of the success rate",
     "(`@quietlabs/evals/compare`). Cost is the arm's own model calls at list price; the judge's",
     "calls are counted apart.",
+    UNMETERED,
   ],
 };
 
@@ -236,6 +250,13 @@ export function batchReport(records: RunRecord[], source: ReportSource) {
   const notRun = source.planned - records.length;
   const judgeUsd = records.reduce((total, record) => total + (record.judge?.usd ?? 0), 0);
   const judgeCalls = records.reduce((total, record) => total + (record.judge?.calls ?? 0), 0);
+  const unmetered = records.reduce(
+    (total, record) => ({
+      calls: total.calls + record.model.unmeteredCalls + (record.judge?.unmeteredCalls ?? 0),
+      usd: total.usd + record.model.unmeteredUsd + (record.judge?.unmeteredUsd ?? 0),
+    }),
+    { calls: 0, usd: 0 },
+  );
   const stopped = source.stopped.length ? source.stopped.join(" and ") : undefined;
   const several = source.batches.length > 1;
   const markdown = reportMarkdown(comparison, {
@@ -252,7 +273,7 @@ export function batchReport(records: RunRecord[], source: ReportSource) {
             "Judge validation: the port sends the messages the vendored upstream code sends and reads replies as it does (`webjudge.test.ts`), and reads all 1,790 of upstream's published o4-mini verdicts and 29,791 screenshot scores as upstream recorded them (`check-upstream.ts`). Its agreement with human labels on these runs is measured by `online-mind2web/judge-agreement.ts` once the runs are labelled; upstream reports 87.4% for GPT-6 Luna on its six agents.",
           ]
         : []),
-      `Spend ${formatUsd(source.spentUsd)} of ${several ? "caps totalling" : "a"} ${formatUsd(source.capUsd)}${several ? "" : " cap"}${judgeUsd ? ` (arms ${formatUsd(source.spentUsd - judgeUsd)}, judge ${formatUsd(judgeUsd)})` : ""}. ${several ? "Batches" : "Batch"}: ${source.batches.map((batch) => `\`${batch}\``).join(", ")}.`,
+      `Spend ${formatUsd(source.spentUsd)} of ${several ? "caps totalling" : "a"} ${formatUsd(source.capUsd)}${several ? "" : " cap"}${judgeUsd ? ` (arms ${formatUsd(source.spentUsd - judgeUsd)}, judge ${formatUsd(judgeUsd)})` : ""}${unmetered.calls ? `, of which ${formatUsd(unmetered.usd)} holds ${unmetered.calls} unmetered ${unmetered.calls === 1 ? "call" : "calls"} at ${unmetered.calls === 1 ? "its" : "their"} bound` : ""}. ${several ? "Batches" : "Batch"}: ${source.batches.map((batch) => `\`${batch}\``).join(", ")}.`,
     ],
   });
   const json = {
@@ -263,6 +284,8 @@ export function batchReport(records: RunRecord[], source: ReportSource) {
     spentUsd: source.spentUsd,
     judgeUsd,
     judgeCalls,
+    unmeteredCalls: unmetered.calls,
+    unmeteredUsd: unmetered.usd,
     batches: source.batches,
     ...(source.parts ? { parts: source.parts } : {}),
   };

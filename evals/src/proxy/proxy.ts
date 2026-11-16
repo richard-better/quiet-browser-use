@@ -51,12 +51,21 @@ export type LedgerEntry = RunIdentity & {
   inputTokens: number;
   cachedInputTokens: number;
   outputTokens: number;
-  /** False when the reply never said what it billed and the call is counted at its bound. */
+  /**
+   * False when the reply never said what it billed: the tokens and `usd` are then 0, and the
+   * spend cap counts the call at `unmeteredUsd` instead.
+   */
   usageReported: boolean;
+  /** What the call cost by the usage its reply reported; 0 when it reported none. */
   usd: number;
+  /**
+   * For a call whose reply reported no usage, what the spend cap counts it at: its bound, the
+   * most it could have billed. It is in `totalUsd`, never in an arm's cost.
+   */
+  unmeteredUsd?: number;
   /** What the proxy held against the cap for this call before it was sent. */
   reservedUsd: number;
-  /** The run's spend after this call, all arms together. */
+  /** The run's spend after this call as the spend cap counts it, all arms together. */
   totalUsd: number;
   milliseconds: number;
   requestBytes: number;
@@ -65,7 +74,12 @@ export type LedgerEntry = RunIdentity & {
 
 export type ScopeSummary = {
   calls: number;
+  /** The scope's cost by the usage its replies reported. */
   usd: number;
+  /** Calls whose replies reported no usage, which `usd` leaves out (`LedgerEntry.usageReported`). */
+  unmeteredCalls: number;
+  /** What the spend cap counted those calls at. */
+  unmeteredUsd: number;
   inputTokens: number;
   cachedInputTokens: number;
   outputTokens: number;
@@ -209,6 +223,10 @@ export async function startProxy(options: {
     const summary = scope.summary;
     summary.calls += 1;
     summary.usd += entry.usd;
+    if (!entry.usageReported) {
+      summary.unmeteredCalls += 1;
+      summary.unmeteredUsd += entry.unmeteredUsd ?? 0;
+    }
     summary.inputTokens += entry.inputTokens;
     summary.cachedInputTokens += entry.cachedInputTokens;
     summary.outputTokens += entry.outputTokens;
@@ -334,12 +352,14 @@ export async function startProxy(options: {
       usage: Usage | undefined,
       error?: string,
     ) => {
-      const counted = usage ?? {
+      // A reply without usage is held at its bound against the cap, which must stay
+      // conservative, and reported as unmetered rather than as the arm's cost.
+      const held = {
         inputTokens: bound.inputTokens,
         cachedInputTokens: 0,
         outputTokens: outcome === "upstream-error" ? REFUSED_OUTPUT_TOKENS : bound.outputTokens,
       };
-      options.meter.settle(reservation, usage, counted);
+      options.meter.settle(reservation, usage, held);
       if (error) scope.summary.upstreamErrors.push(`${status}: ${error.slice(0, 500)}`);
       ledger(scope, {
         sequence: number,
@@ -348,9 +368,10 @@ export async function startProxy(options: {
         effort,
         outcome,
         status,
-        ...counted,
+        ...(usage ?? { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 }),
         usageReported: usage !== undefined,
-        usd: costOf(scope.price, counted),
+        usd: usage ? costOf(scope.price, usage) : 0,
+        ...(usage ? {} : { unmeteredUsd: costOf(scope.price, held) }),
         reservedUsd,
         milliseconds: Date.now() - started,
         requestBytes,
@@ -487,6 +508,8 @@ export async function startProxy(options: {
         summary: {
           calls: 0,
           usd: 0,
+          unmeteredCalls: 0,
+          unmeteredUsd: 0,
           inputTokens: 0,
           cachedInputTokens: 0,
           outputTokens: 0,
