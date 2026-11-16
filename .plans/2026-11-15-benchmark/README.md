@@ -191,3 +191,20 @@ Open:
   the US.
 - Whether the Codex backend serves gpt-6-luna to the owner's sign-in is untested; the first
   judge call would fail at once if not, and `--judge-model=gpt-6.1-sol` is the fallback.
+
+### Online-Mind2Web, 1 repetition (after the capture fix)
+
+Three parts run back to back (`2026-11-15T23-39-14.391Z`, `2026-11-16T00-32-48.490Z`,
+`2026-11-16T01-31-59.556Z`), 30 tasks, revision `0e7bb6b`; the checkout differed between parts
+only by the ledger's own rows. 27 tasks were unblocked for all three arms.
+
+| Arm            | Success (27 common tasks) | Median cost | Median time | Median calls |
+| -------------- | ------------------------- | ----------- | ----------- | ------------ |
+| Quiet          | 10/27                     | $0.27       | 59 s        | 10           |
+| browser-use    | 16/27                     | $0.28       | 78 s        | 15           |
+| browser-use-pi | 16/27                     | $0.24       | 85 s        | 17.5         |
+
+On real sites Quiet is behind. The judge's reasons for its failures: it reads and infers
+instead of applying the site's own filters and sorts, it reports controls as broken and stops
+after about 10 calls, and it stops short of the requested end action. Round 4 works on these.
+One repetition per task: the intervals are wide.
