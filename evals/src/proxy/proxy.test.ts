@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createOpenAI } from "@ai-sdk/openai";
 import { generateText } from "ai";
 import { z } from "zod";
-import { SpendMeter } from "@quietlabs/development-support/spend-guard";
+import { SpendMeter } from "../spend-guard";
 import { RECORDED_SSE_EVENTS } from "../fake-codex/server";
 import { startProxy, type LedgerEntry } from "./proxy";
 

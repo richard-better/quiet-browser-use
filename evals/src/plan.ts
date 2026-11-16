@@ -1,5 +1,5 @@
 /** What a batch will run, in what order, and what it may cost. */
-import type { PlannedCalls } from "@quietlabs/development-support/spend-guard";
+import type { PlannedCalls } from "./spend-guard";
 import type { ArmName } from "./arms/arm";
 
 export type PlannedRun = {

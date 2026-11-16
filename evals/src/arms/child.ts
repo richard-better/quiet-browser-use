@@ -9,7 +9,7 @@ import { createWriteStream } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { signalProcessGroup } from "@quietlabs/development-support/process-group";
+import { signalProcessGroup } from "../process-group";
 import type { ArmResult, ArmRun } from "./arm";
 
 /** How long past the agent's own time limit the runner waits before stopping it. */

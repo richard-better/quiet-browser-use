@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "patchright";
-import { signalProcessGroup } from "@quietlabs/development-support/process-group";
+import { signalProcessGroup } from "../process-group";
 import { writeChromiumWrapper } from "../chromium";
 import { agentPage, BrowserObserver, notAgentPage } from "./observer";
 

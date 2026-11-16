@@ -1,5 +1,5 @@
 /** The comparison a batch's runs add up to: per arm, and per arm and scenario. */
-import { bootstrapCI } from "@quietlabs/evals/compare";
+import { bootstrapCI } from "./bootstrap";
 import { counted, type Baseline, type BaselineArm } from "./batches";
 import { formatUsd } from "./format";
 import type { RunRecord } from "./record";
@@ -148,7 +148,7 @@ export function byTask(
 /**
  * One arm's success against another's, paired by task: on every task where both have a run that
  * counts, the difference of their success rates on it; `difference` is the mean over those tasks,
- * and `interval` a bootstrap of that mean resampling tasks (`@quietlabs/evals/compare`). Pairing
+ * and `interval` a bootstrap of that mean resampling tasks (`bootstrap.ts`). Pairing
  * by task takes the tasks' very different difficulty out of the comparison, which pooling every
  * run does not.
  */
@@ -308,7 +308,7 @@ const NOTES: Record<Suite, string[]> = {
   "track-a": [
     "Success is the Track-A grader's verdict: the right answer, the right side effects, the",
     "evidence seen by the model, no failure, and within the time limit. The interval is a",
-    "bootstrap of the success rate (`@quietlabs/evals/compare`). Right answer counts runs whose",
+    "bootstrap of the success rate (`bootstrap.ts`). Right answer counts runs whose",
     "answer matched whatever the other checks said. Cost is metered at list price by the proxy.",
     UNMETERED,
   ],
@@ -317,7 +317,7 @@ const NOTES: Record<Suite, string[]> = {
     "taken the same way for every arm, and the agent's tool calls. Blocked counts runs a bot check,",
     "access wall or outage kept out; they count neither as successes nor as failures, and a task",
     "every arm was blocked on is left out. The interval is a bootstrap of the success rate",
-    "(`@quietlabs/evals/compare`). Cost is the arm's own model calls at list price; the judge's",
+    "(`bootstrap.ts`). Cost is the arm's own model calls at list price; the judge's",
     "calls are counted apart.",
     UNMETERED,
   ],

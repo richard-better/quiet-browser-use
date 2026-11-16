@@ -18,13 +18,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import { z } from "zod";
-import {
-  costOf,
-  type ModelPrice,
-  priceOf,
-  SpendCapReached,
-  type SpendMeter,
-} from "@quietlabs/development-support/spend-guard";
+import { costOf, type ModelPrice, priceOf, SpendCapReached, type SpendMeter } from "../spend-guard";
 import {
   type CodexCredential,
   ResponseStream,

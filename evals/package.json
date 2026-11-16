@@ -13,7 +13,6 @@
     "@quietlabs/browser": "workspace:*",
     "@quietlabs/browser-actions": "workspace:*",
     "@quietlabs/browser-contract": "workspace:*",
-    "@quietlabs/development-support": "workspace:*",
     "@quietlabs/evals": "workspace:*",
     "ai": "7.0.161",
     "patchright": "1.64.2",

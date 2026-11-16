@@ -26,7 +26,7 @@ import {
   SpendMeter,
   spendCapOption,
   startPaidRun,
-} from "@quietlabs/development-support/spend-guard";
+} from "./spend-guard";
 import { ARMS, DEFAULT_ARMS, type Arm, type ArmName, type ArmResult } from "./arms/arm";
 import { stopLeftovers } from "./arms/child";
 import { writeChromiumWrapper } from "./chromium";
