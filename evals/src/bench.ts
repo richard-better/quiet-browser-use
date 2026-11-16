@@ -39,6 +39,7 @@ import { loadBaseline, taskSourceOf, type Measurement } from "./batches";
 import { checkoutGrading } from "./grading";
 import { parsePart, schedule, spendPlan, type PlannedRun } from "./plan";
 import { runPool, waitForLoad } from "./pool";
+import { controls, failedAndPassed, parseTasksFrom } from "./tasks";
 import { startProxy } from "./proxy/proxy";
 import type { RunRecord } from "./record";
 import { batchReport } from "./report";
@@ -80,6 +81,9 @@ const { values } = parseArgs({
   options: {
     suite: { type: "string", default: "track-a" },
     scenarios: { type: "string" },
+    tasks: { type: "string" },
+    "tasks-from": { type: "string", multiple: true },
+    controls: { type: "string" },
     baseline: { type: "string", multiple: true },
     arms: { type: "string", default: ARMS.join(",") },
     reps: { type: "string", default: "10" },
@@ -111,6 +115,39 @@ const onlineById = new Map(onlineTasks.map((task) => [task.task_id, task]));
 const scenarioNames: readonly string[] =
   suite === "track-a" ? SCENARIOS : onlineTasks.map((task) => task.task_id);
 
+/**
+ * The tasks to run: `--tasks` (or its older name `--scenarios`) names them; `--tasks-from` adds
+ * the tasks an arm failed in earlier batches, and `--controls` of those it passed there.
+ */
+if (values.tasks !== undefined && values.scenarios !== undefined)
+  throw new Error("--tasks and --scenarios name the same thing: give one.");
+const namedTasks = values.tasks ?? values.scenarios;
+const tasksFrom = (values["tasks-from"] ?? []).map(parseTasksFrom);
+if (values.controls !== undefined && !tasksFrom.length)
+  throw new Error("--controls picks among the tasks --tasks-from passed: give --tasks-from too.");
+const fromBatches = tasksFrom.length ? await failedAndPassed(tasksFrom, suite) : undefined;
+const controlTasks = fromBatches
+  ? controls(
+      fromBatches.passed,
+      z.coerce
+        .number()
+        .int()
+        .min(0)
+        .parse(values.controls ?? "3"),
+    )
+  : [];
+if (fromBatches && !fromBatches.failed.size && namedTasks === undefined)
+  throw new Error(
+    `${tasksFrom.map((source) => source.arm).join(", ")} failed no task in ${fromBatches.batches.join(", ")}: nothing to rerun.`,
+  );
+const requestedTasks = fromBatches
+  ? [...(namedTasks?.split(",") ?? []), ...fromBatches.failed, ...controlTasks]
+      .map((task) => task.trim())
+      .filter(Boolean)
+      .toSorted((a, b) => scenarioNames.indexOf(a) - scenarioNames.indexOf(b))
+      .join(",")
+  : namedTasks;
+
 const options = z
   .object({
     scenarios: z
@@ -135,7 +172,7 @@ const options = z
     concurrency: z.coerce.number().int().min(1).max(16),
     "max-load": z.coerce.number().positive(),
   })
-  .parse(values);
+  .parse({ ...values, scenarios: requestedTasks });
 const concurrency = options.concurrency;
 const maxLoad = options["max-load"];
 const judgeModel = options["judge-model"];
@@ -216,6 +253,11 @@ console.error(
         `  ${String(run.index).padStart(3)}. repetition ${run.repetition}: ${run.scenario} / ${run.arm}`,
     ),
     `${concurrency === 1 ? "One run at a time" : `Up to ${concurrency} runs at a time, started in this order`}; each waits to start while the 1-minute load average is above ${maxLoad}.`,
+    ...(fromBatches
+      ? [
+          `Tasks: ${fromBatches.failed.size} that ${[...new Set(tasksFrom.map((source) => source.arm))].join(", ")} failed in ${fromBatches.batches.join(", ")}, and ${controlTasks.length} ${controlTasks.length === 1 ? "control" : "controls"} it passed there${controlTasks.length ? ` (${controlTasks.join(", ")})` : ""}.`,
+        ]
+      : []),
     ...(baseline
       ? [
           `Compared against a baseline of ${baseline.arms.map((arm) => `${arm.arm} (${arm.runs} runs from ${arm.batches.length} ${arm.batches.length === 1 ? "batch" : "batches"})`).join(" and ")} on these tasks.`,
@@ -365,6 +407,16 @@ await writeFile(
       ...(selection ? { onlineMind2Web: selection.source } : {}),
       ...(judge ? { judge } : {}),
       gradingSources: measurement.grading,
+      ...(fromBatches
+        ? {
+            taskSelection: {
+              from: tasksFrom,
+              failed: [...fromBatches.failed],
+              controls: controlTasks,
+              ...(namedTasks === undefined ? {} : { named: namedTasks }),
+            },
+          }
+        : {}),
       ...(baseline
         ? {
             baseline: [

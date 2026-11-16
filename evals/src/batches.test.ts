@@ -1,5 +1,5 @@
 /**
- * Baselines and the per-task report on stored batches written here: no browser,
+ * Baselines, task selection and the per-task report on stored batches written here: no browser,
  * no model. Each batch is a manifest and its runs' `run.json`, as the runner writes them.
  */
 import { afterAll, expect, test } from "bun:test";
@@ -10,6 +10,7 @@ import { loadBaseline, manifestSchema, measurementOf, readBatch } from "./batche
 import { revisionGrading } from "./grading";
 import type { RunRecord } from "./record";
 import { batchReport, byTask, paired } from "./report";
+import { controls, failedAndPassed, parseTasksFrom } from "./tasks";
 
 const directory = await mkdtemp(join(tmpdir(), "bench-batches-test-"));
 afterAll(() => rm(directory, { recursive: true, force: true }));
@@ -235,4 +236,46 @@ test("the report pairs Quiet with each baseline arm task by task and says how ol
   expect(json.paired).toEqual([
     expect.objectContaining({ arm: "quiet", against: "browser-use", tasks: 4 }),
   ]);
+});
+
+test("--tasks-from picks the tasks an arm failed and, as controls, a few it passed", async () => {
+  const quiet = [
+    run("quiet", "t1", 1, "success"),
+    run("quiet", "t1", 2, "failure"),
+    run("quiet", "t2", 1, "success"),
+    run("quiet", "t3", 1, "failure"),
+    run("quiet", "t4", 1, "blocked"),
+  ];
+  const first = await batch(OLD_MANIFEST, quiet);
+  const second = await batch(OLD_MANIFEST, [
+    run("quiet", "t2", 1, "failure"),
+    run("quiet", "t4", 1, "success"),
+  ]);
+  expect(parseTasksFrom(`${first}:failed:quiet`)).toEqual({ batch: first, arm: "quiet" });
+  expect(() => parseTasksFrom(first)).toThrow("--tasks-from takes <batch>:failed:<arm>");
+  // One failed run of several fails the task; a blocked run counts neither way.
+  const one = await failedAndPassed([{ batch: first, arm: "quiet" }], "online-mind2web");
+  expect([...one.failed].toSorted()).toEqual(["t1", "t3"]);
+  expect([...one.passed]).toEqual(["t2"]);
+  // Failed in any source is failed.
+  const both = await failedAndPassed(
+    [
+      { batch: first, arm: "quiet" },
+      { batch: second, arm: "quiet" },
+    ],
+    "online-mind2web",
+  );
+  expect([...both.failed].toSorted()).toEqual(["t1", "t2", "t3"]);
+  expect([...both.passed]).toEqual(["t4"]);
+  await expect(
+    failedAndPassed([{ batch: first, arm: "browser-use-pi" }], "online-mind2web"),
+  ).rejects.toThrow("did not run browser-use-pi");
+  await expect(failedAndPassed([{ batch: first, arm: "quiet" }], "track-a")).rejects.toThrow(
+    "ran the online-mind2web suite, not track-a",
+  );
+  // Controls are the same whatever order the passed tasks come in.
+  const passed = ["a", "b", "c", "d", "e", "f"];
+  expect(controls(passed, 3)).toEqual(controls(passed.toReversed(), 3));
+  expect(controls(passed, 3)).toHaveLength(3);
+  expect(controls(passed, 10)).toHaveLength(6);
 });

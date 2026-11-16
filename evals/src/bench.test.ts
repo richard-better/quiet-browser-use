@@ -4,7 +4,7 @@
  */
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { z } from "zod";
@@ -721,3 +721,59 @@ test("a Quiet-only round is compared against a stored baseline of the other arms
   expect(code).toBe(0);
   expect(stdout).toContain("| invoice-table | 1/1 | 1/1 | 1/1 |");
 }, 600_000);
+
+test("--tasks-from plans the tasks an arm failed in a batch and a few it passed as controls", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "bench-tasks-from-"));
+  try {
+    await writeFile(
+      join(directory, "manifest.json"),
+      JSON.stringify({
+        startedAt: "2026-11-16T00:00:00.000Z",
+        revision: null,
+        dirty: false,
+        suite: "track-a",
+        upstream: "fake",
+        model: "gpt-6.1-sol",
+        reasoningEffort: "medium",
+        maxSteps: 25,
+        split: "development",
+        repetitions: 1,
+        scenarios: ["dialog", "canvas", "recipe", "invoice-table"],
+        arms: { quiet: "quiet" },
+        capUsd: 5,
+        runs: [],
+      }),
+    );
+    for (const [scenario, acceptable] of [
+      ["dialog", true],
+      ["canvas", false],
+      ["recipe", true],
+      ["invoice-table", true],
+    ] as const) {
+      const run = join(directory, "runs", `${scenario}-quiet-r1`);
+      await mkdir(run, { recursive: true });
+      await writeFile(
+        join(run, "run.json"),
+        JSON.stringify({
+          arm: "quiet",
+          scenario,
+          grade: { acceptable, outcome: acceptable ? "verified" : "incorrect-answer" },
+        }),
+      );
+    }
+    const run = await bench(`--tasks-from=${directory}:failed:quiet`, "--controls=2");
+    expect(run.code).toBe(2);
+    const planned = /Planned: 9 runs \(([^)]+) x quiet/.exec(run.stderr)?.[1]?.split(", ");
+    // The failed task and two controls, in the suite's order.
+    expect(planned).toHaveLength(3);
+    expect(planned).toContain("canvas");
+    expect(planned).toEqual(
+      planned!.toSorted((a, b) => SCENARIOS.indexOf(a as never) - SCENARIOS.indexOf(b as never)),
+    );
+    expect(run.stderr).toMatch(/Tasks: 1 that quiet failed in .+, and 2 controls it passed there/);
+    const none = await bench(`--tasks-from=${directory}:failed:browser-use`);
+    expect(none.stderr).toContain("did not run browser-use");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
