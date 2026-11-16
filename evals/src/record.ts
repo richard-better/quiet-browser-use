@@ -25,10 +25,13 @@ export type RunRecord = {
     calls: number;
     /** The arm's cost by the usage its replies reported. */
     usd: number;
-    /** Calls whose replies reported no usage: in `calls`, not in `usd` (`LedgerEntry`). */
-    unmeteredCalls: number;
+    /**
+     * Calls whose replies reported no usage: in `calls`, not in `usd` (`LedgerEntry`). Runs from
+     * before 2026-11-16 06:23 (34a3895) did not count them.
+     */
+    unmeteredCalls?: number;
     /** What the spend cap counted those calls at, their bound. */
-    unmeteredUsd: number;
+    unmeteredUsd?: number;
     inputTokens: number;
     cachedInputTokens: number;
     outputTokens: number;
@@ -42,8 +45,8 @@ export type RunRecord = {
     model: string;
     calls: number;
     usd: number;
-    unmeteredCalls: number;
-    unmeteredUsd: number;
+    unmeteredCalls?: number;
+    unmeteredUsd?: number;
     inputTokens: number;
     outputTokens: number;
   };

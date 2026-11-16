@@ -25,8 +25,8 @@ export type ArmSummary = {
   medianUsd: number | null;
   totalUsd: number;
   medianCalls: number | null;
-  /** Calls whose replies reported no usage, in every run of the arm. */
-  unmeteredCalls: number;
+  /** Calls whose replies reported no usage, in every run of the arm; null when a run predates the count. */
+  unmeteredCalls: number | null;
   failures: Record<string, number>;
   efforts: string[];
 };
@@ -68,7 +68,9 @@ function summarize(arm: string, scenario: string | null, records: RunRecord[]): 
     medianUsd: median(ran.map((record) => record.model.usd)),
     totalUsd: records.reduce((total, record) => total + record.model.usd, 0),
     medianCalls: median(ran.map((record) => record.model.calls)),
-    unmeteredCalls: records.reduce((total, record) => total + record.model.unmeteredCalls, 0),
+    unmeteredCalls: records.some((record) => record.model.unmeteredCalls === undefined)
+      ? null
+      : records.reduce((total, record) => total + (record.model.unmeteredCalls ?? 0), 0),
     failures,
     efforts: [...new Set(ran.flatMap((record) => record.model.efforts))].sort(),
   };
@@ -135,7 +137,7 @@ function row(summary: ArmSummary, suite: Suite) {
     summary.medianSeconds === null ? "-" : `${summary.medianSeconds.toFixed(1)} s`,
     summary.medianUsd === null ? "-" : formatUsd(summary.medianUsd),
     summary.medianCalls === null ? "-" : String(summary.medianCalls),
-    String(summary.unmeteredCalls),
+    summary.unmeteredCalls === null ? "not counted" : String(summary.unmeteredCalls),
     failures,
   ];
 }
@@ -252,8 +254,9 @@ export function batchReport(records: RunRecord[], source: ReportSource) {
   const judgeCalls = records.reduce((total, record) => total + (record.judge?.calls ?? 0), 0);
   const unmetered = records.reduce(
     (total, record) => ({
-      calls: total.calls + record.model.unmeteredCalls + (record.judge?.unmeteredCalls ?? 0),
-      usd: total.usd + record.model.unmeteredUsd + (record.judge?.unmeteredUsd ?? 0),
+      // Runs from before unmetered calls were counted add none.
+      calls: total.calls + (record.model.unmeteredCalls ?? 0) + (record.judge?.unmeteredCalls ?? 0),
+      usd: total.usd + (record.model.unmeteredUsd ?? 0) + (record.judge?.unmeteredUsd ?? 0),
     }),
     { calls: 0, usd: 0 },
   );
