@@ -186,7 +186,7 @@ export async function openCapabilitySession(options: {
           await act({
             type: "scroll",
             direction: action.direction,
-            pixels: SCROLL_PIXELS,
+            pixels: action.pixels ?? SCROLL_PIXELS,
             ...(action.ref ? { target: action.ref } : {}),
           }),
         );

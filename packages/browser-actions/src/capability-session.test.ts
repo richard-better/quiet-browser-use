@@ -306,7 +306,7 @@ test("a dialog the page shows is in the snapshot and answered by its observed id
   });
 });
 
-test("scrolling with a ref scrolls inside that element", async () => {
+test("scrolling with a ref scrolls inside that element, as far as asked", async () => {
   const page = {
     id: "o",
     url: "https://example.test/",
@@ -320,5 +320,10 @@ test("scrolling with a ref scrolls inside that element", async () => {
   assert.deepEqual(calls.findLast((call) => call.name === "browser_act")?.input, {
     tab: "k1",
     action: { type: "scroll", direction: "down", pixels: 800, target: "k1:e4" },
+  });
+  await session.act({ type: "scroll", direction: "up", ref: "k1:e4", pixels: 240 });
+  assert.deepEqual(calls.findLast((call) => call.name === "browser_act")?.input, {
+    tab: "k1",
+    action: { type: "scroll", direction: "up", pixels: 240, target: "k1:e4" },
   });
 });

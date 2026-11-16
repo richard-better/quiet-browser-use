@@ -23,8 +23,16 @@ export const browserAction = z.discriminatedUnion("type", [
   z.object({ type: z.literal("check"), ref, checked: z.boolean() }),
   z.object({ type: z.literal("hover"), ref }),
   z.object({ type: z.literal("press"), key: z.string().min(1) }),
-  /** With `ref`, scrolls inside that element, such as a list that scrolls within the page. */
-  z.object({ type: z.literal("scroll"), direction: z.enum(["down", "up"]), ref: ref.optional() }),
+  /**
+   * With `ref`, scrolls inside that element, such as a list that scrolls within the page; `pixels`
+   * sets how far, for a list whose rows must be reached exactly.
+   */
+  z.object({
+    type: z.literal("scroll"),
+    direction: z.enum(["down", "up"]),
+    ref: ref.optional(),
+    pixels: z.number().int().min(1).max(5000).optional(),
+  }),
   z.object({
     type: z.literal("wait"),
     text: z.string().optional(),

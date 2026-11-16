@@ -254,8 +254,12 @@ export function agentTools(options: {
     ),
     page_scroll: act(
       "page_scroll",
-      "Scroll the page to load more results; with ref, scroll inside that element, such as a list that scrolls within the page.",
-      z.object({ direction: z.enum(["down", "up"]), ref: snapshotRef.optional() }),
+      "Scroll the page to load more results; with ref, scroll inside that element, such as a list that scrolls within the page. pixels sets how far (800 by default).",
+      z.object({
+        direction: z.enum(["down", "up"]),
+        ref: snapshotRef.optional(),
+        pixels: z.number().int().min(1).max(5000).optional(),
+      }),
       (input) => ({ type: "scroll", ...input }),
     ),
     page_wait: act(
