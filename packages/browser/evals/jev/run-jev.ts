@@ -630,7 +630,7 @@ try {
               page = { ...latest, title: fresh.observation.title, full: latest.text, tabs: [] };
               if (fresh.observation.screenshot?.data) {
                 await writeFile(
-                  join(output, `${id}.png`),
+                  join(output, `${id}.jpg`),
                   Buffer.from(fresh.observation.screenshot.data, "base64"),
                   { mode: 0o600 },
                 );

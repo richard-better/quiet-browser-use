@@ -170,7 +170,7 @@ async function evidence(browser: BrowserCapability, tab: string | undefined, nam
   const screenshot = result.observation?.screenshot;
   let file: string | null = null;
   if (screenshot?.data) {
-    file = `${name}.png`;
+    file = `${name}.jpg`;
     await writeFile(join(batch, file), Buffer.from(screenshot.data, "base64"), { mode: 0o600 });
   }
   return {

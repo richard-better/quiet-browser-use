@@ -122,7 +122,7 @@ export type BrowserTab = {
 };
 const screenshotSchema = z.object({
   id: z.string(),
-  mimeType: z.literal("image/png"),
+  mimeType: z.literal("image/jpeg"),
   data: z.string().max(4 * Math.ceil((4 * 1024 * 1024) / 3)),
   width: z.number().int().positive().max(1600),
   height: z.number().int().positive().max(1200),

@@ -12,7 +12,7 @@
  * it in the canvas's pixels.
  */
 import { answerFormatRule } from "../../../packages/browser/evals/shared/gemini";
-import { decodePng } from "./png";
+import { decodeJpeg } from "./jpeg";
 import { scenarioOfText, type ScenarioName } from "../scenarios";
 import { PROMPTS } from "../online-mind2web/webjudge";
 
@@ -25,7 +25,7 @@ export type RequestView = {
   userText: string;
   /** Each tool result so far, in order. */
   outputs: string[];
-  /** Each PNG image the tool results carried, base64 encoded, in order. */
+  /** Each JPEG image the tool results carried, base64 encoded, in order. */
   images: string[];
   /** Images the user messages carried, as the judge's requests do. */
   userImages: number;
@@ -130,15 +130,16 @@ function textOf(output: string) {
 const literal = (value: unknown) => JSON.stringify(value);
 
 /**
- * The centre of the pixels within a few levels of `colour`, in the screenshot's own pixels,
- * which are CSS pixels at the task viewport's scale of one.
+ * The centre of the pixels near `colour`, in the screenshot's own pixels, which are CSS pixels at
+ * the task viewport's scale of one. Near, because JPEG compression moves a flat colour a little and
+ * its edges more.
  */
-function colourCentre(png: string, colour: readonly number[]) {
-  const pixels = decodePng(Buffer.from(png, "base64"));
+function colourCentre(jpeg: string, colour: readonly number[]) {
+  const pixels = decodeJpeg(Buffer.from(jpeg, "base64"));
   const box = { left: Infinity, top: Infinity, right: -1, bottom: -1 };
   for (let y = 0; y < pixels.height; y++)
     for (let x = 0; x < pixels.width; x++)
-      if (pixels.rgb(x, y).every((value, channel) => Math.abs(value - colour[channel]!) < 8)) {
+      if (pixels.rgb(x, y).every((value, channel) => Math.abs(value - colour[channel]!) < 24)) {
         box.left = Math.min(box.left, x);
         box.top = Math.min(box.top, y);
         box.right = Math.max(box.right, x);

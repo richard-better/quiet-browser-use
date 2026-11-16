@@ -181,7 +181,7 @@ test("screenshot actions are bound to exact task tab, pixels and current viewpor
       screenshot: true,
     });
     const screenshot = observed.observation!.screenshot!;
-    assert.ok(screenshot.data.startsWith("iVBOR"));
+    assert.ok(screenshot.data.startsWith("/9j/"));
     assert.deepEqual([screenshot.width, screenshot.height], [800, 600]);
     const other = await s.capability.execute("browser_open", {
       url: fixture.origin,
@@ -1115,7 +1115,7 @@ for (const credential of ["password", "card"] as const)
       const pixel = await s.page.evaluate(
         async ({ data, x, y }) => {
           const image = new Image();
-          image.src = "data:image/png;base64," + data;
+          image.src = "data:image/jpeg;base64," + data;
           await image.decode();
           const canvas = document.createElement("canvas");
           canvas.width = image.width;
@@ -1126,7 +1126,9 @@ for (const credential of ["password", "card"] as const)
         },
         { data, x: Math.floor(box.x + box.width / 2), y: Math.floor(box.y + box.height / 2) },
       );
-      assert.deepEqual(pixel, [255, 0, 255, 255]);
+      // The mask's magenta, within what JPEG compression moves a flat colour.
+      for (const [channel, expected] of [255, 0, 255, 255].entries())
+        assert.ok(Math.abs(pixel[channel]! - expected) <= 8, `pixel ${pixel.join(",")}`);
     } finally {
       await s.close();
     }

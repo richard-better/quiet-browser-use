@@ -152,7 +152,7 @@ test("a superseded page beside a screenshot is left out and the image stays", as
   const messages = await history([
     {
       ...observed("shot", article, {
-        screenshot: { id: "s1", mimeType: "image/png", data: "AAAA", width: 1, height: 1 },
+        screenshot: { id: "s1", mimeType: "image/jpeg", data: "AAAA", width: 1, height: 1 },
       }),
       input: { tab: "tab-1", screenshot: true },
     },
@@ -167,7 +167,7 @@ test("a superseded page beside a screenshot is left out and the image stays", as
   assert.ok(output.type === "content");
   assert.deepEqual(output.value[1], {
     type: "file",
-    mediaType: "image/png",
+    mediaType: "image/jpeg",
     data: { type: "data", data: "AAAA" },
   });
 });

@@ -245,9 +245,10 @@ it, and each browser call with the result the run's trace recorded. A change to 
 the tools return is measured on real trajectories: per run, the request bytes as recorded and as
 replayed, the largest request, and how much of each request repeats the previous one from its start
 (what a prompt cache can serve, counting an image as 1,000 tokens of text). At the revision that
-recorded a batch the replay sends the recorded requests byte for byte. The model's replies stay
-the recorded ones, so the replay measures what the loop sends on the same trajectory, not how the
-model would act on it.
+recorded a batch the replay sends the recorded requests byte for byte. A screenshot recorded in
+another format than the capture now uses is re-encoded by Chromium the way the capture encodes it.
+The model's replies stay the recorded ones, so the replay measures what the loop sends on the same
+trajectory, not how the model would act on it.
 
 ## The fake Codex backend
 

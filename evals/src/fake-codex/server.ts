@@ -100,15 +100,15 @@ const identityOptions = z.object({
 
 const imagePart = z.object({
   type: z.literal("input_image"),
-  image_url: z.string().startsWith("data:image/png;base64,"),
+  image_url: z.string().startsWith("data:image/jpeg;base64,"),
 });
 
-/** The PNG images in a tool result's content, base64 encoded. */
+/** The JPEG images in a tool result's content, base64 encoded. */
 function imagesOf(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((part) => {
     const image = imagePart.safeParse(part).data;
-    return image ? [image.image_url.slice("data:image/png;base64,".length)] : [];
+    return image ? [image.image_url.slice("data:image/jpeg;base64,".length)] : [];
   });
 }
 

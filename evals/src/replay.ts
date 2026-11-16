@@ -4,12 +4,14 @@
  * with the result the run's trace recorded. What the loop sends is therefore what this checkout
  * would have sent on the same trajectory, so a change to the loop or to what the tools return can
  * be measured on real runs, free. At the revision that recorded the run, the replay's requests are
- * the recorded ones byte for byte.
+ * the recorded ones byte for byte. A screenshot recorded in another format than this checkout's
+ * capture uses is re-encoded the way the capture encodes it, by Chromium (`reencode`).
  *
  *   mise run bench:replay -- .quiet/evaluations/benchmark/<batch> [...]
  */
 import { readdir, readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { chromium, type Browser, type Page } from "patchright";
 import { z } from "zod";
 import {
   resolveBrowserModelCall,
@@ -17,6 +19,7 @@ import {
   type BrowserResult,
 } from "@quietlabs/browser-contract";
 import type { JourneyTrace } from "../../packages/browser/evals/shared/gemini";
+import { SCREENSHOT_QUALITY } from "../../packages/browser/src/module/observation/visual";
 import { runToolJourney } from "../../packages/browser/evals/shared/tool-journey";
 import { quietModel } from "./arms/quiet";
 import { ResponseStream, responsesRequest, SseSplitter, toCodexRequest } from "./codex/protocol";
@@ -86,8 +89,46 @@ const userText = z
   })
   .transform((body) => body.input.content);
 
+type Screenshot = NonNullable<NonNullable<BrowserResult["observation"]>["screenshot"]>;
+
+/**
+ * Re-encodes recorded screenshots as this checkout's capture encodes them (`captureVisual`):
+ * Chromium's JPEG at `SCREENSHOT_QUALITY` of the same pixels. Close the browser when done.
+ */
+export async function screenshotEncoder() {
+  let browser: Browser | undefined;
+  let page: Page | undefined;
+  const done = new Map<string, string>();
+  return {
+    async encode(screenshot: Screenshot): Promise<Screenshot> {
+      if (screenshot.mimeType === "image/jpeg" || !screenshot.data) return screenshot;
+      let data = done.get(screenshot.data);
+      if (data === undefined) {
+        browser ??= await chromium.launch({ headless: true });
+        page ??= await browser.newPage();
+        await page.setViewportSize({ width: screenshot.width, height: screenshot.height });
+        await page.setContent(
+          `<body style="margin:0"><img src="data:${screenshot.mimeType};base64,${screenshot.data}"></body>`,
+        );
+        await page.locator("img").evaluate((image: HTMLImageElement) => image.decode());
+        data = (await page.screenshot({ type: "jpeg", quality: SCREENSHOT_QUALITY })).toString(
+          "base64",
+        );
+        done.set(screenshot.data, data);
+      }
+      return { ...screenshot, mimeType: "image/jpeg", data };
+    },
+    async close() {
+      await browser?.close();
+    },
+  };
+}
+
 /** Replays one recorded Quiet run (a batch's `runs/<run>` directory). */
-export async function replayQuietRun(run: string): Promise<ReplayedRequest[]> {
+export async function replayQuietRun(
+  run: string,
+  encoder?: Awaited<ReturnType<typeof screenshotEncoder>>,
+): Promise<ReplayedRequest[]> {
   const recorded = await exchanges(run);
   const first = recorded[0];
   if (!first) return [];
@@ -126,7 +167,12 @@ export async function replayQuietRun(run: string): Promise<ReplayedRequest[]> {
         throw new Error(
           `The replay left the recorded run at browser call ${next}: ${name} ${JSON.stringify(input)}.`,
         );
-      return step.result;
+      const screenshot = step.result.observation?.screenshot;
+      if (!encoder || !screenshot) return step.result;
+      return {
+        ...step.result,
+        observation: { ...step.result.observation!, screenshot: await encoder.encode(screenshot) },
+      };
     },
   };
   const manifest = JSON.parse(
@@ -205,29 +251,36 @@ async function main(batches: string[]) {
   const all: number[] = [];
   const recordedAll: number[] = [];
   const weights = { total: 0, cacheable: 0 };
+  const encoder = await screenshotEncoder();
   console.log("| Run | Requests | Recorded bytes | Replayed bytes | Largest | Cacheable |");
   console.log("| --- | ---: | ---: | ---: | ---: | ---: |");
-  for (const batch of batches) {
-    const ledger = (await readFile(join(batch, "ledger.jsonl"), "utf8"))
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as LedgerEntry);
-    const runs = (await readdir(join(batch, "runs"))).filter((name) => /-quiet-r\d+$/u.test(name));
-    for (const name of runs.toSorted()) {
-      const run = join(batch, "runs", name);
-      const requests = await replayQuietRun(run);
-      const recorded = ledger.filter((entry) => entry.run === name).map((e) => e.requestBytes);
-      const bytes = requests.map((request) => request.bytes);
-      all.push(...bytes);
-      recordedAll.push(...recorded);
-      const prefix = cacheablePrefix(requests);
-      weights.total += prefix.total;
-      weights.cacheable += prefix.cacheable;
-      const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
-      console.log(
-        `| ${basename(run)} | ${requests.length}/${recorded.length} | ${kb(sum(recorded))} | ${kb(sum(bytes))} | ${kb(Math.max(0, ...bytes))} | ${share(prefix)} |`,
+  try {
+    for (const batch of batches) {
+      const ledger = (await readFile(join(batch, "ledger.jsonl"), "utf8"))
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as LedgerEntry);
+      const runs = (await readdir(join(batch, "runs"))).filter((name) =>
+        /-quiet-r\d+$/u.test(name),
       );
+      for (const name of runs.toSorted()) {
+        const run = join(batch, "runs", name);
+        const requests = await replayQuietRun(run, encoder);
+        const recorded = ledger.filter((entry) => entry.run === name).map((e) => e.requestBytes);
+        const bytes = requests.map((request) => request.bytes);
+        all.push(...bytes);
+        recordedAll.push(...recorded);
+        const prefix = cacheablePrefix(requests);
+        weights.total += prefix.total;
+        weights.cacheable += prefix.cacheable;
+        const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
+        console.log(
+          `| ${basename(run)} | ${requests.length}/${recorded.length} | ${kb(sum(recorded))} | ${kb(sum(bytes))} | ${kb(Math.max(0, ...bytes))} | ${share(prefix)} |`,
+        );
+      }
     }
+  } finally {
+    await encoder.close();
   }
   console.log(
     `\nRecorded: ${recordedAll.length} requests, median ${kb(quantile(recordedAll, 0.5))}, p90 ${kb(quantile(recordedAll, 0.9))}, max ${kb(Math.max(0, ...recordedAll))}.`,

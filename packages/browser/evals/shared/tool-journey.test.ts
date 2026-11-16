@@ -84,25 +84,25 @@ const shot = (id: string, data: string) => ({
     title: "canvas",
     text: "- heading",
     elements: [],
-    screenshot: { id, mimeType: "image/png" as const, data, width: 1280, height: 720 },
+    screenshot: { id, mimeType: "image/jpeg" as const, data, width: 1280, height: 720 },
   },
 });
 
 test("a screenshot reaches the model as an image beside the result, never inside its text", async () => {
-  const { call } = harness([shot("shot-1", "iVBORw0KGgo=")]);
+  const { call } = harness([shot("shot-1", "/9j/4AAQSkZJRg==")]);
   const output = await call("browser_observe", { tab: "tab-1", screenshot: true });
   assert.equal(output.type, "content");
   if (output.type !== "content") return;
   const [text, image] = output.value;
   assert.deepEqual(image, {
     type: "file",
-    mediaType: "image/png",
-    data: { type: "data", data: "iVBORw0KGgo=" },
+    mediaType: "image/jpeg",
+    data: { type: "data", data: "/9j/4AAQSkZJRg==" },
   });
   assert.equal(text?.type, "text");
   if (text?.type !== "text") return;
   assert.match(text.text, /"id":"shot-1"/u);
-  assert.doesNotMatch(text.text, /iVBORw0KGgo=/u);
+  assert.equal(text.text.includes("/9j/4AAQSkZJRg=="), false);
 });
 
 test("a result without image data stays plain JSON", async () => {

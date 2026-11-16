@@ -295,7 +295,7 @@ test("large screenshot bytes stay in the outer receipt while guest code receives
   const runner = new BrowserCode();
   const screenshot = {
     id: "screenshot-1",
-    mimeType: "image/png" as const,
+    mimeType: "image/jpeg" as const,
     data: "AAAA".repeat(400_000),
     width: 1200,
     height: 800,

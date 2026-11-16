@@ -29,10 +29,10 @@ async function ownerInputWithRefresh(
         const directory = process.env.QUIET_OWNER_DIAGNOSTICS;
         await mkdir(directory, { recursive: true });
         const prefix = String(Date.now());
-        await writeFile(join(directory, prefix + "-before.png"), Buffer.from(view.data, "base64"));
+        await writeFile(join(directory, prefix + "-before.jpg"), Buffer.from(view.data, "base64"));
         const after = await captureVisual(page);
         await writeFile(
-          join(directory, prefix + "-after.png"),
+          join(directory, prefix + "-after.jpg"),
           Buffer.from(after.screenshot.data, "base64"),
         );
       }
@@ -90,7 +90,12 @@ test("owner transport signs into the exact task tab and rejects stale frames, ge
         () => client.ownerSnapshot(tab, handoff.generation),
         (view) => client.ownerInput(tab, handoff.generation, view.id, action),
       );
-      assert.ok(Buffer.from(snapshot.data, "base64").subarray(1, 4).equals(Buffer.from("PNG")));
+      // A JPEG starts with its start-of-image marker.
+      assert.ok(
+        Buffer.from(snapshot.data, "base64")
+          .subarray(0, 3)
+          .equals(Buffer.from([0xff, 0xd8, 0xff])),
+      );
       await assert.rejects(
         client.ownerInput(tab, handoff.generation, snapshot.id, action),
         OwnerInputNotDispatchedError,
