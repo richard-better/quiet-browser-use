@@ -70,6 +70,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@quietlabs/browser-contract": "workspace:*",
+        "ai": "7.0.161",
         "zod": "catalog:",
       },
       "devDependencies": {
@@ -81,7 +82,6 @@
         "@quietlabs/tsconfig": "workspace:*",
         "@types/node": "^24.19.2",
         "@typescript/native": "npm:typescript@^7.0.2",
-        "ai": "7.0.161",
         "tsx": "^4.23.15",
       },
     },

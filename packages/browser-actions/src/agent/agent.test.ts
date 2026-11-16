@@ -1,0 +1,463 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { MockLanguageModelV4 } from "ai/test";
+import type {
+  BrowserCapability,
+  BrowserObservation,
+  BrowserResult,
+  BrowserToolName,
+} from "@quietlabs/browser-contract";
+import type { PageChecks } from "../page-checks";
+import { createBrowserAgent, type BrowserAgentOptions } from "./agent";
+
+/**
+ * A shop of two pages behind a fake capability: the start page, with a detail link, a reference
+ * field and a submit button, and the detail page. Submitting records the reference and shows a
+ * receipt; the confirm button opens a native dialog first.
+ */
+function shop() {
+  const calls: { name: BrowserToolName; input: Record<string, unknown> }[] = [];
+  const submissions: string[] = [];
+  let url = "https://shop.test/";
+  let reference = "";
+  let receipt = "";
+  let dialog: BrowserObservation["dialog"];
+  let observed = 0;
+  const observation = (): BrowserObservation => ({
+    id: `o${++observed}`,
+    url,
+    title: url.endsWith("/detail") ? "Detail" : "Shop",
+    text: url.endsWith("/detail")
+      ? '- heading "Blue kettle" [ref=k1:e1]\n- paragraph [ref=k1:e2]: Price 24 EUR'
+      : [
+          '- link "Blue kettle" [ref=k1:e1]',
+          `- textbox "Reference" [ref=k1:e2]${reference ? `: ${reference}` : ""}`,
+          '- button "Submit order" [ref=k1:e3]',
+          '- button "Confirm order" [ref=k1:e4]',
+          ...(receipt ? [`- status [ref=k1:e5]: Receipt: ${receipt}`] : []),
+        ].join("\n"),
+    elements: [],
+    ...(dialog ? { dialog } : {}),
+  });
+  const submit = () => {
+    submissions.push(reference);
+    receipt = `R-${submissions.length}`;
+  };
+  const capability: BrowserCapability = {
+    async execute(name, input): Promise<BrowserResult> {
+      calls.push({ name, input: input as Record<string, unknown> });
+      const given = input as Record<string, unknown>;
+      if (name === "browser_tabs")
+        return {
+          status: "succeeded",
+          tabs: [
+            { id: "k1", identity: "temporary", url, title: "Shop", control: "agent", active: true },
+          ],
+        };
+      if (name === "browser_open") {
+        url = String(given.url);
+        return { status: "succeeded", tab: "k1", observation: observation() };
+      }
+      if (name === "browser_observe") {
+        if (given.search)
+          return {
+            status: "succeeded",
+            tab: "k1",
+            observation: { ...observation(), text: `- paragraph: found ${String(given.search)}` },
+          };
+        const result = { status: "succeeded" as const, tab: "k1", observation: observation() };
+        if (given.screenshot)
+          result.observation.screenshot = {
+            id: "shot-1",
+            mimeType: "image/jpeg",
+            data: "/9j/AA==",
+            width: 800,
+            height: 600,
+          };
+        return result;
+      }
+      if (name === "browser_act") {
+        const action = given.action as Record<string, unknown>;
+        if (action.type === "navigate") url = String(action.url);
+        if (action.type === "click" && action.target === "k1:e1") url = "https://shop.test/detail";
+        if (action.type === "click" && action.target === "k1:e3") submit();
+        if (action.type === "click" && action.target === "k1:e4")
+          dialog = { id: "d1", type: "confirm", message: "Place the order?", defaultValue: "" };
+        if (action.type === "dialog") {
+          dialog = undefined;
+          if (action.accept) submit();
+        }
+        if (action.type === "fill") reference = String(action.text);
+        return { status: "succeeded", tab: "k1", observation: observation() };
+      }
+      return { status: "failed", message: `Unexpected ${name}` };
+    },
+  };
+  return {
+    calls,
+    submissions,
+    capability,
+    acts: () => calls.filter((call) => call.name === "browser_act"),
+  };
+}
+
+type Call = { name: string; input: Record<string, unknown> };
+type Turn = { calls?: Call[]; text?: string };
+type View = { results: string[]; prompt: string; requests: number };
+
+/** A model that plays `turns` in order, each from what the requests so far showed it. */
+function scripted(turns: ((view: View) => Turn)[]) {
+  const prompts: string[] = [];
+  let ids = 0;
+  const model = new MockLanguageModelV4({
+    doGenerate: async (options) => {
+      const prompt = JSON.stringify(options.prompt);
+      prompts.push(prompt);
+      const results = options.prompt.flatMap((message) =>
+        message.role === "tool"
+          ? message.content.flatMap((part) =>
+              part.type === "tool-result" ? [JSON.stringify(part.output)] : [],
+            )
+          : [],
+      );
+      const turn = turns[prompts.length - 1]?.({ results, prompt, requests: prompts.length }) ?? {
+        text: "Out of script.",
+      };
+      return {
+        content: [
+          ...(turn.text ? [{ type: "text" as const, text: turn.text }] : []),
+          ...(turn.calls ?? []).map((call) => ({
+            type: "tool-call" as const,
+            toolCallId: `call-${++ids}`,
+            toolName: call.name,
+            input: JSON.stringify(call.input),
+          })),
+        ],
+        finishReason: turn.calls?.length
+          ? { unified: "tool-calls" as const, raw: "tool_calls" }
+          : { unified: "stop" as const, raw: "stop" },
+        warnings: [],
+        usage: {
+          inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 1, text: 1, reasoning: 0 },
+        },
+      };
+    },
+  });
+  return { model, prompts };
+}
+
+/** Checks that judge every step kept and every finished report complete, recording each. */
+function checks(verdicts: { keeps?: number; complete?: boolean[] } = {}) {
+  const asked = { commit: [] as string[], finish: [] as string[] };
+  const complete = [...(verdicts.complete ?? [])];
+  const result: PageChecks = {
+    model: "test/checks",
+    async commit({ action }) {
+      asked.commit.push(action);
+      return verdicts.keeps ?? 1;
+    },
+    async finish({ answer }) {
+      asked.finish.push(answer);
+      const done = complete.length ? complete.shift()! : true;
+      return done
+        ? { supported: true, complete: true }
+        : { supported: true, complete: false, missing: "The order is not placed." };
+    },
+  };
+  return { asked, checks: result };
+}
+
+const call = (name: string, input: Record<string, unknown> = {}): Call => ({ name, input });
+const open = call("page_navigate", { url: "https://shop.test/" });
+const report = (answer: string, refs: string[] = [], status = "done") =>
+  call("report", { status, answer, evidenceRefs: refs });
+
+function agent(
+  options: Omit<Partial<BrowserAgentOptions>, "model" | "browser"> & {
+    model: MockLanguageModelV4;
+    browser: BrowserCapability;
+  },
+) {
+  return createBrowserAgent({
+    task: "Find the kettle's price on shop.test.",
+    access: "public",
+    checks: checks().checks,
+    ...options,
+  });
+}
+
+test("a done report reaches the caller with its refs as quoted evidence from the page", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_click", { ref: "k1:e1" })] }),
+    () => ({ calls: [report('{"answer":"24 EUR"}', ["k1:e2"])] }),
+  ]);
+  const result = await agent({ model, browser: site.capability }).run().result;
+  assert.equal(result.status, "done");
+  assert.equal(result.answer, '{"answer":"24 EUR"}');
+  assert.deepEqual(result.evidence, ["- paragraph: Price 24 EUR (https://shop.test/detail)"]);
+  assert.equal(result.tab, "k1");
+  assert.equal(result.url, "https://shop.test/detail");
+  assert.equal(result.steps, 3);
+});
+
+test("a quote no page showed is sent back once, with what the agent must do instead", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({
+      calls: [
+        call("report", {
+          status: "done",
+          answer: "24 EUR",
+          evidenceRefs: [],
+          evidence: ["Price 99 EUR"],
+        }),
+      ],
+    }),
+    ({ results }) => {
+      assert.match(results.at(-1)!, /no page you read shows these quoted lines/u);
+      return { calls: [report("Not found on the start page.", [], "blocked")] };
+    },
+  ]);
+  const result = await agent({ model, browser: site.capability }).run().result;
+  assert.equal(result.status, "blocked");
+});
+
+test("a report the finish check finds unfinished is sent back, then labelled partial", async () => {
+  const site = shop();
+  const verdicts = checks({ complete: [false, false] });
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_click", { ref: "k1:e1" })] }),
+    () => ({ calls: [report("24 EUR", ["k1:e2"])] }),
+    ({ results }) => {
+      assert.match(results.at(-1)!, /found the task not finished: The order is not placed/u);
+      return { calls: [report("24 EUR", ["k1:e2"])] };
+    },
+  ]);
+  const result = await agent({
+    model,
+    browser: site.capability,
+    checks: verdicts.checks,
+    task: "Find the cheapest kettle's price on shop.test.",
+  }).run().result;
+  assert.equal(result.status, "blocked");
+  assert.match(result.answer, /^The task is not finished \(missing: The order is not placed\.\)/u);
+  assert.equal(result.findings, "24 EUR");
+  assert.equal(verdicts.asked.finish.length, 2);
+});
+
+test("a public agent never takes a step the check judges kept, and says what to do instead", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_click", { ref: "k1:e3" })] }),
+    ({ results }) => {
+      assert.match(
+        results.at(-1)!,
+        /Refused: .*Submit order.* looks like a step the site would keep/u,
+      );
+      return { calls: [report("Submitting needs the owner.", [], "needs_owner")] };
+    },
+  ]);
+  const result = await agent({ model, browser: site.capability }).run().result;
+  assert.equal(result.status, "needs_owner");
+  assert.deepEqual(site.submissions, []);
+  assert.equal(site.acts().length, 0);
+});
+
+test("a public agent skips the check for a step that plainly keeps nothing", async () => {
+  const site = shop();
+  const verdicts = checks();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_type", { ref: "k1:e2", text: "A-1" })] }),
+    () => ({ calls: [report("Typed.", ["k1:e2"], "blocked")] }),
+  ]);
+  await agent({ model, browser: site.capability, checks: verdicts.checks }).run().result;
+  assert.deepEqual(verdicts.asked.commit, []);
+  assert.equal(site.acts().length, 1);
+});
+
+test("an owner agent takes a kept step only once it is approved, and not when refused", async () => {
+  for (const approve of [true, false]) {
+    const site = shop();
+    const approvals: { action: string; url: string; control?: string }[] = [];
+    let finished = 0;
+    const { model } = scripted([
+      () => ({ calls: [open] }),
+      () => ({ calls: [call("page_click", { ref: "k1:e3" })] }),
+      ({ results }) =>
+        approve
+          ? { calls: [report("R-1", ["k1:e5"])] }
+          : (assert.match(results.at(-1)!, /Failed: The owner did not approve/u),
+            { calls: [report("Not approved.", [], "needs_owner")] }),
+    ]);
+    const result = await agent({
+      model,
+      browser: site.capability,
+      access: "owner",
+      approveStep: async (step) => {
+        approvals.push({ action: step.action, url: step.url, control: step.control?.name });
+        if (!approve) throw new Error("The owner did not approve this step.");
+        return { finish: () => void finished++ };
+      },
+    }).run().result;
+    assert.deepEqual(approvals, [
+      { action: 'click button "Submit order"', url: "https://shop.test/", control: "Submit order" },
+    ]);
+    assert.deepEqual(site.submissions, approve ? [""] : []);
+    assert.equal(finished, approve ? 1 : 0);
+    assert.equal(result.status, approve ? "done" : "needs_owner");
+  }
+});
+
+test("an owner agent needs an approval hook, and a public one takes none", () => {
+  const { model } = scripted([]);
+  const site = shop();
+  assert.throws(
+    () => agent({ model, browser: site.capability, access: "owner" }),
+    /needs approveStep/u,
+  );
+  assert.throws(
+    () => agent({ model, browser: site.capability, approveStep: async () => {} }),
+    /nothing to approve/u,
+  );
+});
+
+test("accepting a dialog is a kept step, answered by the dialog's id once approved", async () => {
+  const site = shop();
+  const approvals: string[] = [];
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_click", { ref: "k1:e4" })] }),
+    ({ results }) => {
+      assert.match(
+        results.at(-1)!,
+        /confirm dialog and takes no other input until it is answered: .*Place the order/u,
+      );
+      return { calls: [call("page_dialog", { accept: true })] };
+    },
+    () => ({ calls: [report("R-1", ["k1:e5"])] }),
+  ]);
+  const result = await agent({
+    model,
+    browser: site.capability,
+    access: "owner",
+    approveStep: async (step) => void approvals.push(step.action),
+  }).run().result;
+  assert.equal(result.status, "done");
+  assert.deepEqual(approvals, [
+    'click button "Confirm order"',
+    'accept the page\'s confirm "Place the order?"',
+  ]);
+  assert.deepEqual(site.acts().at(-1)?.input, {
+    tab: "k1",
+    action: { type: "dialog", dialog: "d1", accept: true },
+  });
+});
+
+test("a turn's later calls are refused once an earlier one left the page", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_click", { ref: "k1:e1" }), call("page_click", { ref: "k1:e3" })] }),
+    ({ results }) => {
+      assert.match(
+        results.at(-1)!,
+        /Not run: an earlier call in this turn failed or changed the page/u,
+      );
+      return { calls: [report("24 EUR", ["k1:e2"])] };
+    },
+  ]);
+  await agent({ model, browser: site.capability }).run().result;
+  assert.deepEqual(
+    site.acts().map((entry) => (entry.input.action as { target?: string }).target),
+    ["k1:e1"],
+  );
+});
+
+test("a screenshot reaches the model as an image, and a point of it is clicked by its id", async () => {
+  const site = shop();
+  const { model, prompts } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_screenshot")] }),
+    () => ({ calls: [call("page_click_at", { x: 120, y: 40 })] }),
+    () => ({ calls: [report("Clicked.", [], "blocked")] }),
+  ]);
+  await agent({
+    model,
+    browser: site.capability,
+    access: "owner",
+    approveStep: async () => {},
+  }).run().result;
+  assert.match(prompts[2]!, /"mediaType":"image\/jpeg"/u);
+  assert.deepEqual(site.acts().at(-1)?.input, {
+    tab: "k1",
+    action: { type: "visual_click", screenshot: "shot-1", x: 120, y: 40 },
+  });
+});
+
+test("a run that stops without reporting is reminded once, then ends blocked", async () => {
+  const site = shop();
+  const { model, prompts } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ text: "The kettle costs 24 EUR." }),
+    () => ({ text: "Still 24 EUR." }),
+  ]);
+  const result = await agent({ model, browser: site.capability }).run().result;
+  assert.match(prompts[2]!, /You stopped without calling report/u);
+  assert.equal(result.status, "blocked");
+  assert.equal(result.failure, "no-report");
+  assert.equal(result.findings, "Still 24 EUR.");
+});
+
+test("a run that uses its turns ends blocked at the step limit", async () => {
+  const site = shop();
+  const { model } = scripted([() => ({ calls: [open] }), () => ({ calls: [call("page_read")] })]);
+  const result = await agent({ model, browser: site.capability, maxSteps: 2 }).run().result;
+  assert.equal(result.failure, "step-limit");
+  assert.equal(result.steps, 2);
+});
+
+test("a stopped agent resumes in the same tab with its history and the caller's message", async () => {
+  const site = shop();
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const { model, prompts } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_read")] }),
+    ({ prompt }) => {
+      assert.match(prompt, /The owner says: look at the detail page/u);
+      return { calls: [call("page_click", { ref: "k1:e1" })] };
+    },
+    () => ({ calls: [report("24 EUR", ["k1:e2"])] }),
+  ]);
+  const browser: BrowserCapability = {
+    async execute(name, input, signal) {
+      // The second turn's read waits until the run is stopped.
+      if (name === "browser_observe" && prompts.length === 2) {
+        release();
+        await new Promise((_, reject) =>
+          signal?.addEventListener("abort", () => reject(signal.reason), { once: true }),
+        );
+      }
+      return site.capability.execute(name, input, signal);
+    },
+  };
+  const subject = agent({ model, browser });
+  const first = subject.run();
+  await held;
+  first.stop("The owner paused the task.");
+  const stopped = await first.result;
+  assert.equal(stopped.status, "stopped");
+  assert.equal(stopped.tab, "k1");
+  const resumed = await subject.run({ message: "The owner says: look at the detail page." }).result;
+  assert.equal(resumed.status, "done");
+  assert.equal(site.calls.filter((entry) => entry.name === "browser_open").length, 1);
+});

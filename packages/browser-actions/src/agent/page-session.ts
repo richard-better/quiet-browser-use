@@ -1,0 +1,671 @@
+/**
+ * The agent's page: the tab it holds, opened on first use, the pages it has read, and the checks
+ * its steps and its report go through. Moved from Quiet's runtime (`PageSession` in
+ * `features/browser/page-tools.ts`) with its rules unchanged; what the runtime supplied (approval,
+ * the owner's rules, the checks' model, tracing) comes in as `PageSessionHooks`.
+ */
+import {
+  ariaElements,
+  parseAriaLine,
+  refOfMark,
+  type AriaElement,
+  type BrowserCapability,
+} from "@quietlabs/browser-contract";
+import type { ActResult, BrowserAction, Screenshot, Snapshot } from "../actions";
+import { openCapabilitySession } from "../capability-session";
+import { describeBrowserAction, keepsNothing, mayCommit, renderActResult, squeeze } from "../page";
+import { answerValues, type FinishVerdict, type PageChecks } from "../page-checks";
+import { appliesState, skipFinishCheck } from "./finish-skip";
+
+/** At or above this, a check judges an action one the site keeps. */
+export const CONSEQUENTIAL = 0.5;
+
+/** Who the agent works for: `public` holds nothing of the owner's, `owner` may act for them. */
+export type BrowserAgentAccess = "public" | "owner";
+
+/** A step a check judged one the site would keep, as the owner is asked to approve it. */
+export type KeptStep = {
+  /** Unique within the agent: the tool call and the step's number. */
+  id: string;
+  url: string;
+  title: string;
+  /** The step in words, such as `click button "Place order"`. */
+  action: string;
+  /** The element it acts on, from the page the agent last read. */
+  control?: AriaElement;
+  /** The start of the page it acts on. */
+  pageText: string;
+};
+
+/** A page about to open by URL: a navigate, a back, a followed link, or the start page. */
+export type PageOpen = { url: string; action: string; start: boolean };
+
+/** What a hook's approval returns: called once the approved step has run, if it needs to know. */
+export type Approved = void | { finish(): void };
+
+/** Attributes a span carries, as OpenTelemetry takes them. */
+export type TraceAttributes = Record<string, string | number | boolean>;
+
+/** The smallest tracer the agent needs; an OpenTelemetry tracer fits behind it. */
+export type BrowserAgentTracer = {
+  start(
+    name: string,
+    attributes: TraceAttributes,
+  ): { attributes(values: TraceAttributes): void; end(status: "ok" | "error" | "cancelled"): void };
+};
+
+export type PageSessionHooks = {
+  /** Read per check, so a caller can switch the checks' model between steps. */
+  checks(): PageChecks;
+  tracer?: BrowserAgentTracer;
+  /**
+   * Owner access: approves a step judged one the site keeps, or throws to refuse it; the error's
+   * message is what the model reads.
+   */
+  approveStep?(step: KeptStep, signal: AbortSignal): Promise<Approved>;
+  /**
+   * The owner's rules before a page opens by URL; throws when a rule stops it. A page it refuses
+   * stays refused for the agent's life. `start` marks the start page.
+   */
+  checkOpen?(open: PageOpen, signal: AbortSignal): Promise<Approved>;
+};
+
+/** The task the session's checks hold the agent to. */
+export type PageSessionTask = {
+  task: string;
+  /** The task as it was delegated, when `task` narrows a request of the owner's. */
+  assigned?: string;
+  /** The owner's own request, which limits the answer and adds no work. */
+  ownerRequest?: string;
+  access: BrowserAgentAccess;
+  /** Where to begin: a tab to carry on in, or a page to open. */
+  start?: { tab: string } | { url: string };
+};
+
+/** A report on its way to the caller. */
+export type Report = {
+  status: "done" | "blocked" | "needs_decision" | "needs_owner";
+  answer: string;
+  /** Quotes, or `[ref=...]` marks the session resolves to the observed lines. */
+  evidence?: string[];
+  tab?: string;
+  url?: string;
+};
+
+type Session = Awaited<ReturnType<typeof openCapabilitySession>>;
+
+/** How many of an answer's values the finish check looks up elsewhere on the page. */
+const ANSWER_MATCH_QUERIES = 6;
+/** How long the finish check waits in all for the page to show the answer's values. */
+const ANSWER_MATCH_DEADLINE_MS = 5_000;
+/** The page lines kept for each value looked up. */
+const ANSWER_MATCH_CHARACTERS = 1_500;
+/** How many lines of earlier pages the finish check gets for values the agent did not quote. */
+const READ_LINE_LIMIT = 16;
+/** The characters kept of each such line, with the line it sits under. */
+const READ_LINE_CHARACTERS = 400;
+
+/**
+ * The page a step opens, when it opens one: a navigate's URL, the page before for a back, or
+ * the page a link sits on for a click on a link (its target is only known once it opens).
+ */
+function openedUrl(
+  action: BrowserAction,
+  element: { role: string; name: string } | undefined,
+  read: readonly { url: string }[],
+): { url: string; action: string } | undefined {
+  if (action.type === "navigate") return { url: action.url, action: `open ${action.url}` };
+  if (action.type === "back") {
+    const current = read.at(-1)?.url;
+    const previous = read.findLast((page) => page.url !== current)?.url ?? "the previous page";
+    return { url: previous, action: `go back to ${previous}` };
+  }
+  if (action.type === "click" && element?.role === "link") {
+    const from = read.at(-1)?.url ?? "the current page";
+    return {
+      url: `${from}#link:${element.name}`,
+      action: `follow the link "${element.name}" on ${from}`,
+    };
+  }
+  return undefined;
+}
+
+/** Calls an approval hook, and keeps what it returns to call once the step has run. */
+async function approved(approval: Promise<Approved>) {
+  return (await approval) ?? undefined;
+}
+
+export class PageSession {
+  private session?: Promise<Session>;
+  /** Every page this agent read, newest last, to check quoted evidence against. */
+  private readonly read: { url: string; text: string; raw: string; shown?: string }[] = [];
+  /** What it did, one line a step, for the finish check. */
+  private readonly steps: string[] = [];
+  private finishChecks = 0;
+  /** Whether a report was already sent back for quotes no page it read shows. */
+  private quotesSentBack = false;
+  /** Whether any step may have set a filter, sort or choice, which only the finish check verifies. */
+  private applied = false;
+  private latest?: Snapshot;
+  /** The page it read last, in the browser or extracted, which the finish check reads. */
+  private current?: Snapshot;
+  private selections?: string;
+  /** Pages the owner's rules stopped this agent from opening, and why; they stay stopped. */
+  private readonly refused = new Map<string, string>();
+
+  constructor(
+    private readonly browser: BrowserCapability,
+    private readonly context: PageSessionTask,
+    private readonly hooks: PageSessionHooks,
+  ) {}
+
+  private get public() {
+    return this.context.access === "public";
+  }
+
+  private async check<T>(
+    stage: "action" | "finish",
+    checks: PageChecks,
+    signal: AbortSignal,
+    run: () => Promise<T>,
+    reason?: string,
+    outcome?: (result: T) => TraceAttributes,
+  ) {
+    const separator = checks.model.indexOf("/");
+    const span = this.hooks.tracer?.start("browser.check", {
+      stage,
+      "browser.check.run_reason": reason ?? "",
+      "gen_ai.provider.name": checks.model.slice(0, Math.max(separator, 0)),
+      "gen_ai.request.model": checks.model.slice(separator + 1),
+    });
+    try {
+      const result = await run();
+      if (outcome) span?.attributes(outcome(result));
+      span?.end(signal.aborted ? "cancelled" : "ok");
+      return result;
+    } catch (error) {
+      span?.end(signal.aborted ? "cancelled" : "error");
+      throw error;
+    }
+  }
+
+  /** The tab it holds, or where it was asked to start; `url` opens a tab when neither. */
+  open(signal: AbortSignal, url?: string) {
+    if (!this.session) {
+      const start = this.context.start;
+      const tab = start && "tab" in start ? start.tab : undefined;
+      const startUrl = url ?? (start && "url" in start ? start.url : undefined);
+      if (!tab && !startUrl)
+        throw new Error("No page is open yet: start with page_navigate and the URL to open.");
+      this.session = (async () => {
+        const checked = tab
+          ? undefined
+          : await this.checkOpen(
+              { url: startUrl!, action: `open ${startUrl}`, start: url === undefined },
+              signal,
+            );
+        try {
+          const session = await openCapabilitySession({
+            capability: this.browser,
+            start: tab ? { tab } : { url: startUrl! },
+            identity: "temporary",
+            signal,
+          });
+          const page = session.latest();
+          if (page) this.saw(page);
+          return session;
+        } finally {
+          checked?.finish();
+        }
+      })();
+      this.session.catch(() => (this.session = undefined));
+    }
+    return this.session;
+  }
+
+  /**
+   * The owner's rule check before a page opens by URL. A refusal or hand-off stays with the
+   * agent: that page is never opened later, even through a page_read.
+   */
+  private async checkOpen(open: PageOpen, signal: AbortSignal) {
+    const refused = this.refused.get(open.url);
+    if (refused) throw new Error(refused);
+    if (!this.hooks.checkOpen) return undefined;
+    try {
+      return await approved(this.hooks.checkOpen(open, signal));
+    } catch (error) {
+      if (!signal.aborted)
+        this.refused.set(open.url, error instanceof Error ? error.message : String(error));
+      throw error;
+    }
+  }
+
+  /** The page it starts on, for the first prompt, or undefined when there is none yet. */
+  async opening(signal: AbortSignal) {
+    if (!this.context.start) return undefined;
+    try {
+      const session = await this.open(signal);
+      const page = session.latest() ?? (await session.snapshot());
+      return `The browser is open:\n${renderActResult({ ok: true, snapshot: page })}`;
+    } catch (error) {
+      return `The start page could not be opened: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+
+  private saw(page: Snapshot) {
+    if (this.latest && this.latest.url !== page.url) {
+      const fields = ariaElements(this.latest.full)
+        .filter(
+          (element) =>
+            ["textbox", "searchbox", "combobox", "spinbutton", "slider"].includes(element.role) &&
+            element.value,
+        )
+        .slice(0, 20)
+        .map(
+          (element) =>
+            `- ${element.role} ${JSON.stringify(element.name.slice(0, 160))} [ref=${element.ref}]: ${JSON.stringify(element.value!.slice(0, 280))}`,
+        );
+      if (fields.length)
+        this.selections = `Historical form selections from ${this.latest.url} (evidence refs only, not current action targets):\n${fields.join("\n")}`;
+    }
+    this.latest = page;
+    this.current = page;
+    this.read.push({ url: page.url, text: squeeze(page.full), raw: page.full });
+  }
+
+  /** A page read outside the browser, such as with a web_extract tool, which evidence may quote. */
+  extracted(url: string, content: string) {
+    this.current = { url, title: "", tabs: [], text: content, full: content };
+    this.read.push({ url, text: squeeze(content), raw: content });
+    this.steps.push(`extract ${url}`.slice(0, 160));
+  }
+
+  /** Keep selected inputs available when old page snapshots leave the model's context. */
+  render(result: ActResult) {
+    return [this.selections, renderActResult(result)].filter(Boolean).join("\n\n");
+  }
+
+  /** The tab it holds and the page it last read, once a tab is open. */
+  async binding() {
+    const session = this.session ? await this.session.catch(() => undefined) : undefined;
+    return session ? { tab: session.tab(), url: this.latest?.url } : undefined;
+  }
+
+  /** Runs one action, checking first whether the site keeps it and stopping it if so. */
+  async perform(stepId: string, action: BrowserAction, signal: AbortSignal): Promise<ActResult> {
+    const start = this.context.start;
+    // Navigating before any tab is open opens one at that page, which is the whole step.
+    const opens = !this.session && action.type === "navigate" && !(start && "tab" in start);
+    const session = await this.open(signal, action.type === "navigate" ? action.url : undefined);
+    if (action.type === "handoff" && !this.latest)
+      throw new Error(
+        "Read the page first with page_read: the owner is told what it shows, so you must have seen it.",
+      );
+    let pending: { finish(): void } | undefined;
+    const page = this.latest;
+    const target =
+      page && "ref" in action && action.ref
+        ? ariaElements(page.text).find((candidate) => candidate.ref === action.ref)
+        : undefined;
+    // Opening a page by URL, going back, or following a link opens a page, so the owner's rules
+    // are checked. A link click is still a click: when the page check finds the site would keep
+    // it, its one approval is the full review, which reads those rules too.
+    const opening = !opens && openedUrl(action, target, this.read);
+    // A page the owner's rules refused stays refused, whichever approval the step would get.
+    const refused = opening && this.refused.get(opening.url);
+    if (refused) throw new Error(refused);
+    if (page && mayCommit(action)) {
+      const label = describeBrowserAction(action, target, page.dialog);
+      const checks = this.hooks.checks();
+      // A public agent holds nothing of the owner's, so a step that plainly keeps nothing needs
+      // no check there.
+      let likely = 1;
+      if (this.public && keepsNothing(action, target)) likely = 0;
+      else
+        likely = await this.check("action", checks, signal, () =>
+          checks.commit({ goal: this.context.task, action: label, page, signal }),
+        ).catch(() => 1);
+      if (likely >= CONSEQUENTIAL) {
+        if (this.public || !this.hooks.approveStep)
+          throw new Error(
+            `Refused: "${label}" looks like a step the site would keep, and this agent works ` +
+              "only with public information, so it cannot take such steps. Call report " +
+              `with needs_owner or needs_decision, saying what the step is and that it is in tab ${session.tab()}; ` +
+              "whoever started you takes it from there.",
+          );
+        pending = await approved(
+          this.hooks.approveStep(
+            {
+              id: stepId,
+              url: page.url,
+              title: page.title,
+              action: label,
+              ...(target ? { control: target } : {}),
+              pageText: page.text.slice(0, 4_000),
+            },
+            signal,
+          ),
+        );
+      }
+    }
+    if (opening && !pending) pending = await this.checkOpen({ ...opening, start: false }, signal);
+    if (page && !this.applied) this.applied = appliesState(action, target?.role);
+    try {
+      const opened = opens ? session.latest() : undefined;
+      const result = opened ? { ok: true, snapshot: opened } : await session.act(action);
+      this.saw(result.snapshot);
+      this.steps.push(
+        `${action.type} ${JSON.stringify(action)} -> ${result.ok ? result.snapshot.url : `failed: ${result.message}`}`.slice(
+          0,
+          240,
+        ),
+      );
+      return result;
+    } finally {
+      pending?.finish();
+    }
+  }
+
+  async find(text: string, signal: AbortSignal) {
+    const session = await this.open(signal);
+    const found = await session.find(text);
+    // Search adds no-match messages and separators; only actual page blocks count as evidence.
+    if (found.url)
+      for (const block of found.text.split("\n---\n"))
+        if (/^\s*- /.test(block))
+          this.read.push({ url: found.url, text: squeeze(block), raw: block });
+    this.steps.push(`find ${JSON.stringify(text)}`.slice(0, 160));
+    return found.text;
+  }
+
+  async readPage(signal: AbortSignal, part?: number) {
+    const session = await this.open(signal);
+    const page = await session.snapshot(part);
+    this.saw(page);
+    return this.render({ ok: true, snapshot: page });
+  }
+
+  /** An image of the tab, which `click_at` points into, and the page it shows in words. */
+  async screenshot(signal: AbortSignal): Promise<{ image: Screenshot; page: string }> {
+    const session = await this.open(signal);
+    const image = await session.screenshot();
+    const page = session.latest();
+    this.steps.push("screenshot");
+    return {
+      image,
+      page: page
+        ? `Screenshot of ${page.title} <${page.url}>, ${image.width}x${image.height} CSS pixels.`
+        : `Screenshot, ${image.width}x${image.height} CSS pixels.`,
+    };
+  }
+
+  /** A model can cite an observed ref instead of regenerating its page text. */
+  private evidence(line: string) {
+    const ref = refOfMark(line);
+    if (!ref) {
+      const quote = squeeze(line);
+      // A model joins neighbouring elements, respaces them and elides between them with "...":
+      // each piece must still be text the same page shows, in its own words.
+      const pieces = quote.split(QUOTE_ELISION).map(shownKey).filter(Boolean);
+      const source = quote
+        ? (this.read.findLast((page) => page.text.includes(quote)) ??
+          this.read.findLast((page) => {
+            page.shown ??= shownKey(shownText(page.raw));
+            return pieces.length > 0 && pieces.every((piece) => page.shown!.includes(piece));
+          }))
+        : undefined;
+      return source ? { url: source.url, quote } : undefined;
+    }
+    for (const page of this.read.toReversed()) {
+      const lines = page.raw.split("\n");
+      const at = lines.findIndex((raw) => parseAriaLine(raw)?.attrs.includes(`ref=${ref}`));
+      if (at < 0) continue;
+      const indent = lines[at]!.search(/\S/);
+      let end = at + 1;
+      while (end < lines.length && (!lines[end]!.trim() || lines[end]!.search(/\S/) > indent))
+        end++;
+      const quote = squeeze(lines.slice(at, end).join("\n"));
+      // Reports bound each evidence item; cite a row or field instead of a whole page.
+      return `${quote} (${page.url})`.length <= 2_000 ? { url: page.url, quote } : undefined;
+    }
+    return undefined;
+  }
+
+  /**
+   * Lines of the pages this agent read that show the answer's values which neither the part of
+   * the current page it last read nor its quoted evidence shows, each under the line it belongs
+   * to, so a check sees what it read on an earlier page but did not quote.
+   */
+  private readLines(values: string[]) {
+    const lines: { url: string; quote: string }[] = [];
+    for (const value of values) {
+      if (lines.length >= READ_LINE_LIMIT) break;
+      const wanted = value.toLowerCase();
+      for (const page of this.read.toReversed()) {
+        const raw = page.raw.split("\n");
+        const at = raw.findIndex((line) => line.toLowerCase().includes(wanted));
+        if (at < 0) continue;
+        const indent = raw[at]!.search(/\S/);
+        const parent = raw
+          .slice(0, at)
+          .findLast((line) => line.trim() && line.search(/\S/) < indent);
+        const quote = squeeze([parent, raw[at]].filter(Boolean).join("\n")).slice(
+          0,
+          READ_LINE_CHARACTERS,
+        );
+        if (!lines.some((line) => line.url === page.url && line.quote === quote))
+          lines.push({ url: page.url, quote });
+        break;
+      }
+    }
+    return lines;
+  }
+
+  /**
+   * Where the rest of the current page shows `values`, which the part the agent last read does
+   * not, found as `page_find` finds them, so a check sees a result further down a list.
+   */
+  private async answerMatches(values: string[], page: Snapshot, signal: AbortSignal) {
+    const session = this.session ? await this.session.catch(() => undefined) : undefined;
+    if (!session) return [];
+    const queries = values.slice(0, ANSWER_MATCH_QUERIES);
+    const matches: { query: string; text: string }[] = [];
+    const deadline = Date.now() + ANSWER_MATCH_DEADLINE_MS;
+    for (const query of queries) {
+      signal.throwIfAborted();
+      const left = deadline - Date.now();
+      if (left <= 0) break;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const found = await Promise.race([
+        session.find(query),
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), left);
+        }),
+      ])
+        .catch(() => undefined)
+        .finally(() => clearTimeout(timer));
+      // A page that cannot be searched now will not answer the next value either, and every
+      // attempt costs the page's whole ready wait; the check goes on with what it has.
+      if (!found) break;
+      // Search reports no match in words, not page lines; only page lines count.
+      if (found.url !== page.url || !/^\s*- /u.test(found.text)) continue;
+      matches.push({ query, text: found.text.slice(0, ANSWER_MATCH_CHARACTERS) });
+    }
+    return matches;
+  }
+
+  /** The quoted lines of `evidence` that no page this agent read shows; refs are not quotes. */
+  unshownQuotes(evidence: readonly string[]) {
+    return evidence.filter(
+      (line) => !/^\[ref=[^\]]+\]$/u.test(line.trim()) && !this.evidence(line),
+    );
+  }
+
+  /**
+   * A report on its way to the caller. Its evidence keeps only lines the pages this agent read
+   * really show, with the page each came from. A `done` must pass a completion check; one retry
+   * is allowed before the findings reach the caller as `blocked`, labelled as supported but
+   * unfinished when the pages support them, and as unverified otherwise. It carries the tab the
+   * agent left off in. `final`: the agent has used its turns, so the report is never sent back.
+   */
+  async checkReport(
+    report: Report,
+    signal: AbortSignal,
+    final = false,
+  ): Promise<{ report: Report } | { retry: string }> {
+    const quoted = (report.evidence ?? []).flatMap((line) => {
+      const evidence = this.evidence(line);
+      return evidence ? [evidence] : [];
+    });
+    const checks = this.hooks.checks();
+    let unverified = false;
+    // The pages support the findings, but the task is not finished.
+    let partial = false;
+    let missing: string | undefined;
+    // Quotes no page shows were retyped or invented; say which, once, before any check runs.
+    const unshown = this.unshownQuotes(report.evidence ?? []);
+    if (report.status === "done" && unshown.length && !final && !this.quotesSentBack) {
+      this.quotesSentBack = true;
+      return {
+        retry:
+          `Not reported yet: no page you read shows these quoted lines: ` +
+          `${unshown.map((line) => JSON.stringify(line.slice(0, 200))).join("; ")}. ` +
+          "Cite the refs of the browser page lines that show what you claim in evidenceRefs, copy " +
+          "the lines exactly from a page you extracted, or drop what no page showed; then report " +
+          "again.",
+      };
+    }
+    if (report.status === "done") {
+      const page = this.current;
+      let met: boolean | undefined;
+      let verdict: FinishVerdict | undefined;
+      const decision =
+        page && this.finishChecks < 2
+          ? skipFinishCheck({
+              task: this.context.task,
+              answer: report.answer,
+              reported: report.evidence?.length ?? 0,
+              verified: quoted.map(({ quote }) => quote),
+              pageText: squeeze(page.full),
+              applied: this.applied,
+              checksRun: this.finishChecks,
+            })
+          : undefined;
+      if (page && decision?.skip) {
+        // The code established what the check verifies; record the skip so traces show its rate.
+        this.hooks.tracer
+          ?.start("browser.check", { stage: "finish", "browser.check.outcome": "skipped" })
+          .end("ok");
+        met = true;
+      } else if (page && this.finishChecks < 2) {
+        this.finishChecks++;
+        const shown = `${squeeze(page.full)}\n${quoted.map(({ quote }) => quote).join("\n")}`;
+        const unshownValues = answerValues(report.answer).filter(
+          (value) => !shown.toLowerCase().includes(value.toLowerCase()),
+        );
+        const read = this.readLines(unshownValues);
+        const readText = read.map(({ quote }) => quote.toLowerCase()).join("\n");
+        // Only the browser page can be searched further; an extracted one was read whole.
+        const matches =
+          page === this.latest
+            ? await this.answerMatches(
+                unshownValues.filter((value) => !readText.includes(value.toLowerCase())),
+                page,
+                signal,
+              )
+            : [];
+        verdict = await this.check(
+          "finish",
+          checks,
+          signal,
+          () =>
+            checks.finish({
+              goal: this.context.assigned ?? this.context.task,
+              constraints: this.context.assigned ? this.context.ownerRequest : undefined,
+              answer: report.answer,
+              page,
+              matches,
+              evidence: [...quoted, ...read],
+              history: this.steps,
+              signal,
+            }),
+          decision && !decision.skip ? decision.reason : undefined,
+          (found) => {
+            const attributes: TraceAttributes = {
+              "browser.check.supported": found.supported,
+              "browser.check.complete": found.complete,
+            };
+            if (found.missing) attributes["browser.check.missing"] = found.missing;
+            return attributes;
+          },
+        ).catch(() => undefined);
+        signal.throwIfAborted();
+        met = verdict ? verdict.supported && verdict.complete : undefined;
+        missing = verdict?.missing;
+      }
+      if (verdict && !met && !final && this.finishChecks < 2)
+        return { retry: finishRetry(verdict) };
+      unverified = met !== true;
+      partial = verdict?.supported === true && !verdict.complete;
+    }
+    const session = this.session ? await this.session.catch(() => undefined) : undefined;
+    const checked: Report = { ...report };
+    if (unverified) {
+      checked.status = "blocked";
+      const because = missing ? ` (missing: ${missing})` : "";
+      checked.answer = partial
+        ? `The task is not finished${because}. A check found the following findings supported ` +
+          `by the pages read; treat them as a partial answer:\n\n${report.answer}`
+        : `Completion could not be verified${because}. Treat the following as partial, ` +
+          `unverified findings, not a completed answer:\n\n${report.answer}`;
+    }
+    if (report.evidence) checked.evidence = quoted.map(({ url, quote }) => `${quote} (${url})`);
+    if (session) {
+      checked.tab = session.tab();
+      if (this.latest) checked.url = this.latest.url;
+    }
+    return { report: checked };
+  }
+}
+
+/**
+ * What the agent hears when its report is sent back: which claim the pages do not support, or,
+ * when they support every claim, that the task is not finished, with the way out when it cannot be.
+ */
+function finishRetry({ supported, missing }: FinishVerdict) {
+  const prefix = "Not reported yet: a check of the current page and your quoted evidence";
+  if (!supported)
+    return missing
+      ? `${prefix} found this missing or unsupported: ${missing} Fix that on the page, or quote ` +
+          `where a page you read shows it; then report again.`
+      : `${prefix} found a claim the pages do not support. Make sure every requested filter, ` +
+          "sort or choice is applied and every figure in your answer is on this page or quoted " +
+          "from a page you read. If something is missing, keep going; then report again.";
+  return (
+    `${prefix} supports your findings, but found the task not finished` +
+    `${missing ? `: ${missing}` : "."} Do what the task still asks for, then report again. If ` +
+    "you cannot, report blocked with what you found and what stopped you."
+  );
+}
+
+/** Where a quote leaves out text between two pieces it takes from a page. */
+const QUOTE_ELISION = /\s*(?:\.{3}|…)\s*|\s+\/\s+/u;
+
+/** What a page shows, element by element: the names and values of its snapshot lines. */
+function shownText(raw: string) {
+  return raw
+    .split("\n")
+    .map((line) => {
+      const element = parseAriaLine(line);
+      return element ? [element.name, element.value].filter(Boolean).join(" ") : line;
+    })
+    .join(" ");
+}
+
+/** Text as letters and digits alone, so spacing and punctuation do not decide a match. */
+function shownKey(text: string) {
+  return text
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "");
+}
