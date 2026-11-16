@@ -9,6 +9,8 @@ export type RunRecord = {
   scenario: string;
   task: string;
   repetition: number;
+  /** When the arm started; batches before concurrent runs did not record it. */
+  startedAt?: string;
   /** Wall time from the arm's start to its result, browser start-up included. */
   milliseconds: number;
   final: string;

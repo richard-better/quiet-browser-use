@@ -53,9 +53,46 @@ test("without a cap it prints the plan and the estimate and runs nothing", async
   expect(run.batch).toBeUndefined();
 });
 
-// timeout-justified: 36 agent runs, each launching its own Chromium; about 75 s at a load average of 46.
-test("every arm completes every family and is graded", async () => {
-  const run = await bench("--max-spend-usd=5");
+/** The most runs whose arms were going on at the same moment. */
+function mostAtOnce(records: readonly RunRecord[]) {
+  const edges = records.flatMap((record) => {
+    const start = Date.parse(record.startedAt!);
+    return [
+      { at: start, change: 1 },
+      { at: start + record.milliseconds, change: -1 },
+    ];
+  });
+  let running = 0;
+  let most = 0;
+  for (const edge of edges.toSorted((a, b) => a.at - b.at || a.change - b.change))
+    most = Math.max(most, (running += edge.change));
+  return most;
+}
+
+const runRecords = async (batch: string) =>
+  await Promise.all(
+    (await readdir(join(batch, "runs")))
+      .filter((name) => existsSync(join(batch, "runs", name, "run.json")))
+      .map(
+        async (name) =>
+          JSON.parse(await readFile(join(batch, "runs", name, "run.json"), "utf8")) as RunRecord & {
+            directory: string;
+          },
+      ),
+  );
+
+/** Processes whose command line names one of `directories`: what a run left running. */
+function processesIn(directories: readonly string[]) {
+  const listing = Bun.spawnSync(["ps", "-axo", "pid=,command="], { stdout: "pipe" });
+  return listing.stdout
+    .toString()
+    .split("\n")
+    .filter((line) => directories.some((directory) => line.includes(directory)));
+}
+
+// timeout-justified: 36 agent runs, four at a time, each launching its own Chromium.
+test("every arm completes every family and is graded, four runs at a time", async () => {
+  const run = await bench("--max-spend-usd=5", "--concurrency=4");
   expect(run.stderr).not.toContain("Error");
   expect(run.code).toBe(0);
   const report = z
@@ -161,6 +198,15 @@ test("every arm completes every family and is graded", async () => {
     evidenceCorrect: true,
     outcome: "verified",
   });
+  // Runs went on at the same time, never more than four, each in a directory of its own that
+  // nothing outlived.
+  const records = await runRecords(run.batch!);
+  expect(records).toHaveLength(36);
+  expect(mostAtOnce(records)).toBeGreaterThan(1);
+  expect(mostAtOnce(records)).toBeLessThanOrEqual(4);
+  expect(new Set(records.map((record) => record.directory)).size).toBe(36);
+  expect(processesIn(records.map((record) => record.directory))).toEqual([]);
+  expect(run.stderr).toContain("Up to 4 runs at a time");
 }, 600_000);
 
 test("a cap the first call could cross stops the batch before anything is spent", async () => {
@@ -177,6 +223,23 @@ test("a cap the first call could cross stops the batch before anything is spent"
   expect(record).toMatchObject({ failure: "spend-cap", model: { calls: 1, usd: 0 } });
   expect(run.stdout).toContain("1 of 36 planned runs; stopped by the spend cap, 35 not run.");
 }, 60_000);
+
+test("four runs at a time stop at a cap their first calls could cross, spending nothing", async () => {
+  const run = await bench("--max-spend-usd=1", "--concurrency=4");
+  expect(run.code).toBe(3);
+  const records = await runRecords(run.batch!);
+  // Every run that started before the first refusal was refused too, and none started after.
+  expect(records.length).toBeGreaterThanOrEqual(1);
+  expect(records.length).toBeLessThanOrEqual(4);
+  for (const record of records)
+    expect(record).toMatchObject({ failure: "spend-cap", model: { usd: 0 } });
+  const ledger = await lines(join(run.batch!, "ledger.jsonl"));
+  expect(ledger.map((entry) => entry.outcome)).toEqual(records.map(() => "refused-cap"));
+  expect(ledger.every((entry) => entry.usd === 0 && entry.totalUsd === 0)).toBe(true);
+  expect(run.stdout).toContain(
+    `${records.length} of 36 planned runs; stopped by the spend cap, ${36 - records.length} not run.`,
+  );
+}, 120_000);
 
 /** Waits for `found` to return something, checking every 100 ms for at most `ms`. */
 async function until<T>(found: () => Promise<T | undefined>, ms: number, what: string) {
@@ -269,6 +332,106 @@ for (const signal of ["SIGTERM", "SIGINT"] as const)
     }
   }, 240_000);
 
+// timeout-justified: up to four agent runs at once, each launching Chromium, before the stop.
+test("SIGTERM at four runs at a time stops every run in progress and starts no other", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "bench-stop-"));
+  const ledger = join(directory, "ledger.md");
+  await writeFile(
+    ledger,
+    "| When (UTC) | Batch | Runs | Spend | Running total |\n| --- | --- | --- | --- | --- |\n",
+  );
+  const child = Bun.spawn(
+    [
+      "bun",
+      "--no-env-file",
+      "evals/src/bench.ts",
+      "--upstream=fake",
+      "--reps=1",
+      "--scenarios=invoice-table,shadow-form,recipe,dialog",
+      "--concurrency=4",
+      "--max-spend-usd=5",
+      `--ledger=${ledger}`,
+    ],
+    {
+      cwd: ROOT,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { PATH: process.env.PATH, HOME: process.env.HOME },
+    },
+  );
+  let stderr = "";
+  const decoder = new TextDecoder();
+  const reading = (async () => {
+    for await (const chunk of child.stderr) stderr += decoder.decode(chunk);
+  })();
+  const stdout = new Response(child.stdout).text();
+  try {
+    const batch = join(
+      ROOT,
+      await until(
+        async () => /Writing the batch to (\S+)\./.exec(stderr)?.[1],
+        60_000,
+        "the batch directory",
+      ),
+    );
+    // Two runs are under way once each has sent a model request.
+    await until(
+      async () => {
+        const names = await readdir(join(batch, "runs")).catch(() => []);
+        const asking = await Promise.all(
+          names.map(async (name) =>
+            (await readdir(join(batch, "runs", name, "model")).catch(() => [])).some((file) =>
+              file.endsWith("-request.json"),
+            ),
+          ),
+        );
+        return asking.filter(Boolean).length >= 2 || undefined;
+      },
+      120_000,
+      "two runs' model requests",
+    );
+    child.kill("SIGTERM");
+    const code = await child.exited;
+    await reading;
+    expect(code).toBe(143);
+    const names = await readdir(join(batch, "runs"));
+    const interrupted = names.filter((name) =>
+      existsSync(join(batch, "runs", name, "interrupted.json")),
+    );
+    const finished = names.filter((name) => existsSync(join(batch, "runs", name, "run.json")));
+    // Every run that started either finished or was stopped and left out; none started after.
+    expect(interrupted.length).toBeGreaterThanOrEqual(1);
+    expect([...interrupted, ...finished].toSorted()).toEqual(names.toSorted());
+    expect(interrupted.filter((name) => finished.includes(name))).toEqual([]);
+    for (const name of interrupted)
+      expect(stderr).toContain(`${name}: interrupted by SIGTERM, left out of the report.`);
+    const report = JSON.parse(await readFile(join(batch, "report.json"), "utf8"));
+    expect(report).toMatchObject({ stoppedBecause: "SIGTERM", notRun: 12 - finished.length });
+    expect(await stdout).toContain(
+      `${finished.length} of 12 planned runs; stopped by SIGTERM, ${12 - finished.length} not run.`,
+    );
+    expect((await readFile(ledger, "utf8")).trim().split("\n").at(-1)).toContain(
+      `(stopped by SIGTERM, ${12 - finished.length} not run) | ${finished.length} |`,
+    );
+    // Nothing a stopped run started outlives it.
+    const directories = await Promise.all(
+      names.map(
+        async (name) =>
+          JSON.parse(
+            await readFile(
+              join(batch, "runs", name, finished.includes(name) ? "run.json" : "interrupted.json"),
+              "utf8",
+            ),
+          ).directory as string,
+      ),
+    );
+    expect(processesIn(directories)).toEqual([]);
+  } finally {
+    if (child.exitCode === null) child.kill("SIGKILL");
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 240_000);
+
 /**
  * A stand-in for two live Online-Mind2Web tasks on loopback: a shop that lets everyone in, with a
  * link that opens a popup, and a site behind a Cloudflare-style wall. The dataset copy and the selection are written for it, so
@@ -351,11 +514,12 @@ test("the Online-Mind2Web suite prints its estimate, judge calls included, and r
   }
 });
 
-// timeout-justified: 6 agent runs and their preflights, each launching its own Chromium.
+// timeout-justified: 6 agent runs, four at a time, and their preflights, each launching Chromium.
 test("every arm runs a live task, WebJudge grades it on the harness's screenshots, and a walled task is left out", async () => {
   const fixture = await onlineFixture();
   try {
-    const run = await bench(...fixture.args, "--max-spend-usd=5");
+    // Four at a time, so each run's looks must come from its own browser among the others'.
+    const run = await bench(...fixture.args, "--max-spend-usd=5", "--concurrency=4");
     expect(run.stderr).not.toContain("Error");
     expect(run.code).toBe(0);
     const report = JSON.parse(await readFile(join(run.batch!, "report.json"), "utf8"));
@@ -411,7 +575,8 @@ test("every arm runs a live task, WebJudge grades it on the harness's screenshot
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line));
-    expect(preflights).toEqual([
+    // One preflight per task, shared by the arms that started together.
+    expect(preflights.toSorted((a, b) => a.task.localeCompare(b.task))).toEqual([
       expect.objectContaining({ task: "shop-task", reachable: true }),
       expect.objectContaining({ task: "wall-task", challenge: "HTTP 403" }),
     ]);

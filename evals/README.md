@@ -36,6 +36,8 @@ mise run bench -- --suite=online-mind2web --reps=10  # prints the plan and estim
 | `--max-spend-usd` | none                               | Without it the run prints its estimate and exits.               |
 | `--ledger`        | `evals/ledger.md` (Codex only)     | The spend ledger the batch appends its row to.                  |
 | `--part`          | the whole schedule                 | `k/n` runs the k-th of n parts (below).                         |
+| `--concurrency`   | `1`                                | Runs going on at once, started in the schedule's order (below). |
+| `--max-load`      | `30`                               | Each run waits to start while the 1-minute load is above this.  |
 | `--judge-model`   | `gpt-6-luna`                       | Online-Mind2Web: WebJudge's model, upstream's recommendation.   |
 | `--judge-effort`  | `medium`                           | Online-Mind2Web: WebJudge's reasoning effort.                   |
 | `--dataset`       | `.quiet/evaluations/datasets/...`  | Online-Mind2Web: the local copy of `Online_Mind2Web.json`.      |
@@ -62,11 +64,27 @@ Each invocation writes a batch under `.quiet/evaluations/benchmark/<timestamp>/`
 A run against the real backend also appends its spend to [`ledger.md`](ledger.md), the running
 total against the project's $500 budget.
 
-SIGTERM or SIGINT stops a batch without losing it: the run in progress is stopped at once (Quiet's
-loop is aborted, a competitor's process group is stopped by PID) and left out, with its trace and
-an `interrupted.json` note but no `run.json`; then the report and the ledger row are written for
-the runs done so far, and the runner exits with 143 or 130. A second signal exits at once without
-them.
+SIGTERM or SIGINT stops a batch without losing it: every run in progress is stopped at once
+(Quiet's loop is aborted, a competitor's process group is stopped by PID) and left out, with its
+trace and an `interrupted.json` note but no `run.json`, and no run starts after it; then the report
+and the ledger row are written for the runs done so far, and the runner exits with 143 or 130. A
+second signal exits at once without them.
+
+### Several runs at once
+
+A live run spends its time waiting on the site and the model, not on the CPU, so `--concurrency=N`
+runs up to N at once. Runs start in the schedule's order, so the arms stay interleaved and rotated
+as they are one at a time: the arms of one task run side by side rather than one after another.
+Everything a run uses is its own: its temporary directory, profile and home, its proxy token, its
+Chromium wrapper and launch log (`runs/<run>/chromium-launches.tsv`), so the observer looks only at
+its own browser, its Track-A fixture on a port of its own, and the leftover-process sweep of its own
+directory. One preflight per task and repetition is shared by the arms that start together. The
+spend cap stays exact: the proxy holds every call at its bound until it settles, so calls of
+parallel runs wait for each other rather than together crossing the cap (`proxy.test.ts`).
+
+Before starting each run the runner reads the 1-minute load average and waits while it is above
+`--max-load` (default 30), so a batch never piles onto a machine other agents share. At four runs
+at once a live batch adds about four browsers.
 
 ### Running a suite in parts
 

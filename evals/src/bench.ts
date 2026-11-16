@@ -35,7 +35,8 @@ import { quietArm } from "./arms/quiet";
 import { CODEX_BASE_URL, codexCredential, type CodexCredential } from "./codex/protocol";
 import { scriptedBrowserAgent } from "./fake-codex/policy";
 import { startFakeCodex } from "./fake-codex/server";
-import { parsePart, schedule, spendPlan } from "./plan";
+import { parsePart, schedule, spendPlan, type PlannedRun } from "./plan";
+import { runPool, waitForLoad } from "./pool";
 import { startProxy } from "./proxy/proxy";
 import type { RunRecord } from "./record";
 import { batchReport } from "./report";
@@ -91,6 +92,8 @@ const { values } = parseArgs({
     "judge-effort": { type: "string", default: "medium" },
     ledger: { type: "string" },
     part: { type: "string" },
+    concurrency: { type: "string", default: "1" },
+    "max-load": { type: "string", default: "30" },
     ...spendCapOption,
   },
   strict: true,
@@ -125,8 +128,12 @@ const options = z
     upstream: z.enum(["codex", "fake"]),
     "judge-model": z.string().min(1),
     "judge-effort": efforts,
+    concurrency: z.coerce.number().int().min(1).max(16),
+    "max-load": z.coerce.number().positive(),
   })
   .parse(values);
+const concurrency = options.concurrency;
+const maxLoad = options["max-load"];
 const judgeModel = options["judge-model"];
 /** A run's time limit: Track A's task's own, or the live suite's. */
 const maxSecondsOf = (scenario: string, repetition: number) =>
@@ -161,6 +168,7 @@ console.error(
       (run) =>
         `  ${String(run.index).padStart(3)}. repetition ${run.repetition}: ${run.scenario} / ${run.arm}`,
     ),
+    `${concurrency === 1 ? "One run at a time" : `Up to ${concurrency} runs at a time, started in this order`}; each waits to start while the 1-minute load average is above ${maxLoad}.`,
     `Each run: ${options.model} at ${options.effort} effort, at most ${maxSteps} model requests and ${maxSeconds} s; model via ${options.upstream === "fake" ? "the fake Codex backend (no paid calls)" : "the Codex backend"}.`,
     ...(suite === "online-mind2web"
       ? [
@@ -182,17 +190,18 @@ if (suite === "online-mind2web")
       .map((entry) => `${entry.calls} calls at ${entry.inputTokens}/${entry.outputTokens}`)
       .join(", ")} (input/output tokens).`,
   );
-let meter: SpendMeter | undefined;
+let spendSummary = () => "No model calls were made.";
 const paidRun = startPaidRun({
   name: `Browser benchmark (${runs.length} runs${options.upstream === "fake" ? ", fake Codex backend" : ""})`,
   plan,
   // The proxy meters every arm's calls, including those of processes this one starts.
   managed: {
     install: () => () => {},
-    summary: () => meter?.summary() ?? "No model calls were made.",
+    summary: () => spendSummary(),
   },
 });
-meter = new SpendMeter(paidRun.cap);
+const meter = new SpendMeter(paidRun.cap);
+spendSummary = () => meter.summary();
 
 for (const name of options.arms) await arms[name].check();
 const chromiumPath = chromium.executablePath();
@@ -236,9 +245,9 @@ const batch = join(
 await mkdir(join(batch, "runs"), { recursive: true, mode: 0o700 });
 console.error(`Writing the batch to ${batch.slice(ROOT.length)}.`);
 /**
- * SIGTERM or SIGINT stops the batch the way a harness error does: the run in progress is stopped
- * at once and left out, and the report and the ledger row are written for the runs done so far.
- * A second signal exits without them.
+ * SIGTERM or SIGINT stops the batch the way a harness error does: every run in progress is
+ * stopped at once and left out, no run starts after it, and the report and the ledger row are
+ * written for the runs done so far. A second signal exits without them.
  */
 const stopping = new AbortController();
 let stopSignal: NodeJS.Signals | undefined;
@@ -259,13 +268,6 @@ const proxy = await startProxy({
   onCapReached: (error) =>
     console.error(`${error.message} The proxy refused the call; no further runs start.`),
 });
-
-// Every arm launches the same pinned Chromium through this wrapper (`chromium.ts`); on the live
-// suite it also lets the observer find and look at each arm's browser.
-const wrapper = await writeChromiumWrapper(batch, chromiumPath, {
-  observe: suite === "online-mind2web",
-});
-const chromiumWrapper = wrapper.path;
 
 const git = (...args: string[]) => {
   try {
@@ -299,9 +301,12 @@ await writeFile(
       chromium: {
         path: chromiumPath,
         version: chromiumVersion,
-        launchedThrough: chromiumWrapper,
+        launchedThrough:
+          "a wrapper in each run's own directory that adds --use-mock-keychain (chromium.ts)",
         headless: !options.headed,
       },
+      concurrency,
+      maxLoad,
       capUsd: paidRun.cap,
       ...(suite === "track-a"
         ? {
@@ -324,165 +329,216 @@ await writeFile(
   { mode: 0o600 },
 );
 
-/** Each Online-Mind2Web task's start page, loaded once per repetition before its first arm. */
-const preflights = new Map<string, Preflight>();
+/**
+ * Each Online-Mind2Web task's start page, loaded once per repetition before its first arm: the
+ * arms of a task that start together share the one load.
+ */
+const preflights = new Map<string, Promise<Preflight>>();
 
 const records: RunRecord[] = [];
 let stoppedBecause: string | undefined;
-// A harness failure stops the batch, but the runs so far are still reported and their spend
-// still reaches the ledger.
-try {
-  for (const planned of runs) {
-    if (stopSignal) stoppedBecause = stopSignal;
-    if (proxy.capReached) stoppedBecause = "the spend cap";
-    if (proxy.upstreamAuthFailed) stoppedBecause = "the Codex backend refusing the access token";
-    if (stoppedBecause) break;
-    const run = `${String(planned.index).padStart(3, "0")}-${planned.scenario}-${planned.arm}-r${planned.repetition}`;
-    const traceDirectory = join(batch, "runs", run);
-    await mkdir(traceDirectory, { recursive: true, mode: 0o700 });
-    // Short, because browser-harness keeps a Unix socket under the agent's home (103 bytes at most).
-    const directory = await realpath(await mkdtemp("/tmp/quiet-bench-"));
-    const prepared = await prepare(planned.scenario, planned.repetition);
-    if (stopSignal) {
-      await prepared.close();
-      await rm(directory, { recursive: true, force: true });
-      stoppedBecause = stopSignal;
-      break;
-    }
-    const observer = wrapper.launchLog
-      ? new BrowserObserver(wrapper.launchLog, traceDirectory)
-      : undefined;
-    await observer?.start();
-    const scope = proxy.open(
-      { run, arm: planned.arm, scenario: planned.scenario, repetition: planned.repetition },
-      traceDirectory,
-      observer ? { beforeForward: (request) => observer.look(request) } : {},
-    );
-    const started = Date.now();
-    let result: ArmResult;
+/** Keeps the first reason the batch stopped; runs in progress finish, and none starts after it. */
+const stop = (reason: string) => {
+  stoppedBecause ??= reason;
+};
+const stopReason = () =>
+  stopSignal ??
+  (proxy.capReached
+    ? "the spend cap"
+    : proxy.upstreamAuthFailed
+      ? "the Codex backend refusing the access token"
+      : stoppedBecause);
+const runName = (planned: PlannedRun) =>
+  `${String(planned.index).padStart(3, "0")}-${planned.scenario}-${planned.arm}-r${planned.repetition}`;
+
+// Runs start in the schedule's order, at most `concurrency` at once, so arms stay interleaved
+// and rotated as they are one at a time. A harness failure in one run stops new starts, but the
+// runs so far are still reported and their spend still reaches the ledger.
+await runPool(
+  runs,
+  concurrency,
+  async (planned) => {
     try {
-      result = await arms[planned.arm].run({
-        task: prepared.text,
-        model: options.model,
-        reasoningEffort: options.effort,
-        maxSteps,
-        timeoutMs: maxSecondsOf(planned.scenario, planned.repetition) * 1000,
-        endpoint: {
-          responsesUrl: scope.responsesUrl,
-          codexBaseUrl: scope.codexBaseUrl,
-          token: scope.token,
-        },
-        chromium: { executablePath: chromiumWrapper, headless: !options.headed },
-        directory,
-        traceDirectory,
-        signal: stopping.signal,
-      });
+      await runOne(planned);
     } catch (error) {
-      result = {
-        final: "",
-        failure: "agent-crash",
-        error: error instanceof Error ? (error.stack ?? error.message) : String(error),
-      };
+      stop(`a harness error (${error instanceof Error ? error.message : String(error)})`);
+      console.error(`${runName(planned)}:`, error);
     }
-    const milliseconds = Date.now() - started;
-    const summary = scope.close();
-    const looks = (await observer?.stop()) ?? [];
-    const leftovers = stopLeftovers(directory);
-    await rm(directory, { recursive: true, force: true });
-    const failure = summary.refusedForCap ? "spend-cap" : result.failure;
-    // A run the stop cut short, in the arm or in its grading, is no result: it is left out.
-    const leaveOut = async (signal: NodeJS.Signals) => {
-      stoppedBecause = signal;
-      await writeFile(
-        join(traceDirectory, "interrupted.json"),
-        JSON.stringify(
-          { run, stoppedBy: signal, milliseconds, model: summary, leftovers },
-          null,
-          2,
-        ) + "\n",
-        { mode: 0o600 },
-      );
-      console.error(`${run}: interrupted by ${signal}, left out of the report.`);
-    };
-    if (stopSignal) {
-      await prepared.close();
-      await leaveOut(stopSignal);
-      break;
-    }
-    const graded = await prepared.grade({
-      run,
-      repetition: planned.repetition,
-      traceDirectory,
-      final: result.final,
-      milliseconds,
-      failure,
-      environment: summary.environment,
-      actions: summary.actions,
-      looks,
+  },
+  async (planned) => {
+    if (stopReason()) return false;
+    await waitForLoad({
+      maxLoad,
+      signal: stopping.signal,
+      onWait: (load) =>
+        console.error(
+          `The 1-minute load average is ${load.toFixed(1)}, above ${maxLoad}: ${runName(planned)} waits to start.`,
+        ),
     });
+    return !stopReason();
+  },
+);
+const reason = stopReason();
+if (reason) stop(reason);
+
+/** One run: its arm, then its grade, in a directory, browser, observer and proxy scope of its own. */
+async function runOne(planned: PlannedRun) {
+  const run = runName(planned);
+  const prepared = await prepare(planned.scenario, planned.repetition);
+  if (stopSignal) {
     await prepared.close();
-    if (stopSignal) {
-      await leaveOut(stopSignal);
-      break;
-    }
-    const grade = graded.grade;
-    const record: RunRecord = {
-      run,
-      arm: planned.arm,
-      scenario: planned.scenario,
-      task: prepared.task,
-      repetition: planned.repetition,
-      milliseconds,
-      final: result.final,
-      ...(failure ? { failure } : {}),
-      ...(result.status ? { status: result.status } : {}),
-      ...(result.error ? { error: result.error } : {}),
-      ...(result.steps !== undefined ? { steps: result.steps } : {}),
-      ...(result.warnings ? { warnings: result.warnings } : {}),
-      model: {
-        calls: summary.calls,
-        usd: summary.usd,
-        unmeteredCalls: summary.unmeteredCalls,
-        unmeteredUsd: summary.unmeteredUsd,
-        inputTokens: summary.inputTokens,
-        cachedInputTokens: summary.cachedInputTokens,
-        outputTokens: summary.outputTokens,
-        efforts: summary.efforts,
-        upstreamErrors: summary.upstreamErrors,
+    stop(stopSignal);
+    return;
+  }
+  // A run has a trace directory only once its arm starts, so each holds a result or a note.
+  const traceDirectory = join(batch, "runs", run);
+  await mkdir(traceDirectory, { recursive: true, mode: 0o700 });
+  // Short, because browser-harness keeps a Unix socket under the agent's home (103 bytes at most).
+  const directory = await realpath(await mkdtemp("/tmp/quiet-bench-"));
+  // Every arm launches the same pinned Chromium through its run's own wrapper (`chromium.ts`); on
+  // the live suite the wrapper logs the run's launches, so the observer looks at this run's
+  // browser and never another's.
+  await mkdir(join(directory, "bin"), { mode: 0o700 });
+  const wrapper = await writeChromiumWrapper(
+    join(directory, "bin"),
+    chromiumPath,
+    suite === "online-mind2web" ? { launchLog: join(traceDirectory, "chromium-launches.tsv") } : {},
+  );
+  const observer = wrapper.launchLog
+    ? new BrowserObserver(wrapper.launchLog, traceDirectory)
+    : undefined;
+  await observer?.start();
+  const scope = proxy.open(
+    { run, arm: planned.arm, scenario: planned.scenario, repetition: planned.repetition },
+    traceDirectory,
+    observer ? { beforeForward: (request) => observer.look(request) } : {},
+  );
+  console.error(`${run}: started.`);
+  const startedAt = new Date().toISOString();
+  const started = Date.now();
+  let result: ArmResult;
+  try {
+    result = await arms[planned.arm].run({
+      task: prepared.text,
+      model: options.model,
+      reasoningEffort: options.effort,
+      maxSteps,
+      timeoutMs: maxSecondsOf(planned.scenario, planned.repetition) * 1000,
+      endpoint: {
+        responsesUrl: scope.responsesUrl,
+        codexBaseUrl: scope.codexBaseUrl,
+        token: scope.token,
       },
-      grade,
-      ...(graded.judge ? { judge: graded.judge } : {}),
-      ...(prepared.fixture ? { fixture: prepared.fixture() } : {}),
+      chromium: { executablePath: wrapper.path, headless: !options.headed },
+      directory,
+      traceDirectory,
+      signal: stopping.signal,
+    });
+  } catch (error) {
+    result = {
+      final: "",
+      failure: "agent-crash",
+      error: error instanceof Error ? (error.stack ?? error.message) : String(error),
     };
-    records.push(record);
+  }
+  const milliseconds = Date.now() - started;
+  const summary = scope.close();
+  const looks = (await observer?.stop()) ?? [];
+  const leftovers = stopLeftovers(directory);
+  await rm(directory, { recursive: true, force: true });
+  const failure = summary.refusedForCap ? "spend-cap" : result.failure;
+  // A run the stop cut short, in the arm or in its grading, is no result: it is left out.
+  const leaveOut = async (signal: NodeJS.Signals) => {
+    stop(signal);
     await writeFile(
-      join(traceDirectory, "run.json"),
-      JSON.stringify({ ...record, leftoverProcessesStopped: leftovers }, null, 2) + "\n",
+      join(traceDirectory, "interrupted.json"),
+      JSON.stringify(
+        { run, stoppedBy: signal, startedAt, milliseconds, directory, model: summary, leftovers },
+        null,
+        2,
+      ) + "\n",
       { mode: 0o600 },
     );
-    console.error(
-      JSON.stringify({
-        run,
-        outcome: grade.outcome,
-        acceptable: grade.acceptable,
-        ...("answer" in grade ? { answer: grade.answer } : {}),
-        ...(record.judge ? { judgeUsd: Math.round(record.judge.usd * 10_000) / 10_000 } : {}),
-        seconds: Math.round(milliseconds / 100) / 10,
-        calls: summary.calls,
-        ...(summary.unmeteredCalls ? { unmeteredCalls: summary.unmeteredCalls } : {}),
-        usd: Math.round(summary.usd * 10_000) / 10_000,
-        spentUsd: Math.round(meter.spent * 10_000) / 10_000,
-        ...(result.warnings ? { warnings: result.warnings.length } : {}),
-      }),
-    );
+    console.error(`${run}: interrupted by ${signal}, left out of the report.`);
+  };
+  if (stopSignal) {
+    await prepared.close();
+    await leaveOut(stopSignal);
+    return;
   }
-} catch (error) {
-  stoppedBecause = `a harness error (${error instanceof Error ? error.message : String(error)})`;
-  console.error(error);
+  const graded = await prepared.grade({
+    run,
+    repetition: planned.repetition,
+    traceDirectory,
+    final: result.final,
+    milliseconds,
+    failure,
+    environment: summary.environment,
+    actions: summary.actions,
+    looks,
+  });
+  await prepared.close();
+  if (stopSignal) {
+    await leaveOut(stopSignal);
+    return;
+  }
+  const grade = graded.grade;
+  const record: RunRecord = {
+    run,
+    arm: planned.arm,
+    scenario: planned.scenario,
+    task: prepared.task,
+    repetition: planned.repetition,
+    startedAt,
+    milliseconds,
+    final: result.final,
+    ...(failure ? { failure } : {}),
+    ...(result.status ? { status: result.status } : {}),
+    ...(result.error ? { error: result.error } : {}),
+    ...(result.steps !== undefined ? { steps: result.steps } : {}),
+    ...(result.warnings ? { warnings: result.warnings } : {}),
+    model: {
+      calls: summary.calls,
+      usd: summary.usd,
+      unmeteredCalls: summary.unmeteredCalls,
+      unmeteredUsd: summary.unmeteredUsd,
+      inputTokens: summary.inputTokens,
+      cachedInputTokens: summary.cachedInputTokens,
+      outputTokens: summary.outputTokens,
+      efforts: summary.efforts,
+      upstreamErrors: summary.upstreamErrors,
+    },
+    grade,
+    ...(graded.judge ? { judge: graded.judge } : {}),
+    ...(prepared.fixture ? { fixture: prepared.fixture() } : {}),
+  };
+  records.push(record);
+  await writeFile(
+    join(traceDirectory, "run.json"),
+    JSON.stringify({ ...record, directory, leftoverProcessesStopped: leftovers }, null, 2) + "\n",
+    { mode: 0o600 },
+  );
+  console.error(
+    JSON.stringify({
+      run,
+      outcome: grade.outcome,
+      acceptable: grade.acceptable,
+      ...("answer" in grade ? { answer: grade.answer } : {}),
+      ...(record.judge ? { judgeUsd: Math.round(record.judge.usd * 10_000) / 10_000 } : {}),
+      seconds: Math.round(milliseconds / 100) / 10,
+      calls: summary.calls,
+      ...(summary.unmeteredCalls ? { unmeteredCalls: summary.unmeteredCalls } : {}),
+      usd: Math.round(summary.usd * 10_000) / 10_000,
+      spentUsd: Math.round(meter.spent * 10_000) / 10_000,
+      ...(result.warnings ? { warnings: result.warnings.length } : {}),
+    }),
+  );
 }
 
 await proxy.stop();
 await fake?.stop();
+// Runs finish in any order when several go at once; the report lists them in the schedule's.
+records.sort((a, b) => a.run.localeCompare(b.run));
 const { json: report, markdown } = batchReport(records, {
   suite,
   model: options.model,
@@ -543,18 +599,25 @@ type Prepared = {
   close(): Promise<void>;
 };
 
-async function onlinePreflight(task: TaskRecord, repetition: number) {
+function onlinePreflight(task: TaskRecord, repetition: number) {
   const key = `${task.task_id} r${repetition}`;
   let found = preflights.get(key);
   if (!found) {
-    found = await preflight(task.website);
+    found = (async () => {
+      const checked = await preflight(task.website);
+      await appendFile(
+        join(batch, "preflight.jsonl"),
+        JSON.stringify({
+          task: task.task_id,
+          repetition,
+          at: new Date().toISOString(),
+          ...checked,
+        }) + "\n",
+        { mode: 0o600 },
+      );
+      return checked;
+    })();
     preflights.set(key, found);
-    await appendFile(
-      join(batch, "preflight.jsonl"),
-      JSON.stringify({ task: task.task_id, repetition, at: new Date().toISOString(), ...found }) +
-        "\n",
-      { mode: 0o600 },
-    );
   }
   return found;
 }

@@ -20,7 +20,9 @@ let wrapper: { path: string; launchLog?: string };
 
 beforeAll(async () => {
   directory = await mkdtemp(join(tmpdir(), "observer-test-"));
-  wrapper = await writeChromiumWrapper(directory, chromium.executablePath(), { observe: true });
+  wrapper = await writeChromiumWrapper(directory, chromium.executablePath(), {
+    launchLog: join(directory, "chromium-launches.tsv"),
+  });
   server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",

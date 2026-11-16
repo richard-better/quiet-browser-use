@@ -4,10 +4,12 @@
  * browser-use-pi 0.1.0 does not, and Chrome for Testing's default profile then waits on a
  * keychain prompt before it loads any page.
  *
- * With `observe`, the wrapper also logs each launch (its PID, home and profile directory) and
- * makes sure the browser serves the DevTools protocol on a port, which it writes to the
- * profile's `DevToolsActivePort`. That is how the harness's observer (`online-mind2web/observer.ts`)
- * finds and looks at whichever browser an arm started, in the same way for every arm.
+ * Each run gets a wrapper of its own, in its own directory, so runs that go on at the same time
+ * never share one. With `launchLog`, the wrapper also logs each launch (its PID, home and profile
+ * directory) there and makes sure the browser serves the DevTools protocol on a port, which it
+ * writes to the profile's `DevToolsActivePort`. That is how the harness's observer
+ * (`online-mind2web/observer.ts`) finds and looks at the browser its run's arm started, in the
+ * same way for every arm, and never another run's.
  */
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -17,11 +19,11 @@ const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 export async function writeChromiumWrapper(
   directory: string,
   chromiumPath: string,
-  options: { observe: boolean },
+  options: { launchLog?: string } = {},
 ) {
   const path = join(directory, "chromium");
-  const launchLog = join(directory, "chromium-launches.tsv");
-  const lines = options.observe
+  const launchLog = options.launchLog;
+  const lines = launchLog
     ? [
         `#!/bin/sh`,
         `profile=""`,
@@ -39,5 +41,5 @@ export async function writeChromiumWrapper(
       ]
     : [`#!/bin/sh`, `exec ${quote(chromiumPath)} --use-mock-keychain "$@"`];
   await writeFile(path, lines.join("\n") + "\n", { mode: 0o700 });
-  return { path, launchLog: options.observe ? launchLog : undefined };
+  return { path, launchLog };
 }
