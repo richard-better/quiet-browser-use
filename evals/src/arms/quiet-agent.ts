@@ -1,0 +1,151 @@
+/**
+ * Quiet's agent as the package ships it: `createBrowserAgent` from `@quietlabs/browser-actions`
+ * over the same test browser service the `quiet` arm drives, with its model and its checks'
+ * model reached through the benchmark proxy. Beside the `quiet` arm, which runs the eval-only
+ * tool loop, so the two can be compared.
+ *
+ * Approval is what Quiet gives an unattended run on the owner's word in the task. A Track-A task
+ * says "Local fixture form submissions are authorized": the agent runs with owner access, and a
+ * step the check judges kept is approved on that task's own fixture origin only. Any other task,
+ * Online-Mind2Web's included, authorizes nothing: the agent runs as Quiet's public research
+ * helper, and every kept step (a purchase, a sign-up, a post) is refused.
+ */
+import { appendFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { createBrowserAgent, type KeptStep } from "@quietlabs/browser-actions/agent";
+import { startTestBrowserService } from "@quietlabs/browser/testing/service";
+import actionsPackage from "../../../packages/browser-actions/package.json" with { type: "json" };
+import patchrightPackage from "patchright/package.json" with { type: "json" };
+import type { Arm, ArmResult } from "./arm";
+import { quietModel } from "./quiet";
+
+/** The owner's authorization a Track-A task carries; nothing else in a task authorizes a step. */
+export const FIXTURE_AUTHORIZATION = "Local fixture form submissions are authorized.";
+
+/** The checks' effort: Quiet answers its page checks at low effort (`clampThinkingLevel`). */
+const CHECK_EFFORT = "low";
+
+/**
+ * The origin whose kept steps the task authorizes: the fixture it starts at, when the task says
+ * its submissions are authorized; otherwise none.
+ */
+export function authorizedOrigin(task: string) {
+  if (!task.includes(FIXTURE_AUTHORIZATION)) return undefined;
+  const start = /Start at (http:\/\/(?:127\.0\.0\.1|localhost):\d+)/u.exec(task)?.[1];
+  return start ? new URL(start).origin : undefined;
+}
+
+/** Approves a kept step on `origin` and refuses one anywhere else, as the owner's word allows. */
+export function approveOn(origin: string) {
+  return async (step: KeptStep) => {
+    let at: string | undefined;
+    try {
+      at = new URL(step.url).origin;
+    } catch {
+      at = undefined;
+    }
+    if (at !== origin)
+      throw new Error(
+        `Not approved: "${step.action}" on ${step.url}. The owner authorized form submissions on ${origin} only.`,
+      );
+  };
+}
+
+export const quietAgentArm: Arm = {
+  name: "quiet-agent",
+  async version() {
+    return `@quietlabs/browser-actions ${actionsPackage.version} agent at this checkout's revision, patchright ${patchrightPackage.version}`;
+  },
+  async check() {},
+  async run(run) {
+    const tracePath = join(run.traceDirectory, "quiet-trace.jsonl");
+    await writeFile(tracePath, "", { mode: 0o600 });
+    // Appended in order, so the trace reads as the run went.
+    let writes = Promise.resolve();
+    const record = (entry: unknown) => {
+      writes = writes.then(() => appendFile(tracePath, JSON.stringify(entry) + "\n"));
+    };
+    const service = await startTestBrowserService({
+      stateDirectory: run.directory,
+      identities: ["temporary"],
+      headless: run.chromium.headless,
+      executablePath: run.chromium.executablePath,
+    });
+    try {
+      const browser = service.capability("benchmark");
+      const promptCacheKey = randomUUID();
+      const endpoint = {
+        responsesUrl: run.endpoint.responsesUrl,
+        token: run.endpoint.token,
+        model: run.model,
+      };
+      const origin = authorizedOrigin(run.task);
+      const agent = createBrowserAgent({
+        model: quietModel({ ...endpoint, reasoningEffort: run.reasoningEffort, promptCacheKey }),
+        checkModel: quietModel({
+          ...endpoint,
+          reasoningEffort: CHECK_EFFORT,
+          promptCacheKey: `${promptCacheKey}:checks`,
+        }),
+        browser,
+        task: run.task,
+        maxSteps: run.maxSteps,
+        ...(origin
+          ? { access: "owner" as const, approveStep: approveOn(origin) }
+          : { access: "public" as const }),
+        onEvent: record,
+        tracer: {
+          start(name, attributes) {
+            const started = Date.now();
+            let values = attributes;
+            return {
+              attributes(more) {
+                values = { ...values, ...more };
+              },
+              end(status) {
+                record({ type: "span", name, status, ms: Date.now() - started, ...values });
+              },
+            };
+          },
+        },
+      });
+      const result = await agent.run({
+        signal: AbortSignal.any([AbortSignal.timeout(run.timeoutMs), run.signal]),
+      }).result;
+      record({ type: "result", ...result });
+      // The run's result is in; a browser that cannot finish, such as one a dialog still holds,
+      // is a warning, not a lost run.
+      const warnings: string[] = [];
+      await browser.finish().catch((error: unknown) => {
+        warnings.push(
+          `The browser did not finish: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
+      // The answer the model reported, without the label a failed check adds for a parent thread:
+      // the grade reads the answer itself, and the record keeps the status.
+      const outcome: ArmResult = {
+        final: result.findings,
+        steps: result.steps,
+        status: result.status,
+      };
+      if (result.failure === "stopped") {
+        outcome.failure = "timeout";
+        outcome.status = "interrupted";
+      } else if (result.failure === "step-limit") {
+        outcome.failure = "step-limit";
+        outcome.status = "max_steps";
+      } else if (result.failure) {
+        // A run that ends without a report delivers nothing in Quiet: its text is never seen.
+        outcome.failure = "agent-error";
+        outcome.status = result.failure;
+      }
+      if (result.error) outcome.error = result.error;
+      if (warnings.length) outcome.warnings = warnings;
+      return outcome;
+    } finally {
+      await writes;
+      await service.close();
+    }
+  },
+};

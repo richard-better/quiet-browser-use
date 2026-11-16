@@ -27,11 +27,12 @@ import {
   spendCapOption,
   startPaidRun,
 } from "@quietlabs/development-support/spend-guard";
-import { ARMS, type Arm, type ArmName, type ArmResult } from "./arms/arm";
+import { ARMS, DEFAULT_ARMS, type Arm, type ArmName, type ArmResult } from "./arms/arm";
 import { stopLeftovers } from "./arms/child";
 import { writeChromiumWrapper } from "./chromium";
 import { browserUseArm, browserUsePiArm } from "./arms/competitors";
 import { quietArm } from "./arms/quiet";
+import { quietAgentArm } from "./arms/quiet-agent";
 import { CODEX_BASE_URL, codexCredential, type CodexCredential } from "./codex/protocol";
 import { scriptedBrowserAgent } from "./fake-codex/policy";
 import { startFakeCodex } from "./fake-codex/server";
@@ -85,7 +86,7 @@ const { values } = parseArgs({
     "tasks-from": { type: "string", multiple: true },
     controls: { type: "string" },
     baseline: { type: "string", multiple: true },
-    arms: { type: "string", default: ARMS.join(",") },
+    arms: { type: "string", default: DEFAULT_ARMS.join(",") },
     reps: { type: "string", default: "10" },
     split: { type: "string", default: "development" },
     model: { type: "string", default: "gpt-6.1-sol" },
@@ -186,6 +187,7 @@ const arms: Record<ArmName, Arm> = {
   quiet: quietArm,
   "browser-use": browserUseArm,
   "browser-use-pi": browserUsePiArm,
+  "quiet-agent": quietAgentArm,
 };
 
 /** `--part=k/n`: this sitting runs the k-th of n parts of the schedule (`plan.ts`). */
