@@ -1,5 +1,5 @@
 /**
- * `mise run bench:report -- <batch> <batch>...`
+ * `mise run bench:report -- <batch> <batch>... [--baseline=<batch>,<batch>...]`
  *
  * One report from several batches: the parts of a suite run with `--part=k/n`, or any batches of
  * the same configuration. It refuses batches that differ in what they measure (suite, revision,
@@ -8,37 +8,24 @@
  * from every graded run (`runs/<run>/run.json`). A batch that was stopped, by a signal or killed
  * outright, contributes the runs it finished. Each batch already wrote its own spend to the
  * ledger, so this adds nothing there.
+ *
+ * With `--baseline`, the report adds the named batches' runs of every arm the batches did not run,
+ * on the same tasks, after `loadBaseline` (`batches.ts`) has checked that they measured the same.
  */
-import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join, relative } from "node:path";
+import { parseArgs } from "node:util";
 import { z } from "zod";
+import {
+  BENCHMARK_DIRECTORY,
+  loadBaseline,
+  measurementOf,
+  readBatch,
+  ROOT,
+  type Manifest,
+} from "./batches";
 import type { RunRecord } from "./record";
 import { batchReport, type Suite } from "./report";
-
-const ROOT = new URL("../../", import.meta.url).pathname;
-
-const manifestSchema = z
-  .object({
-    revision: z.string().nullable(),
-    dirty: z.boolean(),
-    suite: z.enum(["track-a", "online-mind2web"]),
-    upstream: z.string(),
-    model: z.string(),
-    reasoningEffort: z.string(),
-    maxSteps: z.number(),
-    maxSeconds: z.number().optional(),
-    split: z.string(),
-    repetitions: z.number(),
-    scenarios: z.array(z.string()),
-    arms: z.record(z.string(), z.string()),
-    capUsd: z.number(),
-    judge: z.object({ method: z.string(), model: z.string(), effort: z.string() }).optional(),
-    part: z.object({ index: z.number(), count: z.number() }).optional(),
-    runs: z.array(z.object({ index: z.number() }).loose()),
-  })
-  .loose();
-type Manifest = z.infer<typeof manifestSchema>;
 
 /** What must be the same in every batch for their runs to be one comparison. */
 const SAME = {
@@ -76,17 +63,15 @@ async function stoppedIn(batch: string, name: string) {
   return reason ? `${reason} (${name})` : undefined;
 }
 
-export async function combineBatches(paths: readonly string[], now = new Date()) {
+export async function combineBatches(
+  paths: readonly string[],
+  now = new Date(),
+  baselineNames: readonly string[] = [],
+) {
   if (!paths.length) throw new Error("Name the batches to combine: bench:report -- <batch>...");
-  const batches = paths.map((path) => (isAbsolute(path) ? path : resolve(path)));
-  const manifests: Manifest[] = [];
-  for (const batch of batches) {
-    if (!existsSync(join(batch, "manifest.json")))
-      throw new Error(`${batch} is no benchmark batch: it has no manifest.json.`);
-    manifests.push(
-      manifestSchema.parse(JSON.parse(await readFile(join(batch, "manifest.json"), "utf8"))),
-    );
-  }
+  const read = await Promise.all(paths.map(readBatch));
+  const batches = read.map((batch) => batch.path);
+  const manifests = read.map((batch) => batch.manifest);
   const first = manifests[0]!;
   for (const [what, of] of Object.entries(SAME))
     manifests.forEach((manifest, index) => {
@@ -103,22 +88,24 @@ export async function combineBatches(paths: readonly string[], now = new Date())
 
   const records: RunRecord[] = [];
   const seen = new Map<string, string>();
-  for (const batch of batches) {
-    const runs = join(batch, "runs");
-    for (const name of (await readdir(runs)).sort()) {
-      const path = join(runs, name, "run.json");
-      // A run in progress when its batch stopped has a trace but no result.
-      if (!existsSync(path)) continue;
-      const record = JSON.parse(await readFile(path, "utf8")) as RunRecord;
+  for (const batch of read)
+    for (const record of batch.records) {
       const earlier = seen.get(record.run);
-      if (earlier) throw new Error(`Run ${record.run} is in both ${earlier} and ${batch}.`);
-      seen.set(record.run, batch);
+      if (earlier) throw new Error(`Run ${record.run} is in both ${earlier} and ${batch.path}.`);
+      seen.set(record.run, batch.path);
       records.push(record);
     }
-  }
   records.sort((a, b) => a.run.localeCompare(b.run));
 
-  const names = batches.map((batch) => relative(ROOT, batch));
+  const names = read.map((batch) => batch.name);
+  const baseline = baselineNames.length
+    ? await loadBaseline(baselineNames, {
+        measurement: measurementOf(first),
+        arms: Object.keys(first.arms),
+        scenarios: first.scenarios,
+      })
+    : undefined;
+  const startedAt = manifests.map((manifest) => manifest.startedAt).toSorted()[0]!;
   const missing = Array.from({ length: count }, (_, index) => index + 1).filter(
     (index) => !parts.includes(index),
   );
@@ -153,12 +140,9 @@ export async function combineBatches(paths: readonly string[], now = new Date())
         }
       : {}),
     date: now.toISOString().slice(0, 10),
+    ...(baseline ? { baseline: { ...baseline, measuredAt: startedAt } } : {}),
   });
-  const directory = join(
-    ROOT,
-    ".quiet/evaluations/benchmark",
-    `combined-${now.toISOString().replaceAll(":", "-")}`,
-  );
+  const directory = join(BENCHMARK_DIRECTORY, `combined-${now.toISOString().replaceAll(":", "-")}`);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   await writeFile(join(directory, "report.json"), JSON.stringify(json, null, 2) + "\n", {
     mode: 0o600,
@@ -168,7 +152,16 @@ export async function combineBatches(paths: readonly string[], now = new Date())
 }
 
 if (import.meta.main) {
-  const { directory, markdown } = await combineBatches(process.argv.slice(2));
+  const { values, positionals } = parseArgs({
+    options: { baseline: { type: "string", multiple: true } },
+    allowPositionals: true,
+    strict: true,
+  });
+  const baseline = (values.baseline ?? [])
+    .flatMap((value) => value.split(","))
+    .map((name) => name.trim())
+    .filter(Boolean);
+  const { directory, markdown } = await combineBatches(positionals, new Date(), baseline);
   console.log(markdown);
   console.error(`Wrote ${relative(ROOT, directory)}/report.md and report.json.`);
 }

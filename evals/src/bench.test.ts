@@ -654,3 +654,70 @@ test("a suite run in parts gives fair parts that combine into one report of ever
     await fixture.close();
   }
 }, 600_000);
+
+// timeout-justified: six agent runs four at a time, then two Quiet runs, each launching Chromium.
+test("a Quiet-only round is compared against a stored baseline of the other arms, measured the same way", async () => {
+  const tasks = "--scenarios=invoice-table,recipe";
+  const full = await bench(tasks, "--concurrency=4", "--max-spend-usd=5");
+  expect(full.code).toBe(0);
+  // Refused before anything runs: another step limit, or a task the baseline never ran.
+  const steps = await bench("--arms=quiet", tasks, "--max-steps=20", `--baseline=${full.batch}`);
+  expect(steps.code).not.toBe(0);
+  expect(steps.stderr).toContain("in its step limit: 25 against 20");
+  const other = await bench(
+    "--arms=quiet",
+    "--scenarios=invoice-table,dialog",
+    `--baseline=${full.batch}`,
+  );
+  expect(other.code).not.toBe(0);
+  expect(other.stderr).toContain("does not include dialog");
+
+  const round = await bench("--arms=quiet", tasks, `--baseline=${full.batch}`, "--max-spend-usd=5");
+  expect(round.code).toBe(0);
+  expect(round.stderr).toContain(
+    "Compared against a baseline of browser-use (2 runs from 1 batch) and browser-use-pi (2 runs from 1 batch) on these tasks.",
+  );
+  expect((await readdir(join(round.batch!, "runs"))).toSorted()).toEqual([
+    "001-invoice-table-quiet-r1",
+    "002-recipe-quiet-r1",
+  ]);
+  const manifest = JSON.parse(await readFile(join(round.batch!, "manifest.json"), "utf8"));
+  expect(manifest).toMatchObject({
+    baseline: [relative(ROOT, full.batch!)],
+    gradingSources: expect.stringMatching(/^[0-9a-f]{64}$/),
+    concurrency: 1,
+  });
+  const report = JSON.parse(await readFile(join(round.batch!, "report.json"), "utf8"));
+  expect(report.notRun).toBe(0);
+  expect(report.comparison.arms).toEqual(
+    ["quiet", "browser-use", "browser-use-pi"].map((arm) =>
+      expect.objectContaining({ arm, runs: 2, successes: 2 }),
+    ),
+  );
+  expect(report.paired).toEqual([
+    expect.objectContaining({ arm: "quiet", against: "browser-use", tasks: 2, difference: 0 }),
+    expect.objectContaining({ arm: "quiet", against: "browser-use-pi", tasks: 2, difference: 0 }),
+  ]);
+  expect(round.stdout).toContain("2 of 2 planned runs.");
+  expect(round.stdout).toContain("## Baseline");
+  expect(round.stdout).toContain(
+    "| Task | quiet | browser-use (baseline) | browser-use-pi (baseline) |",
+  );
+  expect(round.stdout).toContain("| invoice-table | 1/1 | 1/1 | 1/1 |");
+  expect(round.stdout).toContain("- quiet against browser-use: 0 points");
+
+  // bench:report makes the same comparison from the stored batches.
+  const combine = Bun.spawn(
+    [
+      "bun",
+      "--no-env-file",
+      "evals/src/report-batches.ts",
+      round.batch!,
+      `--baseline=${full.batch}`,
+    ],
+    { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
+  );
+  const [stdout, code] = await Promise.all([new Response(combine.stdout).text(), combine.exited]);
+  expect(code).toBe(0);
+  expect(stdout).toContain("| invoice-table | 1/1 | 1/1 | 1/1 |");
+}, 600_000);

@@ -35,6 +35,8 @@ import { quietArm } from "./arms/quiet";
 import { CODEX_BASE_URL, codexCredential, type CodexCredential } from "./codex/protocol";
 import { scriptedBrowserAgent } from "./fake-codex/policy";
 import { startFakeCodex } from "./fake-codex/server";
+import { loadBaseline, taskSourceOf, type Measurement } from "./batches";
+import { checkoutGrading } from "./grading";
 import { parsePart, schedule, spendPlan, type PlannedRun } from "./plan";
 import { runPool, waitForLoad } from "./pool";
 import { startProxy } from "./proxy/proxy";
@@ -78,6 +80,7 @@ const { values } = parseArgs({
   options: {
     suite: { type: "string", default: "track-a" },
     scenarios: { type: "string" },
+    baseline: { type: "string", multiple: true },
     arms: { type: "string", default: ARMS.join(",") },
     reps: { type: "string", default: "10" },
     split: { type: "string", default: "development" },
@@ -107,6 +110,7 @@ const onlineTasks =
 const onlineById = new Map(onlineTasks.map((task) => [task.task_id, task]));
 const scenarioNames: readonly string[] =
   suite === "track-a" ? SCENARIOS : onlineTasks.map((task) => task.task_id);
+
 const options = z
   .object({
     scenarios: z
@@ -159,6 +163,49 @@ if (!runs.length)
   throw new Error(`Part ${values.part} has no runs: it has more parts than blocks.`);
 /** A run's time limit as the plan and the report print it: the first scenario's. */
 const maxSeconds = maxSecondsOf(options.scenarios[0]!, 1);
+
+const selection = suite === "online-mind2web" ? await readSelection(values.selection) : undefined;
+const trackADatasetSha256 =
+  suite === "track-a"
+    ? new Bun.CryptoHasher("sha256").update(datasetBytes).digest("hex")
+    : undefined;
+const judge =
+  suite === "online-mind2web"
+    ? {
+        method: JUDGE_DESCRIPTION,
+        upstreamCommit: UPSTREAM_COMMIT,
+        model: judgeModel,
+        effort: options["judge-effort"],
+      }
+    : undefined;
+/** What this batch measures: a baseline must have measured the same (`batches.ts`). */
+const measurement: Measurement = {
+  suite,
+  upstream: options.upstream === "fake" ? "fake" : CODEX_BASE_URL,
+  model: options.model,
+  reasoningEffort: options.effort,
+  maxSteps,
+  maxSeconds,
+  split: options.split,
+  ...(judge ? { judge } : {}),
+  taskSource: taskSourceOf({
+    ...(selection ? { onlineMind2Web: selection.source } : {}),
+    ...(trackADatasetSha256 ? { trackADatasetSha256 } : {}),
+  }),
+  grading: checkoutGrading(suite),
+};
+const baselineNames = (values.baseline ?? [])
+  .flatMap((value) => value.split(","))
+  .map((name) => name.trim())
+  .filter(Boolean);
+// Checked before anything is spent, and before the plan-only exit, so a mismatch costs nothing.
+const baseline = baselineNames.length
+  ? await loadBaseline(baselineNames, {
+      measurement,
+      arms: options.arms,
+      scenarios: options.scenarios,
+    })
+  : undefined;
 console.error(
   [
     suite === "track-a"
@@ -169,6 +216,11 @@ console.error(
         `  ${String(run.index).padStart(3)}. repetition ${run.repetition}: ${run.scenario} / ${run.arm}`,
     ),
     `${concurrency === 1 ? "One run at a time" : `Up to ${concurrency} runs at a time, started in this order`}; each waits to start while the 1-minute load average is above ${maxLoad}.`,
+    ...(baseline
+      ? [
+          `Compared against a baseline of ${baseline.arms.map((arm) => `${arm.arm} (${arm.runs} runs from ${arm.batches.length} ${arm.batches.length === 1 ? "batch" : "batches"})`).join(" and ")} on these tasks.`,
+        ]
+      : []),
     `Each run: ${options.model} at ${options.effort} effort, at most ${maxSteps} model requests and ${maxSeconds} s; model via ${options.upstream === "fake" ? "the fake Codex backend (no paid calls)" : "the Codex backend"}.`,
     ...(suite === "online-mind2web"
       ? [
@@ -277,11 +329,12 @@ const git = (...args: string[]) => {
   }
 };
 const chromiumVersion = execFileSync(chromiumPath, ["--version"], { encoding: "utf8" }).trim();
+const startedAt = new Date().toISOString();
 await writeFile(
   join(batch, "manifest.json"),
   JSON.stringify(
     {
-      startedAt: new Date().toISOString(),
+      startedAt,
       revision: git("rev-parse", "HEAD"),
       // The ledger is the harness's own output: a row an earlier batch wrote changes nothing measured.
       dirty: Boolean(git("status", "--porcelain", "--", ".", ":!evals/ledger.md")),
@@ -308,19 +361,17 @@ await writeFile(
       concurrency,
       maxLoad,
       capUsd: paidRun.cap,
-      ...(suite === "track-a"
+      ...(trackADatasetSha256 ? { trackADatasetSha256 } : {}),
+      ...(selection ? { onlineMind2Web: selection.source } : {}),
+      ...(judge ? { judge } : {}),
+      gradingSources: measurement.grading,
+      ...(baseline
         ? {
-            trackADatasetSha256: new Bun.CryptoHasher("sha256").update(datasetBytes).digest("hex"),
+            baseline: [
+              ...new Set(baseline.arms.flatMap((arm) => arm.batches.map((batch) => batch.name))),
+            ],
           }
-        : {
-            onlineMind2Web: (await readSelection(values.selection)).source,
-            judge: {
-              method: JUDGE_DESCRIPTION,
-              upstreamCommit: UPSTREAM_COMMIT,
-              model: judgeModel,
-              effort: options["judge-effort"],
-            },
-          }),
+        : {}),
       runs,
     },
     null,
@@ -559,6 +610,7 @@ const { json: report, markdown } = batchReport(records, {
   batches: [batch.slice(ROOT.length)],
   ...(part ? { parts: `part ${part.index} of ${part.count}` } : {}),
   date: new Date().toISOString().slice(0, 10),
+  ...(baseline ? { baseline: { ...baseline, measuredAt: startedAt } } : {}),
 });
 await writeFile(join(batch, "report.json"), JSON.stringify(report, null, 2) + "\n", {
   mode: 0o600,

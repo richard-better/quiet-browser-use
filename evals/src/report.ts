@@ -1,5 +1,6 @@
 /** The comparison a batch's runs add up to: per arm, and per arm and scenario. */
 import { bootstrapCI } from "@quietlabs/evals/compare";
+import { counted, type Baseline, type BaselineArm } from "./batches";
 import { formatUsd } from "./format";
 import type { RunRecord } from "./record";
 
@@ -114,7 +115,141 @@ export function compare(
   };
 }
 
+/** One task's results: per arm, its successes among the runs that count, and its blocked runs. */
+export type TaskResult = {
+  scenario: string;
+  arms: Record<string, { successes: number; runs: number; blocked: number }>;
+};
+
+export function byTask(
+  records: readonly RunRecord[],
+  arms: readonly string[],
+  scenarios: readonly string[],
+): TaskResult[] {
+  return scenarios.map((scenario) => ({
+    scenario,
+    arms: Object.fromEntries(
+      arms.map((arm) => {
+        const runs = records.filter((record) => record.arm === arm && record.scenario === scenario);
+        const ran = runs.filter(counted);
+        return [
+          arm,
+          {
+            successes: ran.filter((record) => record.grade.acceptable).length,
+            runs: ran.length,
+            blocked: runs.filter((record) => record.grade.outcome === "blocked").length,
+          },
+        ];
+      }),
+    ),
+  }));
+}
+
+/**
+ * One arm's success against another's, paired by task: on every task where both have a run that
+ * counts, the difference of their success rates on it; `difference` is the mean over those tasks,
+ * and `interval` a bootstrap of that mean resampling tasks (`@quietlabs/evals/compare`). Pairing
+ * by task takes the tasks' very different difficulty out of the comparison, which pooling every
+ * run does not.
+ */
+export type Paired = {
+  arm: string;
+  against: string;
+  tasks: number;
+  difference: number | null;
+  interval: { low: number; high: number } | null;
+  /** Mean runs that count per paired task, for each side. */
+  runsPerTask: { arm: number; against: number };
+};
+
+export function paired(results: readonly TaskResult[], arm: string, against: string): Paired {
+  const both = results.filter(
+    (result) => (result.arms[arm]?.runs ?? 0) > 0 && (result.arms[against]?.runs ?? 0) > 0,
+  );
+  const rate = (result: TaskResult, name: string) =>
+    result.arms[name]!.successes / result.arms[name]!.runs;
+  const differences = both.map((result) => rate(result, arm) - rate(result, against));
+  const mean = (values: number[]) =>
+    values.reduce((total, value) => total + value, 0) / values.length;
+  return {
+    arm,
+    against,
+    tasks: both.length,
+    difference: both.length ? mean(differences) : null,
+    interval: both.length >= 2 ? bootstrapCI(differences) : null,
+    runsPerTask: {
+      arm: both.length ? mean(both.map((result) => result.arms[arm]!.runs)) : 0,
+      against: both.length ? mean(both.map((result) => result.arms[against]!.runs)) : 0,
+    },
+  };
+}
+
+/** Quiet against every other arm, or the first arm against the rest when Quiet did not run. */
+function pairedAll(results: readonly TaskResult[], arms: readonly string[]) {
+  const primary = arms.includes("quiet") ? "quiet" : arms[0];
+  if (primary === undefined) return [];
+  return arms.filter((arm) => arm !== primary).map((arm) => paired(results, primary, arm));
+}
+
 const percent = (value: number) => `${Math.round(value * 100)}%`;
+const points = (value: number) =>
+  `${value > 0 ? "+" : value < 0 ? "-" : ""}${Math.abs(Math.round(value * 100))} points`;
+
+function taskTable(results: readonly TaskResult[], arms: readonly string[], baseline: Set<string>) {
+  const cell = (result: TaskResult, arm: string) => {
+    const counts = result.arms[arm]!;
+    const blocked = counts.blocked ? ` (${counts.blocked} blocked)` : "";
+    return counts.runs ? `${counts.successes}/${counts.runs}${blocked}` : `-${blocked}`;
+  };
+  const header = ["Task", ...arms.map((arm) => (baseline.has(arm) ? `${arm} (baseline)` : arm))];
+  return [
+    header,
+    header.map(() => "---"),
+    ...results.map((result) => [result.scenario, ...arms.map((arm) => cell(result, arm))]),
+  ]
+    .map((cells) => `| ${cells.join(" | ")} |`)
+    .join("\n");
+}
+
+function pairedLine(comparison: Paired) {
+  if (comparison.difference === null)
+    return `- ${comparison.arm} against ${comparison.against}: no task where both have a run that counts.`;
+  const perTask = (value: number) => (Number.isInteger(value) ? String(value) : value.toFixed(1));
+  return (
+    `- ${comparison.arm} against ${comparison.against}: ${points(comparison.difference)}` +
+    (comparison.interval
+      ? ` (95% interval ${points(comparison.interval.low)} to ${points(comparison.interval.high)})`
+      : "") +
+    ` over ${comparison.tasks} ${comparison.tasks === 1 ? "task" : "tasks"}, at ${perTask(comparison.runsPerTask.arm)} and ${perTask(comparison.runsPerTask.against)} runs per task.`
+  );
+}
+
+const hoursBetween = (later: string, earlier: string) =>
+  (Date.parse(later) - Date.parse(earlier)) / 3_600_000;
+
+/** Where a baseline arm's runs came from: how old they are and which revisions measured them. */
+function baselineLine(arm: BaselineArm, measuredAt: string) {
+  const ages = arm.batches.map((batch) => hoursBetween(measuredAt, batch.startedAt));
+  const hours = (value: number) => `${value.toFixed(1)} h`;
+  const oldest = Math.max(...ages);
+  const newest = Math.min(...ages);
+  const revisions = [
+    ...new Set(
+      arm.batches.map(
+        (batch) =>
+          `${batch.revision?.slice(0, 7) ?? "unknown"}${batch.dirty ? " (dirty)" : ""}${batch.gradingFromRevision ? "*" : ""}`,
+      ),
+    ),
+  ];
+  const concurrency = [...new Set(arm.batches.map((batch) => batch.concurrency))].sort();
+  return (
+    `- ${arm.arm} (${arm.version}): ${arm.runs} runs from ${arm.batches.length} ${arm.batches.length === 1 ? "batch" : "batches"}, ` +
+    `started ${oldest === newest ? hours(oldest) : `${hours(oldest)} to ${hours(newest)}`} before this batch, ` +
+    `at revision${revisions.length > 1 ? "s" : ""} ${revisions.join(", ")}; ` +
+    `${concurrency.map((value) => (value === 1 ? "one run at a time" : `up to ${value} at a time`)).join(" or ")}. ` +
+    `Batches: ${arm.batches.map((batch) => `\`${batch.name}\``).join(", ")}.`
+  );
+}
 
 function row(summary: ArmSummary, suite: Suite) {
   const rate =
@@ -190,14 +325,52 @@ const NOTES: Record<Suite, string[]> = {
 
 export function reportMarkdown(
   comparison: ReturnType<typeof compare>,
-  context: { title: string; lines: string[]; suite: Suite },
+  context: {
+    title: string;
+    lines: string[];
+    suite: Suite;
+    arms: readonly string[];
+    tasks: readonly TaskResult[];
+    paired: readonly Paired[];
+    baseline?: { arms: readonly BaselineArm[]; measuredAt: string };
+  },
 ) {
   const suite = context.suite;
+  const baseline = context.baseline;
+  const oldest = baseline
+    ? Math.max(
+        ...baseline.arms.flatMap((arm) =>
+          arm.batches.map((batch) => hoursBetween(baseline.measuredAt, batch.startedAt)),
+        ),
+      )
+    : 0;
   return [
     `# ${context.title}`,
     "",
     ...context.lines,
     "",
+    ...(baseline
+      ? [
+          "## Baseline",
+          "",
+          "Arms this batch did not run, from stored batches measured the same way (suite, model, effort, limits, task data, judge and grading code), on this batch's tasks:",
+          "",
+          ...baseline.arms.map((arm) => baselineLine(arm, baseline.measuredAt)),
+          ...(baseline.arms.some((arm) => arm.batches.some((batch) => batch.gradingFromRevision))
+            ? [
+                "",
+                "\\* The batch's manifest predates recorded grading: its grading code was read from its revision, and a dirty checkout's changes could not be.",
+              ]
+            : []),
+          ...(suite === "online-mind2web" && oldest > 24
+            ? [
+                "",
+                `The oldest baseline run started ${oldest.toFixed(1)} hours before this batch. Live sites drift: compare against competitor runs no older than about a day, and refresh the baseline (README, "A Quiet-only round").`,
+              ]
+            : []),
+          "",
+        ]
+      : []),
     "## By arm",
     "",
     table(
@@ -213,6 +386,22 @@ export function reportMarkdown(
     ),
     ...(comparison.excluded.length
       ? ["", `Left out, blocked for every arm in every run: ${comparison.excluded.join(", ")}.`]
+      : []),
+    "",
+    "## By task",
+    "",
+    "Successes among the runs that count, per arm.",
+    "",
+    taskTable(context.tasks, context.arms, new Set(baseline?.arms.map((arm) => arm.arm))),
+    ...(context.paired.length
+      ? [
+          "",
+          "## Paired by task",
+          "",
+          "The difference of success rates on each task both arms ran, averaged over those tasks, with a 95% bootstrap interval resampling tasks: the comparison that holds the tasks' very different difficulty fixed.",
+          "",
+          ...context.paired.map(pairedLine),
+        ]
       : []),
     "",
     ...NOTES[suite],
@@ -244,11 +433,21 @@ export type ReportSource = {
   /** Which parts of a split suite the report covers, as "part 2 of 3". */
   parts?: string;
   date: string;
+  /** Runs of arms the batches did not run, from stored batches, and when these batches started. */
+  baseline?: Baseline & { measuredAt: string };
 };
 
 /** The report of `records`: `report.json`'s content and `report.md`'s text. */
 export function batchReport(records: RunRecord[], source: ReportSource) {
-  const comparison = compare(records, source.arms, source.scenarios);
+  const arms = [...source.arms, ...(source.baseline?.arms.map((arm) => arm.arm) ?? [])];
+  const everyRecord = [...records, ...(source.baseline?.records ?? [])];
+  const comparison = compare(everyRecord, arms, source.scenarios);
+  const tasks = byTask(
+    everyRecord,
+    arms,
+    source.scenarios.filter((scenario) => !comparison.excluded.includes(scenario)),
+  );
+  const pairs = pairedAll(tasks, arms);
   const notRun = source.planned - records.length;
   const judgeUsd = records.reduce((total, record) => total + (record.judge?.usd ?? 0), 0);
   const judgeCalls = records.reduce((total, record) => total + (record.judge?.calls ?? 0), 0);
@@ -265,6 +464,12 @@ export function batchReport(records: RunRecord[], source: ReportSource) {
   const markdown = reportMarkdown(comparison, {
     title: `Browser benchmark${source.suite === "track-a" ? "" : ", Online-Mind2Web"}, ${source.date}`,
     suite: source.suite,
+    arms,
+    tasks,
+    paired: pairs,
+    ...(source.baseline
+      ? { baseline: { arms: source.baseline.arms, measuredAt: source.baseline.measuredAt } }
+      : {}),
     lines: [
       `${records.length} of ${source.planned} planned runs${source.parts ? ` (${source.parts})` : ""}` +
         (stopped ? `; stopped by ${stopped}, ${notRun} not run.` : "."),
@@ -282,6 +487,9 @@ export function batchReport(records: RunRecord[], source: ReportSource) {
   const json = {
     suite: source.suite,
     comparison,
+    byTask: tasks,
+    paired: pairs,
+    ...(source.baseline ? { baseline: { arms: source.baseline.arms } } : {}),
     notRun,
     stoppedBecause: stopped ?? null,
     spentUsd: source.spentUsd,
