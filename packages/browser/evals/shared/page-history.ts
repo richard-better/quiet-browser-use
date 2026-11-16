@@ -1,27 +1,28 @@
 /**
- * Superseded page text leaves the tool loop's requests, as it leaves Quiet's runtime requests
- * (`pageHistoryRequest` in `packages/runtime/src/features/browser/page-history.ts`): an
- * observation stays in full until the superseded ones together pass a budget, then all but the
- * newest are cut down to a line saying so. What is cut follows from the history alone, so the same
- * history always gives the same request, and between collapses each request begins with the whole
- * previous one, which keeps the provider's prompt cache valid. The trace keeps every observation.
+ * Superseded page text leaves the tool loop's requests as soon as it is superseded: once a later
+ * observation of the same tab shows page text, an earlier page's text becomes a line saying so.
+ * A page is what the model reads at most once, as the competitors' agents read a page: they print
+ * the slice they want and never see the whole page again. A small text (a search's lines, one
+ * element's subtree) stays, since the model asked for exactly that and it costs little.
+ *
+ * What is cut follows from the history alone, so the same history always gives the same request.
+ * A request therefore begins with the previous one up to the page that the newest observation
+ * supersedes, the only earlier tool result that changes, which keeps the provider's prompt cache
+ * valid for everything before it. Round 2 kept superseded pages until they passed a budget of up
+ * to 150,000 characters and then cut them all at once; on Online-Mind2Web's pages (a median
+ * 16,000 characters, up to 45,000) that kept several stale pages in every request and rewrote the
+ * request from its first page at every cut. The trace keeps every observation.
  */
 import type { ModelMessage, ToolResultPart } from "ai";
 
-/** Superseded page text stays in the request until it passes the larger of this and twice the newest. */
-const MIN_BUDGET = 40_000;
-/** The budget never grows past this. */
-const MAX_BUDGET = 150_000;
-
-/** Characters of superseded page text a request may carry, given the newest page text's size. */
-export function collapseBudget(latest: number) {
-  return Math.min(MAX_BUDGET, Math.max(MIN_BUDGET, 2 * latest));
-}
+/** Page text of at most this many characters stays in the request after it is superseded. */
+export const KEPT_TEXT = 4_000;
 
 export const SUPERSEDED =
   "[Page text left out to keep the request small; a later observation supersedes it. Observe the tab again to read it.]";
 
 type Presented = {
+  tab?: string;
   observation?: {
     id?: string;
     text?: string;
@@ -68,24 +69,22 @@ function presentedOf(part: ToolResultPart) {
   return undefined;
 }
 
-type Snapshot = { message: number; part: number; id?: string; size: number };
+type Snapshot = { message: number; part: number; tab?: string; id?: string; size: number };
 
 /**
- * `messages` with superseded page text left out once it passes `budget`. An observation that a
- * later one says its text is unchanged from, or is the baseline of its changes, keeps its text:
- * the later one shows none of its own.
+ * `messages` with superseded page text left out. An observation that a later one says its text is
+ * unchanged from, or is the baseline of its changes, keeps its text: the later one shows none of
+ * its own.
  */
-export function collapseSupersededPages(
-  messages: ModelMessage[],
-  budget: (latest: number) => number = collapseBudget,
-): ModelMessage[] {
+export function collapseSupersededPages(messages: ModelMessage[]): ModelMessage[] {
   const snapshots: Snapshot[] = [];
   const referenced = new Set<string>();
   messages.forEach((message, index) => {
     if (message.role !== "tool") return;
     message.content.forEach((part, at) => {
       if (part.type !== "tool-result") return;
-      const observation = presentedOf(part)?.presented?.observation;
+      const presented = presentedOf(part)?.presented;
+      const observation = presented?.observation;
       if (!observation) return;
       if (observation.textUnchangedFrom) referenced.add(observation.textUnchangedFrom);
       if (observation.changes?.baseline) referenced.add(observation.changes.baseline);
@@ -93,24 +92,18 @@ export function collapseSupersededPages(
         snapshots.push({
           message: index,
           part: at,
+          tab: presented.tab,
           id: observation.id,
           size: observation.text.length,
         });
     });
   });
-  let collapsed = 0;
-  let visible = 0;
-  snapshots.forEach((snapshot, index) => {
-    if (index === 0) return;
-    visible += snapshots[index - 1]!.size;
-    if (visible > budget(snapshot.size)) {
-      collapsed = index;
-      visible = 0;
-    }
-  });
-  const cut = snapshots
-    .slice(0, collapsed)
-    .filter((snapshot) => snapshot.id === undefined || !referenced.has(snapshot.id));
+  const cut = snapshots.filter(
+    (snapshot, index) =>
+      snapshot.size > KEPT_TEXT &&
+      (snapshot.id === undefined || !referenced.has(snapshot.id)) &&
+      snapshots.slice(index + 1).some((later) => later.tab === snapshot.tab),
+  );
   if (!cut.length) return messages;
   const result = [...messages];
   for (const snapshot of cut) {

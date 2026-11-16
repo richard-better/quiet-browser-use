@@ -9,9 +9,9 @@
  * `packages/runtime/src/features/browser/result.ts`): the presented result as text, and the image
  * beside it as a native image part, which the AI SDK encodes for each provider. Only the newest
  * `SCREENSHOTS_IN_CONTEXT` stay in the request; older ones become a line saying so, so a run that
- * takes many screenshots does not resend them all on every call. Page text that later
- * observations supersede leaves the request the way it leaves the runtime's
- * (`collapseSupersededPages`), so one long page does not ride along in every later call.
+ * takes many screenshots does not resend them all on every call. A page's text leaves the
+ * request once a later observation of its tab supersedes it (`collapseSupersededPages`), so a
+ * request carries one page per tab, as the competitors' agents carry the slices they printed.
  */
 import {
   generateText,

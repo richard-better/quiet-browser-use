@@ -37,12 +37,12 @@ async function history(results: { name: string; input: BrowserInput; result: Bro
   return messages;
 }
 
-const observed = (id: string, text: string, extra: object = {}) => ({
+const observed = (id: string, text: string, extra: object = {}, tab = "tab-1") => ({
   name: "browser_observe",
-  input: { tab: "tab-1" },
+  input: { tab },
   result: {
     status: "succeeded" as const,
-    tab: "tab-1",
+    tab,
     observation: { id, url: "http://127.0.0.1/", title: "article", text, elements: [], ...extra },
   },
 });
@@ -82,6 +82,49 @@ test("a long page leaves the request once a later observation supersedes it", as
     article,
     "- paragraph: Cancel within 21 days. Reference REF-710.",
   ]);
+});
+
+test("a page leaves at the next observation of its tab, however small the pages", async () => {
+  // Two ordinary pages, far under any budget: the first leaves as soon as the second arrives.
+  const page = (name: string) => `- link "${name}" [ref=e1]:\n  - /url: /${name}\n`.repeat(150);
+  const messages = await history([
+    observed("list", page("list")),
+    observed("detail", page("detail")),
+  ]);
+  assert.deepEqual(texts(collapseSupersededPages(messages)), [SUPERSEDED, page("detail")]);
+});
+
+test("another tab's page is not superseded by this tab's", async () => {
+  const messages = await history([
+    observed("results", article, {}, "tab-1"),
+    observed("popup", article, {}, "tab-2"),
+  ]);
+  assert.deepEqual(texts(collapseSupersededPages(messages)), [article, article]);
+});
+
+test("each request repeats the previous one up to the page the newest supersedes", async () => {
+  const steps = [
+    observed("open", article),
+    observed("a", '- button "Next"'),
+    observed("b", '- button "Back"'),
+    observed("detail", article.replaceAll("Introduction", "Details")),
+    observed("c", '- button "Done"'),
+  ];
+  const requests: string[][] = [];
+  for (let count = 1; count <= steps.length; count++)
+    requests.push(
+      collapseSupersededPages(await history(steps.slice(0, count))).map((message) =>
+        JSON.stringify(message),
+      ),
+    );
+  // Message 0 is the task, message n the nth observation. A request that supersedes a page
+  // differs from the previous one from that page on, and only from there.
+  const firstDifference = (later: string[], earlier: string[]) =>
+    earlier.findIndex((message, at) => later[at] !== message);
+  assert.deepEqual(
+    requests.slice(1).map((request, at) => firstDifference(request, requests[at]!)),
+    [1, -1, -1, 4],
+  );
 });
 
 test("small pages stay, so each request begins with the whole previous one", async () => {
