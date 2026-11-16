@@ -208,3 +208,19 @@ On real sites Quiet is behind. The judge's reasons for its failures: it reads an
 instead of applying the site's own filters and sorts, it reports controls as broken and stops
 after about 10 calls, and it stops short of the requested end action. Round 4 works on these.
 One repetition per task: the intervals are wide.
+
+### Online-Mind2Web, 1 repetition, after round 4
+
+Parts `2026-11-16T02-33-57.865Z`, `2026-11-16T03-39-35.751Z` (stopped after 27 of 30 runs) and
+`2026-11-16T04-35-12.724Z`. 27 tasks were unblocked for all three arms.
+
+| Arm            | Success (27 common tasks) | Median cost | Median time | Median calls |
+| -------------- | ------------------------- | ----------- | ----------- | ------------ |
+| Quiet          | 16/27                     | $0.34       | 86 s        | 10           |
+| browser-use    | 13/27                     | $0.26       | 67 s        | 16           |
+| browser-use-pi | 13/27                     | $0.26       | 73 s        | 17           |
+
+The competitors, unchanged, scored 16/27 the batch before and 13/27 here: one repetition on live
+sites moves by several tasks between batches, so neither batch alone ranks the arms. Quiet's cost
+includes three upstream failures charged at their worst case (about $7) and requests three times
+the competitors' size; round 5 works on both.
