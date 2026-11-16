@@ -167,6 +167,7 @@ export async function createManagedBrowser(options: {
   localTracing?: LocalTracing;
   /** The headless browser failure videos are encoded in; Patchright's own Chromium by default. */
   evidenceBrowser?: BrowserModuleOptions["evidenceBrowser"];
+  scrubber?: BrowserModuleOptions["scrubber"];
 }) {
   await mkdir(options.stateDirectory, { recursive: true, mode: 0o700 });
   // Tasks live in memory, so files left by a service that stopped are never cleaned up by a task.
@@ -191,6 +192,7 @@ export async function createManagedBrowser(options: {
       // Started on the first failure that has a video to save, never in the tasks' browser,
       // whose tab list and screen the encoder page would otherwise join.
       evidenceBrowser: options.evidenceBrowser ?? headlessChromium,
+      scrubber: options.scrubber,
     });
     return {
       module,

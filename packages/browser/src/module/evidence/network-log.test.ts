@@ -9,6 +9,7 @@ import {
   redactUrl,
   secretForms,
 } from "./network-log";
+import { defaultScrubber } from "../../scrubber";
 
 type Timing = ReturnType<Request["timing"]>;
 type FakeResponse = ReturnType<typeof fakeResponse>;
@@ -88,23 +89,41 @@ function settle(): Promise<void> {
 test("authorization and cookie headers are redacted by name", () => {
   const forms: string[] = [];
   assert.equal(
-    redactHeaderValue("Authorization", "Bearer abcdefghijklmnop", "https://a.example/", forms),
+    redactHeaderValue(
+      "Authorization",
+      "Bearer abcdefghijklmnop",
+      "https://a.example/",
+      forms,
+      defaultScrubber,
+    ),
     "[redacted]",
   );
   assert.equal(
-    redactHeaderValue("Cookie", "sid=s3cret", "https://a.example/", forms),
+    redactHeaderValue("Cookie", "sid=s3cret", "https://a.example/", forms, defaultScrubber),
     "[redacted]",
   );
   assert.equal(
-    redactHeaderValue("Set-Cookie", "sid=s3cret; Path=/", "https://a.example/", forms),
+    redactHeaderValue(
+      "Set-Cookie",
+      "sid=s3cret; Path=/",
+      "https://a.example/",
+      forms,
+      defaultScrubber,
+    ),
     "[redacted]",
   );
-  assert.equal(redactHeaderValue("X-Api-Key", "plain", "https://a.example/", forms), "[redacted]");
   assert.equal(
-    redactHeaderValue("X-Session-Id", "plain", "https://a.example/", forms),
+    redactHeaderValue("X-Api-Key", "plain", "https://a.example/", forms, defaultScrubber),
     "[redacted]",
   );
-  assert.equal(redactHeaderValue("Accept", "text/html", "https://a.example/", forms), "text/html");
+  assert.equal(
+    redactHeaderValue("X-Session-Id", "plain", "https://a.example/", forms, defaultScrubber),
+    "[redacted]",
+  );
+  assert.equal(
+    redactHeaderValue("Accept", "text/html", "https://a.example/", forms, defaultScrubber),
+    "text/html",
+  );
 });
 
 test("sensitive header names match by part as well as by exact name", () => {
@@ -127,6 +146,7 @@ test("a relative location is resolved against the request, then its code is reda
     "/callback?code=abc123",
     "https://app.example/start",
     [],
+    defaultScrubber,
   );
   assert.equal(value, "https://app.example/callback?code=[redacted]");
   assert.equal(
@@ -135,14 +155,24 @@ test("a relative location is resolved against the request, then its code is reda
       "5; url=/next?token=tok_abcdefghijklmnopqrstuv",
       "https://app.example/x",
       [],
+      defaultScrubber,
     ),
     "5; url=https://app.example/next?token=[redacted]",
   );
   assert.equal(
-    redactHeaderValue("link", "</n?code=abc123>; rel=next", "https://app.example/x", []),
+    redactHeaderValue(
+      "link",
+      "</n?code=abc123>; rel=next",
+      "https://app.example/x",
+      [],
+      defaultScrubber,
+    ),
     "<https://app.example/n?code=[redacted]>; rel=next",
   );
-  assert.equal(redactHeaderValue("origin", "null", "https://app.example/x", []), "null");
+  assert.equal(
+    redactHeaderValue("origin", "null", "https://app.example/x", [], defaultScrubber),
+    "null",
+  );
 });
 
 test("a known password in an innocuous query parameter is redacted in every encoded form", () => {
@@ -163,6 +193,7 @@ test("a known password in an innocuous query parameter is redacted in every enco
       `https://search.example/find?q=${variant}&page=2`,
       "https://search.example/",
       forms,
+      defaultScrubber,
     );
     assert.equal(url.includes(variant), false, `${variant} leaked in ${url}`);
     assert.ok(url.includes("page=2"), url);
@@ -188,6 +219,7 @@ test("a known secret is redacted in the strict and form encodings a page may use
         `https://search.example/find?q=${encoding}&page=2`,
         "https://a/",
         forms,
+        defaultScrubber,
       );
       assert.equal(url.includes(encoding), false, `${encoding} leaked in ${url}`);
       assert.ok(url.includes("page=2"), url);
@@ -201,11 +233,16 @@ test("a known secret is redacted in the strict and form encodings a page may use
 test("a known secret mixed across encodings in one piece is redacted by decoding it", () => {
   const forms = secretForms(["Hunter2!(x)"]);
   assert.equal(
-    redactUrl("https://a.example/p?q=Hunter2%21(x)", "https://a.example/", forms),
+    redactUrl("https://a.example/p?q=Hunter2%21(x)", "https://a.example/", forms, defaultScrubber),
     "https://a.example/p?q=[redacted]",
   );
   assert.equal(
-    redactUrl("https://a.example/Hunter2%21%28x%29/next", "https://a.example/", forms),
+    redactUrl(
+      "https://a.example/Hunter2%21%28x%29/next",
+      "https://a.example/",
+      forms,
+      defaultScrubber,
+    ),
     "https://a.example/[redacted]/next",
   );
 });
@@ -218,6 +255,7 @@ test("a known secret in a referer header is redacted in the encoded forms", () =
       "https://search.example/find?q=Hunter2%21%28x%29&t=it%27s+mine",
       "https://search.example/",
       forms,
+      defaultScrubber,
     ),
     "https://search.example/find?q=[redacted]&t=[redacted]",
   );
@@ -230,6 +268,7 @@ test("a known secret that straddles the header cut leaves no prefix behind", () 
     `${"a".repeat(4_090)}hunter2-pass`,
     "https://a.example/",
     forms,
+    defaultScrubber,
   );
   assert.ok(value.endsWith("[truncated]"));
   assert.equal(value.includes("hunte"), false, "a secret prefix survived the cut");
@@ -243,6 +282,7 @@ test("a known secret that straddles the URL cut leaves no prefix behind", () => 
     `https://app.example/${"ab/".repeat(2_723)}ahunter2-pass`,
     "https://app.example/",
     forms,
+    defaultScrubber,
   );
   assert.ok(url.endsWith("[truncated]"));
   assert.equal(url.includes("hu"), false, "a secret prefix survived the cut");
@@ -256,13 +296,19 @@ test("a non-URL header's known secret is redacted, base64 included", () => {
   const forms = secretForms(["hunter2-pass"]);
   const encoded = Buffer.from("hunter2-pass").toString("base64");
   assert.equal(
-    redactHeaderValue("x-trace", `user=hunter2-pass;b=${encoded}`, "https://a.example/", forms),
+    redactHeaderValue(
+      "x-trace",
+      `user=hunter2-pass;b=${encoded}`,
+      "https://a.example/",
+      forms,
+      defaultScrubber,
+    ),
     "user=[redacted];b=[redacted]",
   );
 });
 
 test("the log keeps no cookie or secret text in its HAR", async () => {
-  const log = new NetworkLog(() => ["hunter2-pass"]);
+  const log = new NetworkLog(() => ["hunter2-pass"], { scrubber: defaultScrubber });
   const { page, emit } = fakePage();
   log.attach(page, () => 0);
   const request = fakeRequest("https://app.example/start?q=hunter2-pass", {
@@ -297,7 +343,7 @@ test("the log keeps no cookie or secret text in its HAR", async () => {
 });
 
 test("a failure text carrying a known secret is redacted", async () => {
-  const log = new NetworkLog(() => ["hunter2-pass"]);
+  const log = new NetworkLog(() => ["hunter2-pass"], { scrubber: defaultScrubber });
   const { page, emit } = fakePage();
   log.attach(page, () => 0);
   const request = {
@@ -312,7 +358,7 @@ test("a failure text carrying a known secret is redacted", async () => {
 });
 
 test("the HAR has the 1.2 envelope, timings, empty cookies and no bodies", async () => {
-  const log = new NetworkLog(() => [], { now: () => 1_000 });
+  const log = new NetworkLog(() => [], { scrubber: defaultScrubber, now: () => 1_000 });
   const { page, emit } = fakePage();
   log.attach(page, () => 0);
   const request = fakeRequest("https://app.example/page?n=1", {}, 1_000);
@@ -350,7 +396,7 @@ test("the HAR has the 1.2 envelope, timings, empty cookies and no bodies", async
 });
 
 test("requests still in flight appear marked pending", async () => {
-  const log = new NetworkLog(() => []);
+  const log = new NetworkLog(() => [], { scrubber: defaultScrubber });
   const { page, emit } = fakePage();
   log.attach(page, () => 0);
   emit("request", fakeRequest("https://app.example/slow"));
@@ -362,7 +408,7 @@ test("requests still in flight appear marked pending", async () => {
 
 test("entries older than 60 s are not exported", async () => {
   let clock = 0;
-  const log = new NetworkLog(() => [], { now: () => clock });
+  const log = new NetworkLog(() => [], { scrubber: defaultScrubber, now: () => clock });
   const { page, emit } = fakePage();
   log.attach(page, () => 0);
   const old = fakeRequest("https://app.example/old");
@@ -382,7 +428,7 @@ test("entries older than 60 s are not exported", async () => {
 });
 
 test("the entry cap drops the oldest entries and says so in the comment", () => {
-  const log = new NetworkLog(() => []);
+  const log = new NetworkLog(() => [], { scrubber: defaultScrubber });
   const { page, emit } = fakePage();
   log.attach(page, () => 0);
   for (let index = 0; index < 2_003; index += 1) {
@@ -395,7 +441,7 @@ test("the entry cap drops the oldest entries and says so in the comment", () => 
 });
 
 test("the byte cap keeps the retained text under 2 MiB", () => {
-  const log = new NetworkLog(() => []);
+  const log = new NetworkLog(() => [], { scrubber: defaultScrubber });
   const { page, emit } = fakePage();
   log.attach(page, () => 0);
   // Slashes keep each URL under the 8 KiB input bound while 400 of them exceed the 2 MiB cap.
@@ -412,7 +458,7 @@ test("the byte cap keeps the retained text under 2 MiB", () => {
 });
 
 test("header values are truncated to 4 KiB after redaction", async () => {
-  const log = new NetworkLog(() => []);
+  const log = new NetworkLog(() => [], { scrubber: defaultScrubber });
   const { page, emit } = fakePage();
   log.attach(page, () => 0);
   const request = fakeRequest("https://app.example/x", { "x-big": "a1".repeat(5_000) });
@@ -428,7 +474,7 @@ test("header values are truncated to 4 KiB after redaction", async () => {
 
 test("an entry started under an old epoch is discarded when it completes", async () => {
   let epoch = 1;
-  const log = new NetworkLog(() => []);
+  const log = new NetworkLog(() => [], { scrubber: defaultScrubber });
   const { page, emit } = fakePage();
   log.attach(page, () => epoch);
   const stale = fakeRequest("https://app.example/stale");
@@ -447,7 +493,7 @@ test("an entry started under an old epoch is discarded when it completes", async
 
 test("a completed entry is not exported once its epoch has moved on", async () => {
   let epoch = 1;
-  const log = new NetworkLog(() => []);
+  const log = new NetworkLog(() => [], { scrubber: defaultScrubber });
   const { page, emit } = fakePage();
   log.attach(page, () => epoch);
   const request = fakeRequest("https://app.example/done");
@@ -460,7 +506,7 @@ test("a completed entry is not exported once its epoch has moved on", async () =
 });
 
 test("clear drops the log and events after detach are not recorded", async () => {
-  const log = new NetworkLog(() => []);
+  const log = new NetworkLog(() => [], { scrubber: defaultScrubber });
   const { page, emit } = fakePage();
   const detach = log.attach(page, () => 0);
   const request = fakeRequest("https://app.example/one");
@@ -477,7 +523,7 @@ test("clear drops the log and events after detach are not recorded", async () =>
 
 test("a redirect of a request started under an old epoch is not exported", async () => {
   let epoch = 1;
-  const log = new NetworkLog(() => []);
+  const log = new NetworkLog(() => [], { scrubber: defaultScrubber });
   const { page, emit } = fakePage();
   log.attach(page, () => epoch);
   const first = fakeRequest("https://app.example/start");
@@ -497,33 +543,36 @@ test("a redirect of a request started under an old epoch is not exported", async
 test("a refresh header with spaces, upper case and quotes around its URL is redacted", () => {
   const origin = "https://app.example/x";
   assert.equal(
-    redactHeaderValue("refresh", "0; URL = /next?code=short-secret", origin, []),
+    redactHeaderValue("refresh", "0; URL = /next?code=short-secret", origin, [], defaultScrubber),
     "0; URL = https://app.example/next?code=[redacted]",
   );
   assert.equal(
-    redactHeaderValue("Refresh", "0; url='/next?code=short-secret'", origin, []),
+    redactHeaderValue("Refresh", "0; url='/next?code=short-secret'", origin, [], defaultScrubber),
     "0; url='https://app.example/next?code=[redacted]'",
   );
   assert.equal(
-    redactHeaderValue("refresh", '0;url = "/next?code=short-secret"', origin, []),
+    redactHeaderValue("refresh", '0;url = "/next?code=short-secret"', origin, [], defaultScrubber),
     '0;url = "https://app.example/next?code=[redacted]"',
   );
 });
 
 test("a URL-bearing header or link target that cannot be parsed is redacted whole", () => {
   const origin = "https://app.example/x";
-  assert.equal(redactHeaderValue("location", "http://[bad?code=short", origin, []), "[redacted]");
   assert.equal(
-    redactHeaderValue("link", "<http://[bad?code=short>; rel=next", origin, []),
+    redactHeaderValue("location", "http://[bad?code=short", origin, [], defaultScrubber),
+    "[redacted]",
+  );
+  assert.equal(
+    redactHeaderValue("link", "<http://[bad?code=short>; rel=next", origin, [], defaultScrubber),
     "<[redacted]>; rel=next",
   );
   assert.equal(
-    redactHeaderValue("refresh", "0; url=http://[bad?code=short", origin, []),
+    redactHeaderValue("refresh", "0; url=http://[bad?code=short", origin, [], defaultScrubber),
     "0; url=[redacted]",
   );
 });
 test("the request log's byte cap holds when headers arrive after the request", async () => {
-  const log = new NetworkLog(() => []);
+  const log = new NetworkLog(() => [], { scrubber: defaultScrubber });
   const { page, emit } = fakePage();
   log.attach(page, () => 0);
   // Each request is small when it starts; its large headers arrive later, asynchronously.

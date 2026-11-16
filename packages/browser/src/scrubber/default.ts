@@ -1,17 +1,18 @@
 /*
- * Redacts credential shapes from text before it reaches a model, a transcript, or a log. The
- * patterns name what Quiet hands out (placeholders) and what integrations commonly leak in
- * errors (provider keys, bearer values, tokens in query strings). Scrubbing is a backstop:
- * the proxy keeps real secrets out of untrusted processes; this keeps the shapes out of prose.
+ * The default scrubber: redacts credential shapes from the text and URLs the browser records
+ * about a page's requests (failed requests a model reads, the network log of failure evidence).
+ * The patterns name what services commonly leak (provider keys, bearer values, tokens in query
+ * strings). Scrubbing is a backstop that keeps the shapes out of prose; the values the browser
+ * itself typed are redacted separately, by value.
  */
+import type { Scrubber } from "./index";
 
 const REDACTED = "[redacted]";
 
 type Rule = { pattern: RegExp; replacement: string };
 
 const RULES: Rule[] = [
-  // Quiet placeholders, opaque and JWT shaped.
-  { pattern: /\bqcp_[A-Za-z0-9_-]{8,}/gu, replacement: REDACTED },
+  // JSON Web Tokens.
   {
     pattern: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/gu,
     replacement: REDACTED,
@@ -23,16 +24,16 @@ const RULES: Rule[] = [
   { pattern: /\bxox[abeprs]-[A-Za-z0-9-]{10,}/gu, replacement: REDACTED },
   { pattern: /\bAKIA[0-9A-Z]{16}\b/gu, replacement: REDACTED },
   { pattern: /\bAIza[0-9A-Za-z_-]{35}\b/gu, replacement: REDACTED },
-  // URL userinfo: a proxy URL carries the hosted server's token as its Basic password, and
-  // every installer and HTTP library echoes the whole URL back in its error text. A match
+  // URL userinfo: a proxy URL carries a token as its Basic password, and HTTP libraries echo
+  // the whole URL back in their error text. A match
   // starts only at the beginning of a run of scheme characters, so a long run is scanned once,
   // not once per character; a leading digit, dash or dot stays inside the match.
   {
     pattern: /((?<![a-z0-9+.-])[0-9+.-]*[a-z][a-z0-9+.-]*:\/\/[^\s/?#@:]+:)[^\s/?#@]+(@)/giu,
     replacement: `$1${REDACTED}$2`,
   },
-  // The hosted MCP proxy token: 32 random bytes as lower-case hex. Digests of the same shape
-  // are redacted too; a hash in prose is never worth the risk of a token beside it.
+  // 32 random bytes as lower-case hex, a common token shape. Digests of the same shape are
+  // redacted too; a hash in prose is never worth the risk of a token beside it.
   { pattern: /\b[0-9a-f]{64}\b/gu, replacement: REDACTED },
   // Bearer values in headers, logs and error text.
   { pattern: /(\bBearer\s+)[A-Za-z0-9._~+/=-]{8,}/giu, replacement: `$1${REDACTED}` },
@@ -63,34 +64,6 @@ export function scrubSecrets(text: string): string {
   let result = text;
   for (const rule of RULES) result = result.replace(rule.pattern, rule.replacement);
   return result;
-}
-
-const PRIVATE_BLOCK_BEGIN = /-----BEGIN[^\n]*PRIVATE[^\n]*-----/u;
-const PRIVATE_BLOCK_END = /-----END[^\n]*PRIVATE[^\n]*-----/u;
-
-/**
- * A scrubber for text that arrives one line at a time, such as a process's stderr. Lines inside
- * a private PEM block are dropped and the block is logged once as redacted.
- */
-export function lineScrubber(): (line: string) => string | undefined {
-  let insidePrivateBlock = false;
-  return (line) => {
-    if (insidePrivateBlock) {
-      if (PRIVATE_BLOCK_END.test(line)) insidePrivateBlock = false;
-      return undefined;
-    }
-    const begin = PRIVATE_BLOCK_BEGIN.exec(line);
-    if (!begin) return scrubSecrets(line);
-    insidePrivateBlock = !PRIVATE_BLOCK_END.test(line.slice(begin.index));
-    return `${scrubSecrets(line.slice(0, begin.index))}${REDACTED}`;
-  };
-}
-
-/** A copy of the error with its message scrubbed; the class name survives, the cause does not. */
-export function scrubError(error: Error): Error {
-  const scrubbed = new Error(scrubSecrets(error.message));
-  scrubbed.name = error.name;
-  return scrubbed;
 }
 
 /** Lower-case and without `_` or `-`, so `access_token`, `access-token` and `accessToken` compare equal. */
@@ -306,3 +279,6 @@ function scrubUrlAt(url: string, depth: number): string {
 export function scrubUrl(url: string): string {
   return scrubUrlAt(url, 0);
 }
+
+/** The scrubber the browser uses when its host passes none. */
+export const defaultScrubber: Scrubber = { scrubUrl, scrubText: scrubSecrets };

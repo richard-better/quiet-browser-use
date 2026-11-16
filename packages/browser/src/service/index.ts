@@ -5,6 +5,7 @@ import type { PlaywrightBlocker } from "@ghostery/adblocker-playwright";
 import { agentLogins, type BrowserLogins } from "./credentials";
 import { createManagedBrowser, type BrowserLauncher } from "./managed";
 import { createBrowserRoutes } from "./routes";
+import type { Scrubber } from "../scrubber";
 
 export { loadAdBlocker } from "./ad-blocker";
 export type { BrowserLogins } from "./credentials";
@@ -31,6 +32,8 @@ export async function startBrowser(options: {
   /** Human-like pointer and typing; absent, on. See `BrowserModuleOptions.humanInput`. */
   humanInput?: boolean;
   localTracing?: LocalTracing;
+  /** Scrubs credentials from the request URLs and headers the browser reports; absent, `defaultScrubber`. */
+  scrubber?: Scrubber;
 }): Promise<BrowserService> {
   const managed = await createManagedBrowser({
     launcher: options.launcher,
@@ -41,6 +44,7 @@ export async function startBrowser(options: {
     adBlocker: options.adBlocker,
     humanInput: options.humanInput,
     localTracing: options.localTracing,
+    scrubber: options.scrubber,
   });
   try {
     const routes = createBrowserRoutes({

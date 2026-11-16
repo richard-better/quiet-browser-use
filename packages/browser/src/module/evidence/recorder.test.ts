@@ -13,6 +13,7 @@ import {
   type RecordedTask,
 } from "./recorder";
 import type { EncodedVideo } from "./encoder";
+import { defaultScrubber } from "../../scrubber";
 
 /** A page with the events, main frame and document identity the recorder reads. */
 class FakePage extends EventEmitter {
@@ -116,6 +117,7 @@ function setup(
   let opened = 0;
   clockNow = 1_000_000;
   const recorder = new EvidenceRecorder({
+    scrubber: defaultScrubber,
     screencast: {
       async subscribe(_page, limits, onFrame) {
         subscriptions.push({ limits, onFrame });

@@ -52,6 +52,7 @@ import {
 } from "./actionability";
 import { captureVisual, validateVisual } from "./observation/visual";
 import { failedRequestLines, recordNetworkError, recordResponse } from "./failed-requests";
+import { defaultScrubber, type Scrubber } from "../scrubber";
 import { PageShields, type PlaywrightBlocker } from "./page-shields";
 import {
   BrowserFailure,
@@ -216,6 +217,11 @@ export type BrowserModuleOptions = {
    * tasks use. Without it, failure evidence keeps its network log and no video.
    */
   evidenceBrowser?: () => Promise<EncoderBrowser>;
+  /**
+   * Scrubs credentials from the request URLs and header values the browser reports: failed
+   * requests a model reads and the network log of failure evidence. Absent, `defaultScrubber`.
+   */
+  scrubber?: Scrubber;
 };
 
 /** Owns task authority and browser behavior; callers never receive a driver object. */
@@ -239,8 +245,10 @@ export class BrowserModule {
    */
   private readonly actionability: number;
   private readonly humanInput: boolean;
+  private readonly scrubber: Scrubber;
 
   constructor(private readonly options: BrowserModuleOptions) {
+    this.scrubber = options.scrubber ?? defaultScrubber;
     this.timeout = options.timeoutMs ?? 5000;
     this.actionability = Math.min(this.timeout, 2000);
     this.humanInput = options.humanInput ?? true;
@@ -253,6 +261,7 @@ export class BrowserModule {
       discard: (task, artifact) => this.discardEvidence(task, artifact),
       documentOf: (page) => documentOf(page, this.timeout),
       encode: options.evidenceEncoder,
+      scrubber: this.scrubber,
     });
   }
 
@@ -1064,7 +1073,7 @@ export class BrowserModule {
     const responded = (response: Response) => {
       const request = response.request();
       if (tab.network.pending.has(request)) tab.network.responded.set(request, performance.now());
-      recordResponse(tab.network.failed, request, response.status());
+      recordResponse(tab.network.failed, request, response.status(), this.scrubber);
     };
     const answered = (request: Request) => {
       tab.network.responded.delete(request);
@@ -1072,7 +1081,7 @@ export class BrowserModule {
     };
     const failed = (request: Request) => {
       answered(request);
-      recordNetworkError(tab.network.failed, request, request.failure()?.errorText);
+      recordNetworkError(tab.network.failed, request, request.failure()?.errorText, this.scrubber);
     };
     page.on("framenavigated", navigated);
     page.on("request", requested);

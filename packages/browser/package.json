@@ -31,7 +31,6 @@
     "@quietlabs/browser-contract": "workspace:*",
     "@quietlabs/cloudflare": "workspace:*",
     "@quietlabs/contract": "workspace:*",
-    "@quietlabs/credential-scrub": "workspace:*",
     "@quietlabs/personal-data-client": "workspace:*",
     "@quietlabs/sandbox-client": "workspace:*",
     "@quietlabs/telemetry": "workspace:*",

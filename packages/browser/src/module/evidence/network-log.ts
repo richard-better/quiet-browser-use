@@ -1,5 +1,5 @@
-import { scrubSecrets, scrubUrl } from "@quietlabs/credential-scrub";
 import type { Page, Request, Response } from "patchright";
+import type { Scrubber } from "../../scrubber";
 
 /*
  * The network half of failure evidence: a rolling record of one tab's requests. Every retained
@@ -151,6 +151,7 @@ export function redactUrl(
   value: string,
   requestUrl: string,
   forms: readonly (string | RegExp)[],
+  scrubber: Scrubber,
 ): string {
   let absolute: string;
   try {
@@ -159,7 +160,10 @@ export function redactUrl(
     // A value that does not parse may still carry a code, so it is redacted whole.
     return REDACTED;
   }
-  const redacted = redactEncodedPieces(redactKnownValues(scrubUrl(absolute), forms), forms);
+  const redacted = redactEncodedPieces(
+    redactKnownValues(scrubber.scrubUrl(absolute), forms),
+    forms,
+  );
   return bounded(redacted, MAX_URL_LENGTH);
 }
 
@@ -193,11 +197,14 @@ export function redactHeaderValue(
   value: string,
   requestUrl: string,
   forms: readonly (string | RegExp)[],
+  scrubber: Scrubber,
 ): string {
   if (isSensitiveHeader(name)) return REDACTED;
   const lower = name.toLowerCase();
-  const text = URL_HEADERS.has(lower) ? redactUrlHeader(lower, value, requestUrl, forms) : value;
-  return bounded(redactKnownValues(scrubSecrets(text), forms), MAX_HEADER_VALUE);
+  const text = URL_HEADERS.has(lower)
+    ? redactUrlHeader(lower, value, requestUrl, forms, scrubber)
+    : value;
+  return bounded(redactKnownValues(scrubber.scrubText(text), forms), MAX_HEADER_VALUE);
 }
 
 function redactUrlHeader(
@@ -205,26 +212,27 @@ function redactUrlHeader(
   value: string,
   requestUrl: string,
   forms: readonly (string | RegExp)[],
+  scrubber: Scrubber,
 ): string {
   switch (lower) {
     case "refresh": {
       // `5; url=/next` carries a URL after the delay, with any spacing, case or quotes around it.
       const match = /^([^;]*;\s*url\s*=\s*)(['"]?)(.*?)\2$/iu.exec(value);
       if (match && match[3]) {
-        return `${match[1]}${match[2]}${redactUrl(match[3], requestUrl, forms)}${match[2]}`;
+        return `${match[1]}${match[2]}${redactUrl(match[3], requestUrl, forms, scrubber)}${match[2]}`;
       }
       // A bare delay has nothing to redact; any other value that looks like a URL is redacted whole.
       return /[=/?:]/u.test(value) ? REDACTED : value;
     }
     case "link":
       return value.replace(/<([^<>]*)>/gu, (_, target: string) => {
-        return `<${redactUrl(target, requestUrl, forms)}>`;
+        return `<${redactUrl(target, requestUrl, forms, scrubber)}>`;
       });
     case "origin":
       // An origin is absolute or the word `null`; resolving `null` would invent a path.
-      return value === "null" ? value : redactUrl(value, value, forms);
+      return value === "null" ? value : redactUrl(value, value, forms, scrubber);
     default:
-      return redactUrl(value, requestUrl, forms);
+      return redactUrl(value, requestUrl, forms, scrubber);
   }
 }
 
@@ -232,10 +240,11 @@ function sanitizeHeaders(
   headers: Record<string, string>,
   requestUrl: string,
   forms: readonly (string | RegExp)[],
+  scrubber: Scrubber,
 ): HarHeader[] {
   return Object.entries(headers).map(([name, value]) => ({
     name: name.toLowerCase(),
-    value: redactHeaderValue(name, value, requestUrl, forms),
+    value: redactHeaderValue(name, value, requestUrl, forms, scrubber),
   }));
 }
 
@@ -243,8 +252,12 @@ function bounded(value: string, limit: number): string {
   return value.length > limit ? `${value.slice(0, limit)}[truncated]` : value;
 }
 
-function sanitizeText(text: string, forms: readonly (string | RegExp)[]): string {
-  return bounded(redactKnownValues(scrubSecrets(text), forms), MAX_HEADER_VALUE);
+function sanitizeText(
+  text: string,
+  forms: readonly (string | RegExp)[],
+  scrubber: Scrubber,
+): string {
+  return bounded(redactKnownValues(scrubber.scrubText(text), forms), MAX_HEADER_VALUE);
 }
 
 function sizeOf(entry: Entry): number {
@@ -380,6 +393,7 @@ export interface HarFile {
 export class NetworkLog {
   private readonly secrets: () => Iterable<string | RegExp>;
   private readonly now: () => number;
+  private readonly scrubber: Scrubber;
   private readonly entries: Entry[] = [];
   private readonly pending = new Map<Request, Pending>();
   /**
@@ -390,8 +404,12 @@ export class NetworkLog {
   private limitDrops: number[] = [];
   private bytes = 0;
 
-  constructor(secrets: () => Iterable<string | RegExp>, options: { now?: () => number } = {}) {
+  constructor(
+    secrets: () => Iterable<string | RegExp>,
+    options: { scrubber: Scrubber; now?: () => number },
+  ) {
     this.secrets = secrets;
+    this.scrubber = options.scrubber;
     this.now = options.now ?? Date.now;
   }
 
@@ -454,7 +472,7 @@ export class NetworkLog {
       epoch: this.startEpochOf(request, epoch),
       startedAt: this.now(),
       method: request.method(),
-      url: redactUrl(requestUrl, requestUrl, this.forms()),
+      url: redactUrl(requestUrl, requestUrl, this.forms(), this.scrubber),
       resourceType: request.resourceType(),
       requestHeaders: [],
       status: 0,
@@ -471,7 +489,12 @@ export class NetworkLog {
     this.entries.push(entry);
     this.measure(entry);
     this.enqueue(record, async () => {
-      entry.requestHeaders = sanitizeHeaders(await headers, requestUrl, this.forms());
+      entry.requestHeaders = sanitizeHeaders(
+        await headers,
+        requestUrl,
+        this.forms(),
+        this.scrubber,
+      );
       this.measure(entry);
     });
     this.trim(entry.startedAt);
@@ -500,8 +523,8 @@ export class NetworkLog {
       const { entry } = record;
       const forms = this.forms();
       entry.status = status;
-      entry.statusText = sanitizeText(statusText, forms);
-      entry.responseHeaders = sanitizeHeaders(await headers, requestUrl, forms);
+      entry.statusText = sanitizeText(statusText, forms, this.scrubber);
+      entry.responseHeaders = sanitizeHeaders(await headers, requestUrl, forms, this.scrubber);
       this.measure(entry);
     });
   }
@@ -528,7 +551,7 @@ export class NetworkLog {
     const timing = request.timing();
     const failure = request.failure()?.errorText ?? "request failed";
     this.enqueue(record, async () => {
-      record.entry.failure = sanitizeText(failure, this.forms());
+      record.entry.failure = sanitizeText(failure, this.forms(), this.scrubber);
       this.complete(record.entry, timing);
     });
   }

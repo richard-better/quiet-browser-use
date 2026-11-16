@@ -9,6 +9,7 @@ import type { ScreencastFrame, Screencast, ScreencastLimits } from "../live/scre
 import { encodeVideo, withDeadline, type EncodedVideo, type EncodeFrame } from "./encoder";
 import { FrameBudget, FrameBuffer, type EvidenceFrame } from "./frames";
 import { NetworkLog, type HarFile } from "./network-log";
+import type { Scrubber } from "../../scrubber";
 
 /** The screencast size evidence asks for; the producer may send larger frames for live view. */
 export const RECORDING_LIMITS: ScreencastLimits = { maxWidth: 1280, maxHeight: 960, quality: 60 };
@@ -78,6 +79,8 @@ export type EvidenceRecorderOptions<T extends RecordedTask> = {
   /** The document a page holds now, or undefined when the page cannot say. */
   documentOf(page: Page): Promise<number | undefined>;
   encode?: EvidenceEncoder;
+  /** Scrubs the URLs and header values of the network log. */
+  scrubber: Scrubber;
   now?: () => number;
 };
 
@@ -154,7 +157,10 @@ export class EvidenceRecorder<T extends RecordedTask = RecordedTask> {
       task,
       page,
       frames: this.budget.buffer(),
-      network: new NetworkLog(() => task.secrets.networkValues(), { now: this.now }),
+      network: new NetworkLog(() => task.secrets.networkValues(), {
+        scrubber: this.options.scrubber,
+        now: this.now,
+      }),
       stopNetwork: () => {},
       forgotten: false,
     };

@@ -44,7 +44,6 @@
         "@quietlabs/browser-contract": "workspace:*",
         "@quietlabs/cloudflare": "workspace:*",
         "@quietlabs/contract": "workspace:*",
-        "@quietlabs/credential-scrub": "workspace:*",
         "@quietlabs/personal-data-client": "workspace:*",
         "@quietlabs/sandbox-client": "workspace:*",
         "@quietlabs/telemetry": "workspace:*",
@@ -142,16 +141,6 @@
         "@types/bun": "^1.4.4",
         "@types/node": "^24.19.2",
         "@typescript/native": "npm:typescript@^7.0.2",
-      },
-    },
-    "packages/credential-scrub": {
-      "name": "@quietlabs/credential-scrub",
-      "version": "0.1.0",
-      "devDependencies": {
-        "@quietlabs/tsconfig": "workspace:*",
-        "@types/bun": "^1.4.4",
-        "@typescript/native": "npm:typescript@^7.0.2",
-        "zod": "catalog:",
       },
     },
     "packages/dev-session": {
@@ -696,8 +685,6 @@
     "@quietlabs/contract": ["@quietlabs/contract@workspace:packages/contract"],
 
     "@quietlabs/conversation-projection": ["@quietlabs/conversation-projection@workspace:packages/conversation-projection"],
-
-    "@quietlabs/credential-scrub": ["@quietlabs/credential-scrub@workspace:packages/credential-scrub"],
 
     "@quietlabs/dev-session": ["@quietlabs/dev-session@workspace:packages/dev-session"],
 

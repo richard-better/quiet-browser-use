@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { chromium } from "patchright";
 import { NetworkLog } from "./network-log";
+import { defaultScrubber } from "../../scrubber";
 
 test("a real redirect with a cookie and a code is logged without the code, cookie or password", async () => {
   const server = createServer((request, response) => {
@@ -29,7 +30,7 @@ test("a real redirect with a cookie and a code is logged without the code, cooki
   });
   try {
     const page = await browser.newPage();
-    const log = new NetworkLog(() => ["hunter2-pass"]);
+    const log = new NetworkLog(() => ["hunter2-pass"], { scrubber: defaultScrubber });
     log.attach(page, () => 0);
     await page.goto(`${origin}/start?q=hunter2-pass`);
     await page.waitForLoadState("load");

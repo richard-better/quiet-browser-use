@@ -4,6 +4,7 @@ import { ariaElements } from "@quietlabs/browser-contract";
 import { CredentialRedaction } from "./credential-redaction";
 import { redactAria } from "./observation/aria-redaction";
 import { redactUrl, secretForms, redactHeaderValue } from "./evidence/network-log";
+import { defaultScrubber } from "../scrubber";
 
 test("registered PANs survive formatting changes without disclosure in text, fragments or URLs", () => {
   for (const pan of ["123456789012", "4242424242424242", "1234567890123456789"]) {
@@ -28,6 +29,7 @@ test("registered PANs survive formatting changes without disclosure in text, fra
         `https://checkout.test/?value=${encodeURIComponent(grouped)}`,
         "https://checkout.test",
         secretForms(policy.networkValues()),
+        defaultScrubber,
       );
       assert.ok(decodeURIComponent(url).includes("[redacted]"));
     }
@@ -94,11 +96,16 @@ test("short credentials remain protected in HAR tokens and encoded values", () =
   const forms = secretForms(policy.networkValues());
   for (const value of ["123", "MTIz", "%31%32%33"]) {
     assert.ok(
-      redactUrl(`https://site.test/?cvc=${value}`, "https://site.test", forms).includes("redacted"),
+      redactUrl(
+        `https://site.test/?cvc=${value}`,
+        "https://site.test",
+        forms,
+        defaultScrubber,
+      ).includes("redacted"),
     );
   }
   assert.equal(
-    redactHeaderValue("x-public", "value=MTIz", "https://site.test", forms),
+    redactHeaderValue("x-public", "value=MTIz", "https://site.test", forms, defaultScrubber),
     "value=[redacted]",
   );
 });
