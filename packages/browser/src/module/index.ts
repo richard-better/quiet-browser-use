@@ -29,7 +29,12 @@ import { BrowserTimings } from "./timing";
 import type { SiteProcedures } from "./site-procedures";
 import { LiveView } from "./live/live-view";
 import { Screencast } from "./live/screencast";
-import { EvidenceRecorder, type EvidenceEncoder, type EvidenceWindow } from "./evidence/recorder";
+import {
+  EvidenceRecorder,
+  type EncoderBrowser,
+  type EvidenceEncoder,
+  type EvidenceWindow,
+} from "./evidence/recorder";
 import { OwnerControls } from "./live/owner-controls";
 import type { LiveFramePreview, OwnerInput } from "@quietlabs/browser-contract";
 import { targetFingerprint } from "./target";
@@ -206,6 +211,11 @@ export type BrowserModuleOptions = {
   humanInput?: boolean;
   /** Encodes failure recordings. Tests substitute it to read the frames a recording was made from. */
   evidenceEncoder?: EvidenceEncoder;
+  /**
+   * Starts the headless browser failure recordings are encoded in, apart from the browser the
+   * tasks use. Without it, failure evidence keeps its network log and no video.
+   */
+  evidenceBrowser?: () => Promise<EncoderBrowser>;
 };
 
 /** Owns task authority and browser behavior; callers never receive a driver object. */
@@ -238,7 +248,7 @@ export class BrowserModule {
     this.timings = new BrowserTimings(options.localTracing);
     this.recorder = new EvidenceRecorder<Task>({
       screencast: this.screencast,
-      sessions: options.sessions,
+      openEncoderBrowser: options.evidenceBrowser,
       store: (task, file) => this.keep(task, file),
       discard: (task, artifact) => this.discardEvidence(task, artifact),
       documentOf: (page) => documentOf(page, this.timeout),

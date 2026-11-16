@@ -42,6 +42,7 @@ export function browserModuleTests() {
     const owner = await browser.newContext();
     const agent = await browser.newContext();
     const handoffs: string[] = [];
+    const encoderBrowsers: Browser[] = [];
     const module = new BrowserModule({
       sessions: testSessions({
         contexts: { owner, agent },
@@ -52,6 +53,18 @@ export function browserModuleTests() {
       timeoutMs: 1500,
       humanInput: options.humanInput,
       evidenceEncoder: options.evidenceEncoder,
+      // A test that encodes videos gets the separate headless browser the service starts.
+      evidenceBrowser: options.evidenceEncoder
+        ? async () => {
+            const started = await chromium.launch({
+              channel: "chromium",
+              headless: true,
+              executablePath: process.env.QUIET_TEST_CHROME,
+            });
+            encoderBrowsers.push(started);
+            return started;
+          }
+        : undefined,
       onHandoff: async (request) => {
         handoffs.push(request.tab);
       },
@@ -65,7 +78,10 @@ export function browserModuleTests() {
       owner,
       agent,
       handoffs,
+      /** The headless browsers the module started to encode videos in. */
+      encoderBrowsers,
       async close() {
+        await module.close();
         await owner.close();
         await agent.close();
       },
@@ -74,6 +90,10 @@ export function browserModuleTests() {
   return {
     get fixture() {
       return fixture;
+    },
+    /** The Chromium the tasks' contexts belong to. */
+    get browser() {
+      return browser;
     },
     setup,
     tab(result: BrowserResult) {

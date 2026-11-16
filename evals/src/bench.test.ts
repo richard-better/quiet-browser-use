@@ -365,18 +365,17 @@ test("every arm runs a live task, WebJudge grades it on the harness's screenshot
         continue;
       }
       // The last look is the page the agent answered on, taken by the harness for every arm: its
-      // own tab, past the popup it left open and, for Quiet, past the encoder page its failed
-      // operation opened.
+      // own tab, past the popup it left open. Quiet's failed operation saved its evidence video
+      // in a headless browser of its own, so its encoder page is not among the agent browser's.
       expect(looks.at(-1)).toMatchObject({ title: "Example Shop" });
       expect(looks.at(-1)!.url).toEndWith("/shop?page=2");
       expect(looks.at(-1)!.screenshot).toBeString();
       expect(looks.at(-1)!.others).toEqual(
-        expect.arrayContaining([
-          expect.stringMatching(/\/deals$/),
-          ...(name.includes("-quiet-") ? ["https://encoder.invalid/"] : []),
-        ]),
+        expect.arrayContaining([expect.stringMatching(/\/deals$/)]),
       );
-      expect(looks.map((look) => look.url)).not.toContain("https://encoder.invalid/");
+      expect(looks.flatMap((look) => [look.url, ...(look.others ?? [])])).not.toContain(
+        "https://encoder.invalid/",
+      );
       expect(record.grade).toMatchObject({ outcome: "success", acceptable: true, blocked: false });
       const grade = record.grade as { screenshots: number; judge: { input: string } };
       // Key points, one call per screenshot, and the outcome.

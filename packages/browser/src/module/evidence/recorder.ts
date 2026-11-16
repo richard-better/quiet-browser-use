@@ -1,12 +1,9 @@
 import type { CredentialRedaction } from "../credential-redaction";
-import { randomUUID } from "node:crypto";
-import type { BrowserContext, Frame, Page } from "patchright";
+import type { Browser, Frame, Page } from "patchright";
 import {
   BROWSER_ARTIFACT_MAX_BYTES,
-  type BrowserAccountScope,
   type BrowserArtifact,
   type BrowserEvidenceKind,
-  type BrowserIdentity,
 } from "@quietlabs/browser-contract";
 import type { ScreencastFrame, Screencast, ScreencastLimits } from "../live/screencast";
 import { encodeVideo, withDeadline, type EncodedVideo, type EncodeFrame } from "./encoder";
@@ -23,8 +20,10 @@ const VIDEO_WAIT_MS = 30_000;
 /** Encodes waiting or running at once. Each holds its window's frames, so saves past this skip the video. */
 const MAX_PENDING_ENCODES = 3;
 const HALF_BITRATE = 1_000_000;
-/** How long the encoder page gets to open; a page that misses it is closed when it finishes. */
-const ENCODER_OPEN_MS = 10_000;
+/** How long the encoder browser and page get to open; one that misses it is closed when it opens. */
+const ENCODER_OPEN_MS = 15_000;
+/** How long the encoder browser stays open after its last encode, for the saves that come in bursts. */
+const ENCODER_IDLE_MS = 60_000;
 /** How long close waits for a running encode or an open to stop before it returns anyway. */
 const CLOSE_WAIT_MS = 5_000;
 /** Chromium's capture-to-arrival delay is far below this; frames that arrive sooner may predate a resume. */
@@ -32,6 +31,11 @@ const UNSTAMPED_FRAME_GRACE_MS = 500;
 const ENCODER_ORIGIN = "https://encoder.invalid";
 
 export type EvidenceEncoder = typeof encodeVideo;
+/**
+ * A browser of the recorder's own, never the agent's: its encoder page would otherwise be a tab
+ * the agent's browser lists, and a window on the screen of a headed one.
+ */
+export type EncoderBrowser = Pick<Browser, "newPage" | "close">;
 /** The tab fields the recorder reads. */
 export type RecordedTab = {
   id: string;
@@ -55,15 +59,12 @@ export type EvidenceWindow = {
 
 export type EvidenceRecorderOptions<T extends RecordedTask> = {
   screencast: Pick<Screencast, "subscribe">;
-  /** Leases the encoder page's context under a key of the recorder's own. */
-  sessions: {
-    acquire(
-      taskId: string,
-      identity: BrowserIdentity,
-      scope: BrowserAccountScope,
-    ): Promise<BrowserContext>;
-    release(taskId: string): Promise<void>;
-  };
+  /**
+   * Starts the headless browser videos are encoded in. It starts on the first save that has
+   * frames, closes after a minute without one, and closes with the recorder. Without it, saves
+   * keep their network log and no video.
+   */
+  openEncoderBrowser?: () => Promise<EncoderBrowser>;
   /**
    * Writes a finished file into the task, as the module's other artifacts are written. The kind
    * is kept with the artifact so later results can say what the file is.
@@ -121,17 +122,15 @@ export class EvidenceRecorder<T extends RecordedTask = RecordedTask> {
   private readonly budget = new FrameBudget();
   private readonly lastBundle = new WeakMap<RecordedTab, number>();
   private readonly bundleCount = new WeakMap<T, number>();
-  /** One lease for the encoder page, so its context is released with the recorder. */
-  private readonly encoderKey = `evidence:${randomUUID()}`;
-  /** The lease of the latest open; each open takes its own key, so a late release cannot touch a newer one. */
-  private encoderLease?: string;
-  private openCount = 0;
   /** Encodes queued or running, each told to stop when the recorder closes. */
   private readonly jobs = new Set<AbortController>();
   private readonly encode: EvidenceEncoder;
   private readonly now: () => number;
+  private encoderBrowser?: EncoderBrowser;
   private encoderPage?: Page;
-  private opening?: Promise<Page>;
+  /** Closes the encoder browser once no encode has used it for `ENCODER_IDLE_MS`. */
+  private idle?: ReturnType<typeof setTimeout>;
+  private opening?: Promise<{ browser: EncoderBrowser; page: Page }>;
   /** Encodes run one at a time on the encoder page; each waits for the one before it. */
   private queue: Promise<void> = Promise.resolve();
   private pendingEncodes = 0;
@@ -406,21 +405,26 @@ export class EvidenceRecorder<T extends RecordedTask = RecordedTask> {
     await recording.stopFrames?.();
   }
 
-  /** Stops every recording and releases the encoder page's context. */
+  /** Stops every recording and closes the encoder browser. */
   async close(): Promise<void> {
     this.closed = true;
     for (const page of this.recordings.keys()) await this.forget(page);
     // Queued encodes give up when their turn comes; the running one is told to stop between batches.
     for (const job of this.jobs) job.abort();
+    clearTimeout(this.idle);
     await settleWithin(this.queue, CLOSE_WAIT_MS);
     await settleWithin(this.opening, CLOSE_WAIT_MS);
-    const page = this.encoderPage;
+    await this.closeEncoder();
+  }
+
+  private async closeEncoder() {
+    const browser = this.encoderBrowser;
+    this.encoderBrowser = undefined;
     this.encoderPage = undefined;
-    if (page)
-      await withDeadline(page.close(), CLOSE_WAIT_MS, "encoder page close timed out").catch(
+    if (browser)
+      await withDeadline(browser.close(), CLOSE_WAIT_MS, "encoder browser close timed out").catch(
         () => {},
       );
-    if (this.encoderLease) await this.options.sessions.release(this.encoderLease).catch(() => {});
   }
 
   private receive(recording: Recording<T>, frame: ScreencastFrame) {
@@ -480,7 +484,9 @@ export class EvidenceRecorder<T extends RecordedTask = RecordedTask> {
     frames: EvidenceFrame[],
     signal?: AbortSignal,
   ): Promise<EncodedVideo | undefined> {
-    if (this.pendingEncodes >= MAX_PENDING_ENCODES) return Promise.resolve(undefined);
+    const openBrowser = this.options.openEncoderBrowser;
+    if (this.pendingEncodes >= MAX_PENDING_ENCODES || !openBrowser)
+      return Promise.resolve(undefined);
     // A video has one frame size, set by its first frame; the newest size is the one to keep.
     const latest = frames[frames.length - 1]!;
     let inputs: EncodeFrame[] | undefined = frames
@@ -500,10 +506,11 @@ export class EvidenceRecorder<T extends RecordedTask = RecordedTask> {
     this.jobs.add(abandon);
     const run = this.queue.then(async () => {
       started = true;
+      clearTimeout(this.idle);
       try {
         const encodeInputs = inputs;
         if (!encodeInputs || stop.aborted || this.closed) return undefined;
-        const page = await this.encoder();
+        const page = await this.encoder(openBrowser);
         let video = await this.encode(page, encodeInputs, { signal: stop });
         // The re-encode keeps the first encode's codec, so the file stays the same kind.
         if (video.bytes.length > BROWSER_ARTIFACT_MAX_BYTES)
@@ -517,6 +524,7 @@ export class EvidenceRecorder<T extends RecordedTask = RecordedTask> {
         releaseSlot();
         inputs = undefined;
         this.jobs.delete(abandon);
+        this.idleAfter();
       }
     });
     this.queue = run.then(
@@ -539,55 +547,78 @@ export class EvidenceRecorder<T extends RecordedTask = RecordedTask> {
     return Promise.race([run, waited]).finally(() => clearTimeout(timer));
   }
 
-  private async encoder(): Promise<Page> {
+  /**
+   * Closes the encoder browser after `ENCODER_IDLE_MS` without an encode. The close takes its
+   * turn in the encode queue, so it never closes the browser under an encode.
+   */
+  private idleAfter() {
+    clearTimeout(this.idle);
+    if (this.closed) return;
+    this.idle = setTimeout(() => {
+      this.queue = this.queue.then(() => (this.jobs.size ? undefined : this.closeEncoder()));
+    }, ENCODER_IDLE_MS);
+    this.idle.unref?.();
+  }
+
+  private async encoder(open: () => Promise<EncoderBrowser>): Promise<Page> {
     if (this.encoderPage && !this.encoderPage.isClosed()) return this.encoderPage;
-    this.opening ??= this.openWithin().finally(() => {
+    this.opening ??= this.openWithin(open).finally(() => {
       this.opening = undefined;
     });
-    const page = await this.opening;
-    // close() ran while the page was opening, so it could not close the page or release the lease.
+    const opened = await this.opening;
+    // close() ran while the browser was opening, so it could not close it.
     if (this.closed) {
-      await page.close().catch(() => {});
-      if (this.encoderLease) await this.options.sessions.release(this.encoderLease).catch(() => {});
+      await opened.browser.close().catch(() => {});
       throw new Error("Evidence recorder is closed.");
     }
-    this.encoderPage = page;
-    return page;
+    // A page that closed under an open browser is replaced by one in a fresh browser.
+    if (this.encoderBrowser !== opened.browser) await this.encoderBrowser?.close().catch(() => {});
+    this.encoderBrowser = opened.browser;
+    this.encoderPage = opened.page;
+    return opened.page;
   }
 
   /**
-   * Opens the encoder page within `ENCODER_OPEN_MS`. An open that misses the deadline is abandoned:
-   * whatever it finishes later is closed and its lease released, so the next open starts clean.
+   * Opens the encoder browser and page within `ENCODER_OPEN_MS`. An open that misses the deadline
+   * is abandoned: whatever it finishes later is closed, so the next open starts clean.
    */
-  private openWithin(): Promise<Page> {
-    const key = `${this.encoderKey}:${++this.openCount}`;
-    this.encoderLease = key;
-    const opening = this.openEncoder(key);
-    const deadline = withDeadline(opening, ENCODER_OPEN_MS, "Evidence encoder page did not open.");
-    // An open that fails or misses the deadline is cleaned up when, and if, it finishes.
+  private openWithin(
+    open: () => Promise<EncoderBrowser>,
+  ): Promise<{ browser: EncoderBrowser; page: Page }> {
+    const opening = this.openEncoder(open);
+    const deadline = withDeadline(
+      opening,
+      ENCODER_OPEN_MS,
+      "Evidence encoder browser did not open.",
+    );
     deadline.catch(() => {
       void opening.then(
-        async (page) => {
-          await page.close().catch(() => {});
-          await this.options.sessions.release(key).catch(() => {});
-        },
-        () => this.options.sessions.release(key).catch(() => {}),
+        ({ browser }) => browser.close().catch(() => {}),
+        () => {},
       );
     });
     return deadline;
   }
 
-  /** A secure page with no network access, since WebCodecs is hidden from about:blank. */
-  private async openEncoder(key: string): Promise<Page> {
-    const context = await this.options.sessions.acquire(key, "temporary", {
-      origin: ENCODER_ORIGIN,
-    });
-    const page = await context.newPage();
-    await page.route(`${ENCODER_ORIGIN}/**`, (route) =>
-      route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Quiet</title>" }),
-    );
-    await page.goto(`${ENCODER_ORIGIN}/`);
-    return page;
+  /**
+   * A headless browser with one secure page and no network access, since WebCodecs is hidden
+   * from about:blank. A browser whose page fails to open is closed again.
+   */
+  private async openEncoder(
+    open: () => Promise<EncoderBrowser>,
+  ): Promise<{ browser: EncoderBrowser; page: Page }> {
+    const browser = await open();
+    try {
+      const page = await browser.newPage();
+      await page.route(`${ENCODER_ORIGIN}/**`, (route) =>
+        route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Quiet</title>" }),
+      );
+      await page.goto(`${ENCODER_ORIGIN}/`);
+      return { browser, page };
+    } catch (error) {
+      await browser.close().catch(() => {});
+      throw error;
+    }
   }
 }
 

@@ -137,6 +137,23 @@ test(
       assert.ok(!har.includes(COOKIE_VALUE), "the cookie value is not in the HAR");
       assert.ok(!har.includes(AUTH_TOKEN), "the Authorization value is not in the HAR");
       assert.equal(spy.encoded.length, 1);
+
+      // The video was encoded in a headless browser of the recorder's own: its page is neither
+      // one of the task's tabs nor a page of the browser the task works in.
+      const listed = await a.execute("browser_tabs", {});
+      assert.deepEqual(
+        listed.tabs?.map((item) => item.id),
+        [id],
+      );
+      const pages = suite.browser.contexts().flatMap((context) => context.pages());
+      assert.ok(
+        pages.every((page) => !page.url().includes("encoder.invalid")),
+        pages.map((page) => page.url()).join(", "),
+      );
+      assert.equal(s.encoderBrowsers.length, 1);
+      assert.equal(s.encoderBrowsers[0]!.isConnected(), true);
+      await s.module.close();
+      assert.equal(s.encoderBrowsers[0]!.isConnected(), false, "it closes with the recorder");
     } finally {
       await s.close();
       await server.close();

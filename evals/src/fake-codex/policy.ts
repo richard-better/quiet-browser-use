@@ -507,10 +507,10 @@ const POPUP_LINK = `(() => { const link = document.querySelector('a[target="_bla
 /**
  * A live task, scripted, the same way in every arm: open the start page, click a link that
  * opens a popup and leave it, go on in the first tab to the start page's `?page=2`, and stop.
- * Quiet's click ends failed on purpose, so its failure-evidence recorder opens its encoder page
- * (`https://encoder.invalid/`, in a context of its own) after the agent's tab, as gpt-6.1-sol's
- * failed operations did in the 2026-11-15 batch. The harness's looks must follow the first tab
- * past the popup and the encoder page.
+ * Quiet's click ends failed on purpose, so its failure-evidence recorder saves a video, as
+ * gpt-6.1-sol's failed operations did in the 2026-11-15 batch; it encodes it in a headless browser
+ * of its own, which must not show up in the agent's browser. The harness's looks must follow the
+ * first tab past the popup.
  */
 function online(request: RequestView, url: string): FakeTurn {
   const seen = request.outputs.map(textOf).join("\n");

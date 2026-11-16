@@ -194,9 +194,11 @@ site. Browser Use publishes its own scores on this benchmark, so ours can be set
 - **Which page is the agent's.** One rule for every arm (`agentPage` in `observer.ts`):
   1. Only web pages count: `http:` and `https:` page targets. `about:`, `chrome:`, `data:`,
      `devtools:` and extension pages, workers, and pages on the reserved `.invalid` domain are
-     never the agent's. Quiet's failure-evidence recorder opens `https://encoder.invalid/` in its
-     own context whenever an operation ends failed or uncertain, and keeps it open; under the
-     earlier rule (the newest tab) every later look showed that blank page.
+     never the agent's. Quiet's failure-evidence recorder used to open `https://encoder.invalid/`
+     in a context of the agent's browser whenever an operation ended failed or uncertain, and kept
+     it open; under the earlier rule (the newest tab) every later look showed that blank page. It
+     now encodes in a headless browser of its own, started from Patchright's Chromium rather than
+     the arm's wrapper, so the observer never sees it.
   2. Among the web pages, the one the agent last opened or navigated: Chrome reports every page's
      creation and every change of its URL to the observer's browser-level client, which counts
      them in order. A look, a title change or a client attaching does not count.
@@ -255,5 +257,5 @@ offers an identity the run is not admitted with fails the run. And unless its in
 a placeholder, it answers a receipt with the page's whole receipt line, as gpt-6.1-sol did. On an
 Online-Mind2Web task every arm opens the start page, clicks a link that opens a popup, leaves it,
 and goes on in its first tab; Quiet's click ends failed on purpose, so its evidence recorder
-opens its encoder page after the agent's tab, as it did in the first real batch. The test then
-checks that every arm's last look is its own tab.
+saves a video, as it did in the first real batch. The test then checks that every arm's last look
+is its own tab, and that Quiet's encoder page is in none of the agent browser's looks.

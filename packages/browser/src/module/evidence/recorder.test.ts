@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { describe, it } from "node:test";
 import type { BrowserArtifact } from "@quietlabs/browser-contract";
-import type { BrowserContext, Page } from "patchright";
+import type { Page } from "patchright";
 import type { ScreencastFrame, ScreencastLimits } from "../live/screencast";
 import {
   EvidenceRecorder,
+  type EncoderBrowser,
   type EvidenceEncoder,
   type RecordedTab,
   type RecordedTask,
@@ -80,24 +81,39 @@ function settle(): Promise<void> {
 /** What the fake encoder returns by default: an MP4, the browser's H.264 output. */
 const VIDEO = { bytes: Buffer.from("video"), mediaType: "video/mp4" as const };
 
+/** The recorder's own headless browser: it hands out the encoder page and records its close. */
+class FakeBrowser {
+  closes = 0;
+  constructor(private readonly page: FakePage) {}
+  async newPage() {
+    return asPage(this.page);
+  }
+  async close() {
+    this.closes++;
+    this.page.closed = true;
+  }
+}
+
 function setup(
   options: {
     encode?: EvidenceEncoder;
-    /** Holds the encoder page's lease until it resolves. */
+    /** Holds the encoder browser's start until it resolves. */
     openGate?: Promise<void>;
+    /** No encoder browser, as a module without one runs. */
+    noEncoderBrowser?: boolean;
     /** Holds each artifact write until it resolves. */
     storeGate?: Promise<void>;
   } = {},
 ) {
   const encoderPage = new FakePage();
+  const encoderBrowser = new FakeBrowser(encoderPage);
   const subscriptions: { limits: ScreencastLimits; onFrame: (frame: ScreencastFrame) => void }[] =
     [];
   const encodes: { frames: number; bitrate?: number }[] = [];
   const stored: { name: string; mediaType: string }[] = [];
   const storedArtifacts: BrowserArtifact[] = [];
   const discarded: string[] = [];
-  const opened: string[] = [];
-  const released: string[] = [];
+  let opened = 0;
   clockNow = 1_000_000;
   const recorder = new EvidenceRecorder({
     screencast: {
@@ -106,18 +122,14 @@ function setup(
         return async () => {};
       },
     },
-    sessions: {
-      async acquire(key) {
-        opened.push(key);
-        await options.openGate;
-        // SAFETY: the recorder calls only newPage on the context it leases.
-        // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- a context stand-in.
-        return { newPage: async () => asPage(encoderPage) } as unknown as BrowserContext;
-      },
-      async release(key) {
-        released.push(key);
-      },
-    },
+    openEncoderBrowser: options.noEncoderBrowser
+      ? undefined
+      : async (): Promise<EncoderBrowser> => {
+          opened++;
+          await options.openGate;
+          // SAFETY: the recorder calls only newPage and close on its encoder browser.
+          return encoderBrowser as unknown as EncoderBrowser;
+        },
     async store(_task, file) {
       await options.storeGate;
       stored.push({ name: file.name, mediaType: file.mediaType });
@@ -150,8 +162,10 @@ function setup(
     stored,
     storedArtifacts,
     discarded,
-    opened,
-    released,
+    encoderBrowser,
+    get opened() {
+      return opened;
+    },
     advance(ms: number) {
       clockNow += ms;
     },
@@ -510,8 +524,9 @@ describe("EvidenceRecorder saving", () => {
     assert.deepEqual(stored, []);
   });
 
-  it("encodes on one secure page leased once from the sessions", async () => {
-    const { recorder, subscriptions, opened, encoderPage } = setup();
+  it("starts its own encoder browser at the first save and closes it with the recorder", async () => {
+    const recorded = setup();
+    const { recorder, subscriptions, encoderPage, encoderBrowser } = recorded;
     const task = taskWith();
     const first = tabOn(new FakePage());
     const second = tabOn(new FakePage());
@@ -519,12 +534,49 @@ describe("EvidenceRecorder saving", () => {
     recorder.track(task, second);
     subscriptions[0]!.onFrame(frame(0));
     subscriptions[1]!.onFrame(frame(0));
+    assert.equal(recorded.opened, 0, "recording alone starts no browser");
     await recorder.save(task, first, undefined, "failed");
     await recorder.save(task, second, undefined, "failed");
-    assert.equal(opened.length, 1);
-    assert.equal(encoderPage.routes, 1);
+    assert.equal(recorded.opened, 1, "both saves encode on one browser");
+    assert.equal(encoderPage.routes, 1, "on one secure page");
+    assert.equal(encoderBrowser.closes, 0);
     await recorder.close();
-    assert.equal(encoderPage.closed, true);
+    assert.equal(encoderBrowser.closes, 1);
+  });
+
+  it("closes its encoder browser after a minute without a save and starts one again", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const recorded = setup();
+    const { recorder, subscriptions, encoderBrowser } = recorded;
+    const task = taskWith();
+    const first = tabOn(new FakePage());
+    const second = tabOn(new FakePage());
+    recorder.track(task, first);
+    recorder.track(task, second);
+    subscriptions[0]!.onFrame(frame(0));
+    subscriptions[1]!.onFrame(frame(0));
+    assert.equal((await recorder.save(task, first, undefined, "failed")).length, 1);
+    t.mock.timers.tick(59_000);
+    await settle();
+    assert.equal(encoderBrowser.closes, 0, "still open within the minute");
+    t.mock.timers.tick(1_000);
+    await settle();
+    assert.equal(encoderBrowser.closes, 1, "closed once idle");
+    assert.equal((await recorder.save(task, second, undefined, "failed")).length, 1);
+    assert.equal(recorded.opened, 2, "the next save starts it again");
+    await recorder.close();
+  });
+
+  it("encodes no video without an encoder browser", async () => {
+    const { recorder, subscriptions, stored, encodes } = setup({ noEncoderBrowser: true });
+    const task = taskWith();
+    const tab = tabOn(new FakePage());
+    recorder.track(task, tab);
+    subscriptions[0]!.onFrame(frame(0));
+    // The page made no request either, so there is no network log to keep instead.
+    assert.deepEqual(await recorder.save(task, tab, undefined, "failed"), []);
+    assert.deepEqual(stored, []);
+    assert.deepEqual(encodes, []);
   });
 });
 
@@ -588,23 +640,23 @@ describe("EvidenceRecorder bounds and abandoned saves", () => {
     assert.equal(started.length, 1, "only the encode that was already running ran");
   });
 
-  it("closes an encoder page that opened after close and releases its lease", async () => {
+  it("closes an encoder browser that opened after close", async () => {
     let open!: () => void;
     const openGate = new Promise<void>((resolve) => (open = resolve));
-    const { recorder, subscriptions, encoderPage, opened, released } = setup({ openGate });
+    const recorded = setup({ openGate });
+    const { recorder, subscriptions, encoderBrowser } = recorded;
     const task = taskWith();
     const tab = tabOn(new FakePage());
     recorder.track(task, tab);
     subscriptions[0]!.onFrame(frame(0));
     const saving = assert.rejects(recorder.save(task, tab, undefined, "failed"));
     await settle();
-    assert.equal(opened.length, 1, "the encoder is opening");
+    assert.equal(recorded.opened, 1, "the encoder browser is starting");
     const closing = recorder.close();
     open();
     await closing;
     await saving;
-    assert.equal(encoderPage.closed, true, "the late page is closed");
-    assert.equal(released.length, 2, "the lease is released at close and again after it opened");
+    assert.equal(encoderBrowser.closes, 1, "the late browser is closed");
   });
 
   for (const cause of ["abort", "credential"] as const)
@@ -726,10 +778,10 @@ describe("EvidenceRecorder deadlines and shutdown", () => {
     await failed;
   });
 
-  it("close returns only after an encoder page that is still opening is closed", async () => {
+  it("close returns only after an encoder browser that is still starting is closed", async () => {
     let open!: () => void;
     const openGate = new Promise<void>((resolve) => (open = resolve));
-    const { recorder, subscriptions, encoderPage, released } = setup({ openGate });
+    const { recorder, subscriptions, encoderPage, encoderBrowser } = setup({ openGate });
     const task = taskWith();
     const tab = tabOn(new FakePage());
     recorder.track(task, tab);
@@ -744,6 +796,6 @@ describe("EvidenceRecorder deadlines and shutdown", () => {
       true,
       "the page opened during close was closed before it returned",
     );
-    assert.equal(released.length, 2, "and its lease was released");
+    assert.equal(encoderBrowser.closes, 1, "with its browser");
   });
 });

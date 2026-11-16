@@ -107,6 +107,20 @@ export function cdpBrowserLauncher(options: {
   };
 }
 
+/**
+ * A headless Chromium of Patchright's own, apart from any browser a launcher drives, for work that
+ * is not a task's: encoding failure videos.
+ */
+export function headlessChromium() {
+  return chromium.launch({
+    channel: "chromium",
+    headless: true,
+    handleSIGINT: false,
+    handleSIGTERM: false,
+    handleSIGHUP: false,
+  });
+}
+
 /** Playwright's options for a new context set up with `options`. */
 export function contextOptions(options: BrowserContextOptions) {
   return options.timeZone ? { timezoneId: options.timeZone } : {};
@@ -151,6 +165,8 @@ export async function createManagedBrowser(options: {
   adBlocker?: BrowserModuleOptions["adBlocker"];
   humanInput?: boolean;
   localTracing?: LocalTracing;
+  /** The headless browser failure videos are encoded in; Patchright's own Chromium by default. */
+  evidenceBrowser?: BrowserModuleOptions["evidenceBrowser"];
 }) {
   await mkdir(options.stateDirectory, { recursive: true, mode: 0o700 });
   // Tasks live in memory, so files left by a service that stopped are never cleaned up by a task.
@@ -172,6 +188,9 @@ export async function createManagedBrowser(options: {
       onHandoff: options.onHandoff,
       adBlocker: options.adBlocker,
       humanInput: options.humanInput,
+      // Started on the first failure that has a video to save, never in the tasks' browser,
+      // whose tab list and screen the encoder page would otherwise join.
+      evidenceBrowser: options.evidenceBrowser ?? headlessChromium,
     });
     return {
       module,
