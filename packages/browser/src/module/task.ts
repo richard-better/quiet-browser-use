@@ -41,6 +41,13 @@ export type Tab = {
    * action waits for it first, so the held input lands inside the action that resolves its dialog.
    */
   heldDispatch?: Promise<void>;
+  /**
+   * The element the running action dispatches to. Navigation and observation let go of the
+   * handles refs hold, but not this one while the action uses it: a page that updates its URL in
+   * the middle of a fill would otherwise end the fill half done. `released` says it was let go,
+   * so the action disposes of it when it ends.
+   */
+  dispatching?: { element: ElementHandle | undefined; released: boolean };
   title: string;
   id: string;
   identity: BrowserIdentity;

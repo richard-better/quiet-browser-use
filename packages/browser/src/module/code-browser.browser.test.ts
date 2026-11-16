@@ -105,6 +105,33 @@ test("browser code retains JSON state on its own task tab and isolates other tab
   }
 });
 
+test("typing into a field that writes its value into the page's address completes", async () => {
+  // A search box that keeps its query in the URL, as directories and shops do: each key updates
+  // the address within the document while the fill is still typing.
+  const s = await setup(
+    `<input type="search" aria-label="Search" oninput="history.replaceState(null, '', '?query=' + encodeURIComponent(this.value))">`,
+  );
+  try {
+    const typed = await s.capability.execute("browser_run", {
+      tab: s.tab,
+      code: "await page.getByRole('searchbox',{name:'Search',exact:true}).fill('France');",
+    });
+    assert.equal(typed.status, "succeeded", typed.message);
+    assert.equal(await s.page.locator("input").inputValue(), "France");
+    assert.equal(new URL(s.page.url()).searchParams.get("query"), "France");
+    const observed = await s.capability.execute("browser_observe", { tab: s.tab });
+    const field = observed.observation!.elements.find((element) => element.name === "Search")!;
+    const retyped = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "fill", target: field.ref, text: "Paris" },
+    });
+    assert.equal(retyped.status, "succeeded", retyped.message);
+    assert.equal(new URL(s.page.url()).searchParams.get("query"), "Paris");
+  } finally {
+    await s.close();
+  }
+});
+
 test("browser code cannot redirect its injected browser capability to another tab", async () => {
   const s = await setup("<p>Selected tab content</p>");
   try {

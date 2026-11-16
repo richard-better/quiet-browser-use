@@ -96,7 +96,12 @@ const NAVIGATIONS = new Set(["navigate", "back", "forward", "reload"]);
 /** Failure evidence is saved within this time; a save that takes longer leaves its result alone. */
 const EVIDENCE_TIMEOUT_MS = 60_000;
 
-function release(target: Target) {
+/** Lets go of the target's element, unless the tab's running action is using it. */
+function release(tab: Tab, target: Target) {
+  if (target.element && tab.dispatching?.element === target.element) {
+    tab.dispatching.released = true;
+    return;
+  }
   void target.element?.dispose().catch(() => {});
 }
 
@@ -828,7 +833,7 @@ export class BrowserModule {
     if (!keepTag) tab.tag = undefined;
     tab.revision++;
     tab.visual = undefined;
-    for (const target of tab.targets.values()) release(target);
+    for (const target of tab.targets.values()) release(tab, target);
     tab.targets.clear();
   }
 
@@ -843,10 +848,10 @@ export class BrowserModule {
     tab.visual = undefined;
     for (const [ref, target] of tab.targets) {
       if (target.kind === "region" || !target.aria) {
-        release(target);
+        release(tab, target);
         tab.targets.delete(ref);
       } else {
-        release(target);
+        release(tab, target);
         Object.assign(target, { element: undefined, fingerprint: null, revision: tab.revision });
       }
     }
@@ -1355,7 +1360,7 @@ export class BrowserModule {
     const widgets = new Map(verification.map((widget) => [widget.ref, widget.provider]));
     for (const { ref, role, name } of refs) {
       const replaced = tab.targets.get(`${tag}:${ref}`);
-      if (replaced) release(replaced);
+      if (replaced) release(tab, replaced);
       tab.targets.set(`${tag}:${ref}`, {
         verification: widgets.get(ref),
         aria: widgets.has(ref) ? undefined : ref,
@@ -1543,181 +1548,194 @@ export class BrowserModule {
         return target;
       });
     }
-    this.checkControl(task, tab, signal);
-    let artifact: Artifact | undefined;
-    if (action.type === "upload") {
-      artifact = task.artifacts.get(action.artifact);
-      if (!artifact) throw new BrowserFailure("Artifact is not owned by this task.");
-    }
-    if (action.type === "navigate") this.destination(action.url);
-    if (action.type === "fill") await checkFieldFormat(target!, action.text);
-    const filledFingerprint =
-      !observeAfter && action.type === "fill"
-        ? await targetFingerprint(target!, action.text)
-        : undefined;
-    const upload = artifact
-      ? {
-          name: artifact.name,
-          mimeType: "application/octet-stream",
-          buffer: await this.readArtifact(task.id, artifact.id),
-        }
-      : undefined;
-    this.checkControl(task, tab, signal);
-    if (revision !== tab.revision)
-      throw new BrowserFailure("Page changed before dispatch. Observe again.", "stale_target");
-    if ("target" in action && action.target && !verification) await this.target(tab, action.target);
-    this.checkControl(task, tab, signal);
-    const guard = () => this.checkControl(task, tab, signal);
+    // The page can move on while the action runs, as a site's own history update does; the handle
+    // the action holds stays usable until the action is done with it.
+    const dispatching = { element: target, released: false };
+    tab.dispatching = dispatching;
     try {
-      const dispatch = async () => {
-        switch (action.type) {
-          case "navigate":
-            await this.loaded(tab, page.goto(action.url, { waitUntil: "commit" }));
-            break;
-          case "back":
-            await this.loaded(tab, page.goBack({ waitUntil: "commit" }));
-            break;
-          case "forward":
-            await this.loaded(tab, page.goForward({ waitUntil: "commit" }));
-            break;
-          case "reload":
-            await this.loaded(tab, page.reload({ waitUntil: "commit" }));
-            break;
-          case "click":
-            if (verification) {
-              if (!(await clickVerification(page, verification)))
-                throw new BrowserFailure(
-                  "The verification widget is no longer on the page. Observe the tab again.",
-                  "stale_target",
-                );
-            } else if (followLink)
-              await this.loaded(tab, page.goto(followLink, { waitUntil: "commit" }));
-            // The click is dispatched either way; waiting here for a navigation it started
-            // (a popup's, say) only turns a slow page into an uncertain result. The settle and
-            // the observation after it are what verify the effect.
-            else if (dispatchCoveredClick)
-              await target!.evaluate((node) => {
-                if (node instanceof HTMLElement) node.click();
-              });
-            else if (this.humanInput) await clickElement(page, target!, guard, signal);
-            else await target!.click({ noWaitAfter: true });
-            break;
-          case "fill":
-            if (!(this.humanInput && (await typeText(page, target!, action.text, guard, signal))))
-              await target!.fill(action.text);
-            break;
-          case "select":
-            await target!.selectOption(action.values);
-            break;
-          case "hover":
-            if (this.humanInput) await hoverElement(page, target!, guard, signal);
-            else await target!.hover();
-            break;
-          case "press":
-            // Like a click, the key's effect is checked afterwards; waiting here for a page it
-            // started loading would fail a slow search as if the key had not been pressed.
-            if (target) await target.press(action.key, { noWaitAfter: true });
-            else await page.keyboard.press(action.key);
-            break;
-          case "upload":
-            await target!.setInputFiles(upload!);
-            break;
-          case "visual_click":
-            if (this.humanInput) await clickAt(page, action, guard, signal);
-            else await page.mouse.click(action.x, action.y);
-            break;
-          case "visual_drag":
-            if (this.humanInput) await move(page, pointerOf(page), action.from, guard, signal);
-            else await page.mouse.move(action.from.x, action.from.y);
-            this.checkControl(task, tab, signal);
-            await page.mouse.down();
-            try {
-              this.checkControl(task, tab, signal);
-              if (this.humanInput) await move(page, action.from, action.to, guard, signal);
-              else await page.mouse.move(action.to.x, action.to.y, { steps: 10 });
-              this.checkControl(task, tab, signal);
-            } finally {
-              await page.mouse.up();
-            }
-            break;
-          case "dialog": {
-            const dialog = tab.dialog!;
-            if (action.accept) await dialog.value.accept(action.promptText);
-            else await dialog.value.dismiss();
-            if (tab.dialog === dialog) tab.dialog = undefined;
-            // Resolving the dialog continues the action that opened it.
-            await this.finishHeldDispatch(tab);
-            break;
+      this.checkControl(task, tab, signal);
+      let artifact: Artifact | undefined;
+      if (action.type === "upload") {
+        artifact = task.artifacts.get(action.artifact);
+        if (!artifact) throw new BrowserFailure("Artifact is not owned by this task.");
+      }
+      if (action.type === "navigate") this.destination(action.url);
+      if (action.type === "fill") await checkFieldFormat(target!, action.text);
+      const filledFingerprint =
+        !observeAfter && action.type === "fill"
+          ? await targetFingerprint(target!, action.text)
+          : undefined;
+      const upload = artifact
+        ? {
+            name: artifact.name,
+            mimeType: "application/octet-stream",
+            buffer: await this.readArtifact(task.id, artifact.id),
           }
-          case "scroll":
-            if (target) {
-              const moved = await target.evaluate(
-                (node, delta) => {
-                  if (!(node instanceof Element)) return false;
-                  const before = node.scrollTop;
-                  node.scrollBy({ top: delta, behavior: "instant" });
-                  return node.scrollTop !== before;
-                },
+        : undefined;
+      this.checkControl(task, tab, signal);
+      if (revision !== tab.revision)
+        throw new BrowserFailure("Page changed before dispatch. Observe again.", "stale_target");
+      if ("target" in action && action.target && !verification)
+        await this.target(tab, action.target);
+      this.checkControl(task, tab, signal);
+      const guard = () => this.checkControl(task, tab, signal);
+      try {
+        const dispatch = async () => {
+          switch (action.type) {
+            case "navigate":
+              await this.loaded(tab, page.goto(action.url, { waitUntil: "commit" }));
+              break;
+            case "back":
+              await this.loaded(tab, page.goBack({ waitUntil: "commit" }));
+              break;
+            case "forward":
+              await this.loaded(tab, page.goForward({ waitUntil: "commit" }));
+              break;
+            case "reload":
+              await this.loaded(tab, page.reload({ waitUntil: "commit" }));
+              break;
+            case "click":
+              if (verification) {
+                if (!(await clickVerification(page, verification)))
+                  throw new BrowserFailure(
+                    "The verification widget is no longer on the page. Observe the tab again.",
+                    "stale_target",
+                  );
+              } else if (followLink)
+                await this.loaded(tab, page.goto(followLink, { waitUntil: "commit" }));
+              // The click is dispatched either way; waiting here for a navigation it started
+              // (a popup's, say) only turns a slow page into an uncertain result. The settle and
+              // the observation after it are what verify the effect.
+              else if (dispatchCoveredClick)
+                await target!.evaluate((node) => {
+                  if (node instanceof HTMLElement) node.click();
+                });
+              else if (this.humanInput) await clickElement(page, target!, guard, signal);
+              else await target!.click({ noWaitAfter: true });
+              break;
+            case "fill":
+              if (!(this.humanInput && (await typeText(page, target!, action.text, guard, signal))))
+                await target!.fill(action.text);
+              break;
+            case "select":
+              await target!.selectOption(action.values);
+              break;
+            case "hover":
+              if (this.humanInput) await hoverElement(page, target!, guard, signal);
+              else await target!.hover();
+              break;
+            case "press":
+              // Like a click, the key's effect is checked afterwards; waiting here for a page it
+              // started loading would fail a slow search as if the key had not been pressed.
+              if (target) await target.press(action.key, { noWaitAfter: true });
+              else await page.keyboard.press(action.key);
+              break;
+            case "upload":
+              await target!.setInputFiles(upload!);
+              break;
+            case "visual_click":
+              if (this.humanInput) await clickAt(page, action, guard, signal);
+              else await page.mouse.click(action.x, action.y);
+              break;
+            case "visual_drag":
+              if (this.humanInput) await move(page, pointerOf(page), action.from, guard, signal);
+              else await page.mouse.move(action.from.x, action.from.y);
+              this.checkControl(task, tab, signal);
+              await page.mouse.down();
+              try {
+                this.checkControl(task, tab, signal);
+                if (this.humanInput) await move(page, action.from, action.to, guard, signal);
+                else await page.mouse.move(action.to.x, action.to.y, { steps: 10 });
+                this.checkControl(task, tab, signal);
+              } finally {
+                await page.mouse.up();
+              }
+              break;
+            case "dialog": {
+              const dialog = tab.dialog!;
+              if (action.accept) await dialog.value.accept(action.promptText);
+              else await dialog.value.dismiss();
+              if (tab.dialog === dialog) tab.dialog = undefined;
+              // Resolving the dialog continues the action that opened it.
+              await this.finishHeldDispatch(tab);
+              break;
+            }
+            case "scroll":
+              if (target) {
+                const moved = await target.evaluate(
+                  (node, delta) => {
+                    if (!(node instanceof Element)) return false;
+                    const before = node.scrollTop;
+                    node.scrollBy({ top: delta, behavior: "instant" });
+                    return node.scrollTop !== before;
+                  },
+                  action.direction === "down" ? action.pixels : -action.pixels,
+                );
+                if (moved) tab.regionScrolls++;
+                break;
+              }
+              if (this.humanInput) {
+                await move(page, pointerOf(page), { x: 1, y: 1 }, guard, signal);
+                await wheel(
+                  page,
+                  { x: 0, y: action.direction === "down" ? action.pixels : -action.pixels },
+                  guard,
+                  signal,
+                );
+                break;
+              }
+              await page.mouse.move(1, 1);
+              this.checkControl(task, tab, signal);
+              await page.mouse.wheel(
+                0,
                 action.direction === "down" ? action.pixels : -action.pixels,
               );
-              if (moved) tab.regionScrolls++;
               break;
-            }
-            if (this.humanInput) {
-              await move(page, pointerOf(page), { x: 1, y: 1 }, guard, signal);
-              await wheel(
-                page,
-                { x: 0, y: action.direction === "down" ? action.pixels : -action.pixels },
-                guard,
-                signal,
-              );
+            case "wait":
+              await page
+                .getByText(action.text, { exact: false })
+                .first()
+                .waitFor({ state: "visible" });
               break;
-            }
-            await page.mouse.move(1, 1);
-            this.checkControl(task, tab, signal);
-            await page.mouse.wheel(0, action.direction === "down" ? action.pixels : -action.pixels);
-            break;
-          case "wait":
-            await page
-              .getByText(action.text, { exact: false })
-              .first()
-              .waitFor({ state: "visible" });
-            break;
+          }
+        };
+        await this.timings.measure(
+          ["navigate", "back", "forward", "reload"].includes(action.type) ? "navigation" : "action",
+          () => (action.type === "dialog" ? dispatch() : this.untilDialog(tab, dispatch)),
+        );
+        this.checkControl(task, tab, signal);
+        if (observeAfter) this.unsettle(tab);
+        else {
+          tab.visual = undefined;
+          if (action.type === "fill" && filledFingerprint && tab.revision === revision) {
+            const reference = tab.targets.get(action.target);
+            if (reference) reference.fingerprint = filledFingerprint;
+          }
         }
-      };
-      await this.timings.measure(
-        ["navigate", "back", "forward", "reload"].includes(action.type) ? "navigation" : "action",
-        () => (action.type === "dialog" ? dispatch() : this.untilDialog(tab, dispatch)),
-      );
-      this.checkControl(task, tab, signal);
-      if (observeAfter) this.unsettle(tab);
-      else {
-        tab.visual = undefined;
-        if (action.type === "fill" && filledFingerprint && tab.revision === revision) {
-          const reference = tab.targets.get(action.target);
-          if (reference) reference.fingerprint = filledFingerprint;
-        }
+        await this.drainDownloads(task, tab, signal);
+        if (observeAfter) await this.timings.measure("settle", () => this.settle(tab, signal));
+        const observation = observeAfter ? await this.observe(task, tab) : undefined;
+        await this.drainDownloads(task, tab, signal);
+        const downloadError = task.downloadErrors.splice(0).join(" ");
+        return {
+          status: downloadError ? "uncertain" : "succeeded",
+          tab: tab.id,
+          observation,
+          artifacts: this.artifacts(task),
+          message: downloadError || undefined,
+        };
+      } catch {
+        this.invalidate(tab);
+        return {
+          status: "uncertain",
+          tab: tab.id,
+          message:
+            "The operation was dispatched but completion could not be verified. Observe its effects before deciding whether to retry.",
+        };
       }
-      await this.drainDownloads(task, tab, signal);
-      if (observeAfter) await this.timings.measure("settle", () => this.settle(tab, signal));
-      const observation = observeAfter ? await this.observe(task, tab) : undefined;
-      await this.drainDownloads(task, tab, signal);
-      const downloadError = task.downloadErrors.splice(0).join(" ");
-      return {
-        status: downloadError ? "uncertain" : "succeeded",
-        tab: tab.id,
-        observation,
-        artifacts: this.artifacts(task),
-        message: downloadError || undefined,
-      };
-    } catch {
-      this.invalidate(tab);
-      return {
-        status: "uncertain",
-        tab: tab.id,
-        message:
-          "The operation was dispatched but completion could not be verified. Observe its effects before deciding whether to retry.",
-      };
+    } finally {
+      if (tab.dispatching === dispatching) tab.dispatching = undefined;
+      if (dispatching.released) void target?.dispose().catch(() => {});
     }
   }
 
