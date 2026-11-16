@@ -281,7 +281,8 @@ await writeFile(
     {
       startedAt: new Date().toISOString(),
       revision: git("rev-parse", "HEAD"),
-      dirty: Boolean(git("status", "--porcelain")),
+      // The ledger is the harness's own output: a row an earlier batch wrote changes nothing measured.
+      dirty: Boolean(git("status", "--porcelain", "--", ".", ":!evals/ledger.md")),
       suite,
       upstream: fake ? "fake" : CODEX_BASE_URL,
       model: options.model,
