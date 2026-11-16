@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium, type BrowserContext } from "patchright";
 import type { BrowserContextOptions } from "../module";
-import { contextOptions, type BrowserLauncher } from "../service/managed";
+import { contextOptions, type BrowserLauncher } from "./managed";
 
 export type LocalBrowserOptions = {
   executablePath?: string;
@@ -41,8 +41,10 @@ async function serveSites(context: BrowserContext, sites: LocalBrowserOptions["s
 }
 
 /**
- * Launches Chromium in this process, for tests and evals. Account profiles are persistent
- * user-data directories under `stateDirectory/accounts`, one Chromium per profile.
+ * Launches Patchright's Chromium (or `executablePath`) on this machine. Temporary sessions take
+ * contexts of one browser; account profiles are persistent user-data directories under
+ * `stateDirectory/accounts`, one Chromium per profile, each locked against a second launch by
+ * `chromium-launcher.py` (which needs `python3`).
  */
 export function localBrowserLauncher(
   options: LocalBrowserOptions & { stateDirectory: string },
@@ -53,6 +55,9 @@ export function localBrowserLauncher(
         channel: "chromium",
         headless: options.headless ?? false,
         executablePath: fileURLToPath(new URL("./chromium-launcher.py", import.meta.url)),
+        // Without it Chromium on macOS asks for the login keychain in a dialog and blocks until
+        // someone answers it. Patchright adds it too; it is named here so it never depends on that.
+        args: ["--use-mock-keychain"],
         env: {
           ...process.env,
           QUIET_CHROMIUM_EXECUTABLE: options.executablePath ?? chromium.executablePath(),

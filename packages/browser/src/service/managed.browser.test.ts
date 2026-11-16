@@ -17,7 +17,7 @@ import type { BrowserIdentity, BrowserResult } from "@quietlabs/browser-contract
 import { z } from "zod";
 import { createManagedBrowser } from "./managed";
 import { createBrowserFixture } from "../testing/fixture";
-import { localBrowserLauncher } from "../testing/local-launcher";
+import { localBrowserLauncher } from "./local-launcher";
 import { signIn } from "../testing/sign-in";
 
 async function setup() {

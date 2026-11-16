@@ -10,14 +10,15 @@ import { chromium } from "patchright";
 import { z } from "zod";
 import { PlaywrightBlocker } from "@ghostery/adblocker-playwright";
 import { authorizedRequest, cdpBrowserLauncher, startBrowser, type BrowserService } from "./index";
+import { grantedBrowserCredentials, savedLoginSource } from "./credentials";
 
 /**
- * Runs the service path both hosts use: a Chromium that only exposes CDP on loopback, the
- * service mounted as a Web handler (no listener of its own), and vault logins. This file runs
+ * Runs the service path a host uses: a Chromium that only exposes CDP on loopback, the service
+ * mounted as a Web handler (no listener of its own), and saved logins. This file runs
  * under both `node --test` and `bun test`.
  */
 test(
-  "the service fills a vault login only on the origin it was granted for",
+  "the service fills a saved login only on the origin it was granted for",
   { timeout: 120_000 },
   async () => {
     const directory = await mkdtemp(join(tmpdir(), "quiet-service-"));
@@ -80,23 +81,28 @@ test(
     const loginSecret = "fixture-library-password-7q";
     const service = await startBrowser({
       launcher: cdpBrowserLauncher({ endpoint: async () => chrome.endpoint }),
-      // The personal-data client's two reads, as the vault answers them.
-      logins: {
-        browserLogins: async () => [
-          {
-            access: "review",
-            id: "00000000-0000-4000-8000-000000000001",
-            name: "Fixture login",
-            revision: "r1",
-            username: "richard@example.test",
-            uris: [{ uri: `${origin}/login` }],
-          },
-        ],
-        async browserLoginPassword(id) {
-          if (id !== "00000000-0000-4000-8000-000000000001") throw new Error("Login not found.");
-          return loginSecret;
-        },
-      },
+      // Saved logins for the agent identity, as a login store answers them.
+      credentials: grantedBrowserCredentials((_taskId, identity) =>
+        identity === "agent"
+          ? savedLoginSource({
+              list: async () => [
+                {
+                  access: "review",
+                  credentialId: "00000000-0000-4000-8000-000000000001",
+                  name: "Fixture login",
+                  revision: "r1",
+                  username: "richard@example.test",
+                  uris: [{ uri: `${origin}/login` }],
+                },
+              ],
+              async password(id) {
+                if (id !== "00000000-0000-4000-8000-000000000001")
+                  throw new Error("Login not found.");
+                return loginSecret;
+              },
+            })
+          : undefined,
+      ),
       stateDirectory: join(directory, "state"),
       adBlocker: PlaywrightBlocker.empty(),
     });

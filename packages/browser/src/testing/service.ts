@@ -3,19 +3,14 @@ import type { BrowserIdentity } from "@quietlabs/browser-contract";
 import { BrowserServiceClient } from "@quietlabs/browser-contract/client";
 import type { LocalTracing } from "@quietlabs/telemetry/local-tracing";
 import type { BrowserModuleOptions, CredentialAccess } from "../module";
+import { noCredentials } from "../service";
 import { createManagedBrowser } from "../service/managed";
 import { createBrowserHost } from "./http-host";
-import { localBrowserLauncher } from "./local-launcher";
+import { localBrowserLauncher } from "../service/local-launcher";
 import type {
   startTestBrowserService as Signature,
   TestBrowserServiceOptions,
 } from "./service-api";
-
-/** No accounts: listing finds none and reading one fails. */
-const noCredentials: CredentialAccess = {
-  list: async () => [],
-  read: async () => Promise.reject(new Error("This browser service has no accounts.")),
-};
 
 /**
  * The browser service an eval drives: a local Chromium behind the managed browser, the HTTP

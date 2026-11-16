@@ -4,15 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./quiet-service": {
-      "types": "./src/local/service-api.d.ts",
-      "default": "./src/local/service.ts"
-    },
-    "./settings": "./src/local/settings.ts",
-    "./sandbox-chromium": "./src/local/sandbox-chromium.ts",
-    "./cloudflare": "./src/cloudflare/index.ts",
-    "./cloudflare/container": "./src/cloudflare/container.ts",
-    "./bundling": "./src/bundling/index.ts",
+    ".": "./src/index.ts",
     "./testing/service": {
       "types": "./src/testing/service-api.d.ts",
       "default": "./src/testing/service.ts"
@@ -20,19 +12,15 @@
   },
   "scripts": {
     "check-types": "tsc --noEmit && tsc --noEmit -p evals/tsconfig.json",
-    "test": "node --import tsx --test 'evals/**/*.test.ts' 'src/!(bundling|cloudflare)/**/!(*.browser).test.ts' && bun test ./src/bundling ./src/cloudflare",
+    "test": "node --import tsx --test 'evals/**/*.test.ts' 'src/**/!(*.browser).test.ts'",
     "test:file": "node --import tsx --test --test-concurrency=1",
     "test:browser": "node --import tsx --test --test-concurrency=1 'src/**/*.browser.test.ts' && bun run test:library",
-    "test:library": "bun test src/service/index.browser.test.ts",
-    "test:sandbox": "bun test ./src/local/sandbox-online.sandbox-test.ts"
+    "test:library": "bun test src/service/index.browser.test.ts"
   },
   "dependencies": {
     "@ghostery/adblocker-playwright": "2.20.3",
     "@quietlabs/browser-contract": "workspace:*",
-    "@quietlabs/cloudflare": "workspace:*",
     "@quietlabs/contract": "workspace:*",
-    "@quietlabs/personal-data-client": "workspace:*",
-    "@quietlabs/sandbox-client": "workspace:*",
     "@quietlabs/telemetry": "workspace:*",
     "mediabunny": "1.65.0",
     "patchright": "1.64.2",

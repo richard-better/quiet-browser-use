@@ -1,10 +1,6 @@
 import { z } from "zod";
 import type { CredentialAccess } from "../module";
-import {
-  loginAccessSchema,
-  type BrowserIdentity,
-  type BrowserLoginAccess,
-} from "@quietlabs/browser-contract";
+import { loginAccessSchema, type BrowserIdentity } from "@quietlabs/browser-contract";
 
 const metadata = z.object({
   access: loginAccessSchema,
@@ -23,7 +19,12 @@ export type GrantedCredentialSource = {
   read(credentialId: string, revision: string): Promise<z.infer<typeof secret>>;
 };
 
-/** Resolves the trusted task/identity grant before every read, including after account discovery. */
+/**
+ * Saved logins as the browser's `CredentialAccess`. `sourceFor` returns the logins a task may use
+ * under an identity, or undefined for none; the temporary identity never has any. A login fills
+ * only on an origin it lists, and the grant is resolved again before every read, including after
+ * account discovery, so a revoked or changed login never fills.
+ */
 export function grantedBrowserCredentials(
   sourceFor: (taskId: string, identity: BrowserIdentity) => GrantedCredentialSource | undefined,
 ): CredentialAccess {
@@ -105,10 +106,11 @@ export function grantedBrowserCredentials(
 }
 
 /**
- * Reads logins from the in-process vault. Summaries and passwords come from two calls so the
- * password is only read after the grant check in `grantedBrowserCredentials` has passed.
+ * A login store as a credential source: `list` returns the summaries, `password` one login's
+ * password. They are two calls so the password is read only after the grant check in
+ * `grantedBrowserCredentials` has passed.
  */
-export function vaultCredentialSource(options: {
+export function savedLoginSource(options: {
   list(): Promise<CredentialSummary[]>;
   password(credentialId: string, revision: string): Promise<string | null>;
 }): GrantedCredentialSource {
@@ -127,40 +129,4 @@ export function vaultCredentialSource(options: {
       });
     },
   };
-}
-
-/** The personal-data reads the browser makes: fillable login summaries, then one password. */
-export type BrowserLogins = {
-  browserLogins(): Promise<
-    {
-      access: BrowserLoginAccess;
-      id: string;
-      name: string;
-      revision: string;
-      uris: { uri: string }[];
-      username: string;
-    }[]
-  >;
-  browserLoginPassword(credentialId: string, revision: string): Promise<string>;
-};
-
-/** Vault logins, filled for the agent identity only; without `logins` there are none. */
-export function agentLogins(logins: BrowserLogins | undefined): CredentialAccess {
-  const source =
-    logins &&
-    vaultCredentialSource({
-      list: async () =>
-        (await logins.browserLogins()).map((login) => ({
-          access: login.access,
-          credentialId: login.id,
-          name: login.name,
-          revision: login.revision,
-          username: login.username,
-          uris: login.uris,
-        })),
-      password: (credentialId, revision) => logins.browserLoginPassword(credentialId, revision),
-    });
-  return grantedBrowserCredentials((_taskId, identity) =>
-    identity === "agent" ? source : undefined,
-  );
 }

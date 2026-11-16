@@ -42,10 +42,7 @@
       "dependencies": {
         "@ghostery/adblocker-playwright": "2.20.3",
         "@quietlabs/browser-contract": "workspace:*",
-        "@quietlabs/cloudflare": "workspace:*",
         "@quietlabs/contract": "workspace:*",
-        "@quietlabs/personal-data-client": "workspace:*",
-        "@quietlabs/sandbox-client": "workspace:*",
         "@quietlabs/telemetry": "workspace:*",
         "mediabunny": "1.65.0",
         "patchright": "1.64.2",
