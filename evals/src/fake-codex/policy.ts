@@ -15,6 +15,7 @@ import { answerFormatRule } from "../../../packages/browser/evals/shared/gemini"
 import { decodeJpeg } from "./jpeg";
 import { scenarioOfText, type ScenarioName } from "../scenarios";
 import { PROMPTS } from "../online-mind2web/webjudge";
+import { agentCheck, isAgentCheck, quietAgent, quietAgentOnline } from "./quiet-agent-policy";
 
 export type RequestView = {
   tools: string[];
@@ -595,9 +596,18 @@ export const scriptedBrowserAgent: Policy = (request) => {
     (prompt) => request.instructions.includes(prompt),
   );
   if (judging) return judge(request);
+  if (isAgentCheck(request)) return agentCheck(request);
   const start = onlineStart(request.userText);
+  if (start && request.tools.includes("report")) return quietAgentOnline(request, start);
   if (start) return online(request, start);
   const task = taskOf(request.userText);
+  if (request.tools.includes("report"))
+    return quietAgent(request, {
+      ...task,
+      ...(task.color ? { rgb: RGB[task.color] } : {}),
+      answerFrom: (seen) => answerFrom(task, seen),
+      centre: (jpeg) => (task.color ? colourCentre(jpeg, RGB[task.color]) : undefined),
+    });
   if (request.tools.includes("browser_manage")) return quiet(request, task);
   if (request.tools.includes("python")) return competitor(request, task, "python");
   if (request.tools.includes("javascript")) return competitor(request, task, "javascript");
