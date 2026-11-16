@@ -936,6 +936,33 @@ test("a canvas grid covering an observed date cell still activates the cell", as
   }
 });
 
+test("a checkbox under its own label, and a label under its own checkbox, still toggle", async () => {
+  // Shop filters lay a styled label over the checkbox it names, or a transparent checkbox over a
+  // colour swatch's label; either way the control is what the click sets.
+  const s = await setup(
+    `<div style="position:relative;height:40px"><input type="checkbox" id="large" style="position:absolute;left:0;top:0;width:16px;height:16px;margin:0"><label for="large" style="position:absolute;left:0;top:0;width:200px;height:24px;background:white">L (361 products)</label></div>
+    <div style="position:relative;height:40px"><label for="black" style="display:block;width:120px;height:30px">Black</label><input type="checkbox" id="black" aria-label="Black swatch" style="position:absolute;left:0;top:0;width:120px;height:30px;margin:0;opacity:0"></div>`,
+  );
+  try {
+    const observed = await s.capability.execute("browser_observe", { tab: s.tab });
+    const large = observed.observation!.elements.find((element) => element.role === "checkbox")!;
+    const checked = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "click", target: large.ref },
+    });
+    assert.equal(checked.status, "succeeded", checked.message);
+    assert.equal(await s.page.locator("#large").isChecked(), true);
+    const swatch = await s.capability.execute("browser_run", {
+      tab: s.tab,
+      code: "await page.getByText('Black',{exact:true}).click();",
+    });
+    assert.equal(swatch.status, "succeeded", swatch.message);
+    assert.equal(await s.page.locator("#black").isChecked(), true);
+  } finally {
+    await s.close();
+  }
+});
+
 test("same-document URL rewrites preserve observed element refs", async () => {
   const s = await setup("<button onclick=\"this.textContent = 'Selected'\">Select</button>");
   try {

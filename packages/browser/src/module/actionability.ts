@@ -17,20 +17,26 @@ export function blockedBy(error: Error) {
   return "unusable";
 }
 
-/** A canvas or grid painted over a control can receive the pointer despite the control being usable. */
-export async function interceptedByCanvasOrGrid(element: ElementHandle) {
+/**
+ * Whether what covers the element takes the click for it, so a click can go to the element
+ * itself: a canvas or grid painted over a control, or the control's own label. A label and its
+ * control are one control, and sites style a custom checkbox, radio or swatch by laying one over
+ * the other; a click on either sets the control.
+ */
+export async function interceptorActsForTarget(element: ElementHandle) {
   return await element.evaluate((node) => {
     if (!(node instanceof HTMLElement)) return false;
     const rect = node.getBoundingClientRect();
     const x = Math.max(0, Math.min(innerWidth - 1, rect.left + rect.width / 2));
     const y = Math.max(0, Math.min(innerHeight - 1, rect.top + rect.height / 2));
     const interceptor = node.ownerDocument.elementFromPoint(x, y);
-    return (
-      interceptor !== null &&
-      interceptor !== node &&
-      !node.contains(interceptor) &&
-      (interceptor.tagName === "CANVAS" || interceptor.getAttribute("role") === "grid")
-    );
+    if (interceptor === null || interceptor === node || node.contains(interceptor)) return false;
+    if (interceptor.tagName === "CANVAS" || interceptor.getAttribute("role") === "grid")
+      return true;
+    const labels = "labels" in node && node.labels instanceof NodeList ? [...node.labels] : [];
+    if (labels.some((label) => label.contains(interceptor))) return true;
+    const label = node.closest("label");
+    return label !== null && (label.control === interceptor || label.contains(interceptor));
   });
 }
 

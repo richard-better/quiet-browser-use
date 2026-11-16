@@ -36,7 +36,7 @@ import { currentObservedIdentity, sameObservedIdentity } from "./target-identity
 import { ariaObservation } from "./observation/aria-observation";
 import { keepObservedElements, observedElement } from "./observation/observed-elements";
 import { clickVerification } from "./observation/verification";
-import { blockedBy, blockedReason, interceptedByCanvasOrGrid, linkOf } from "./actionability";
+import { blockedBy, blockedReason, interceptorActsForTarget, linkOf } from "./actionability";
 import { captureVisual, validateVisual } from "./observation/visual";
 import { failedRequestLines, recordNetworkError, recordResponse } from "./failed-requests";
 import { PageShields, type PlaywrightBlocker } from "./page-shields";
@@ -1531,7 +1531,7 @@ export class BrowserModule {
           if (
             action.type === "click" &&
             blocked === "covered" &&
-            (await interceptedByCanvasOrGrid(target))
+            (await interceptorActsForTarget(target))
           ) {
             dispatchCoveredClick = true;
           }
