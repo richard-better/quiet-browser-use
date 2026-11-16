@@ -184,6 +184,71 @@ test("the cap refuses the call after the one that spent most of it", async () =>
   expect(entries[1]!.totalUsd).toBeCloseTo(1.2, 10);
 });
 
+test("calls of runs going on at once never hold more than the cap between them", async () => {
+  // Each reply reports 300,000 input tokens, $1.20; each call is held at $1.28 until it settles.
+  // A $3 cap fits two calls in flight, not three.
+  const usage = {
+    input_tokens: 300_000,
+    input_tokens_details: { cached_tokens: 0 },
+    output_tokens: 0,
+  };
+  const held: (() => void)[] = [];
+  let received = 0;
+  const server = createServer(async (request, response) => {
+    for await (const _ of request);
+    received++;
+    await new Promise<void>((resolve) => held.push(resolve));
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    for (const event of RECORDED_SSE_EVENTS) {
+      const sent =
+        event.type === "response.completed"
+          ? {
+              ...event,
+              response: { ...z.record(z.string(), z.json()).parse(event.response), usage },
+            }
+          : event;
+      response.write(`event: ${event.type}\ndata: ${JSON.stringify(sent)}\n\n`);
+    }
+    response.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = z.object({ port: z.number() }).parse(server.address());
+  stops.push(() => new Promise((resolve) => server.close(() => resolve())));
+  const { proxy, ledger, directory } = await proxyFor(
+    `http://127.0.0.1:${port}/backend-api/codex`,
+    3,
+  );
+  const scopes = [2, 3, 4].map((run) =>
+    proxy.open(
+      { run: `r${run}`, arm: "quiet", scenario: "invoice-table", repetition: 1 },
+      join(directory, `trace-${run}`),
+    ),
+  );
+  const body = { model: "gpt-6.1-sol", input: "Hello" };
+  const replies = scopes.map((scope) => ask(scope.responsesUrl, scope.token, body));
+  const until = async (done: () => boolean | Promise<boolean>) => {
+    while (!(await done())) await Bun.sleep(5);
+  };
+  await until(() => held.length === 2);
+  await Bun.sleep(50);
+  // The third run's call waits for the two in flight rather than being sent beside them.
+  expect(received).toBe(2);
+  // Once the first settles at $1.20, $1.20 + two calls held at $1.28 would cross $3: it waits on.
+  held.shift()!();
+  await until(async () => (await ledger()).length === 1);
+  await Bun.sleep(50);
+  expect(received).toBe(2);
+  // Once the second settles too, $2.40 + $1.28 would cross the cap whatever happens: refused.
+  held.shift()!();
+  const statuses = (await Promise.all(replies)).map((response) => response.status).toSorted();
+  expect(statuses).toEqual([200, 200, 402]);
+  expect(received).toBe(2);
+  expect(proxy.capReached).toBe(true);
+  const entries = await ledger();
+  expect(entries.map((entry) => entry.outcome).toSorted()).toEqual(["ok", "ok", "refused-cap"]);
+  expect(Math.max(...entries.map((entry) => entry.totalUsd))).toBeCloseTo(2.4, 10);
+});
+
 test("unknown tokens, other models and unknown routes are refused without a call", async () => {
   const codex = await upstream();
   const { scope } = await proxyFor(codex.url, 5);
