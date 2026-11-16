@@ -5,8 +5,7 @@ import { BROWSER_ARTIFACT_MAX_BYTES, browserMilestoneSchema, type BrowserResult 
  * The browser facts a client needs about one tool result, carried in the tool's structured details
  * rather than its text: the model reads the text, and clients read this envelope from the persisted
  * result. Evidence files are chosen by the tag the browser gave them, never by their type alone, so
- * an ordinary download with the same type stays out. `@quietlabs/contract/browser-evidence` declares
- * the same shape for clients, which cannot depend on this package.
+ * an ordinary download with the same type stays out.
  */
 
 const evidenceFileFields = {

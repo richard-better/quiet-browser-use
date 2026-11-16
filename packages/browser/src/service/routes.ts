@@ -18,12 +18,24 @@ import {
   ownerInputSchema,
   type OwnerSnapshot,
 } from "@quietlabs/browser-contract";
-import { timeZoneSchema } from "@quietlabs/contract/time-zone";
 import type { Tracer } from "../tracing";
 
 const admissionSchema = z
   .object({ sessionId: z.string().min(1).max(200), runId: z.string().min(1).max(200) })
   .strict();
+/** A time zone name the runtime's Intl accepts, normally IANA such as Europe/Budapest. */
+const timeZoneSchema = z
+  .string()
+  .min(1)
+  .max(100)
+  .refine((value) => {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: value });
+      return true;
+    } catch {
+      return false;
+    }
+  }, "Use an IANA time zone name such as Europe/Budapest.");
 /** Admitting a run may name the owner's time zone, which the run's new contexts run in. */
 const runSchema = admissionSchema.extend({ timeZone: timeZoneSchema.optional() }).strict();
 const toolName = z.custom<keyof typeof browserTools>(
