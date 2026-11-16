@@ -98,7 +98,7 @@ test("CPU loops, syntax errors and excessive JSON are bounded and leave runner r
   assert.ok((await runner.run("a", "return );", async () => receipt)).message);
   assert.match(
     (await runner.run("a", 'return "x".repeat(3000);', async () => receipt)).message ?? "",
-    /size limit/,
+    /is more than \d+ KB of JSON/,
   );
   assert.deepEqual(await runner.run("a", "return 42;", async () => receipt), { output: 42 });
 });
@@ -253,7 +253,20 @@ test("source, state and memory limits fail without retaining partial state", asy
     return receipt;
   };
   assert.match((await runner.run("a", " ".repeat(201), execute)).message ?? "", /source limit/);
-  assert.ok((await runner.run("a", 'state.value = "x".repeat(300);', execute)).message);
+  assert.match(
+    (await runner.run("a", 'state.value = "x".repeat(150);', execute)).message ?? "",
+    /state is more than 0 KB of JSON/,
+  );
+  // A whole observation returned from code is the usual way past the limit; the message says
+  // what to return instead.
+  assert.match(
+    (await runner.run("a", 'return {text: "x".repeat(150)};', execute)).message ?? "",
+    /return value is more than 0 KB of JSON\. Return only the fields the task needs/,
+  );
+  assert.match(
+    (await runner.run("a", 'return {text: "x".repeat(300)};', execute)).message ?? "",
+    /return value with its state is more than 0 KB of JSON/,
+  );
   assert.ok(
     (await runner.run("a", 'state.partial = true; return "x".repeat(20_000_000);', execute))
       .message,

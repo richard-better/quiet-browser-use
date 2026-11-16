@@ -110,10 +110,12 @@ export class BrowserCode {
         cpuRemaining -= performance.now() - cpuStart;
       }
     };
-    const bounded = (value: BrowserInput, limit = this.limits.valueBytes) => {
+    const bounded = (value: BrowserInput, limit = this.limits.valueBytes, what = "value") => {
       const text = JSON.stringify(value);
       if (text === undefined || Buffer.byteLength(text) > limit)
-        throw new Error("Browser code JSON value exceeds the size limit.");
+        throw new Error(
+          `Browser code's ${what} is more than ${Math.floor(limit / 1024)} KB of JSON. Return only the fields the task needs, such as names, prices and counts, not a whole observation or page text; read a page with browser_observe and its search or page options.`,
+        );
       return text;
     };
     using call = vm.newFunction("browserCall", (nameHandle, inputHandle) => {
@@ -215,10 +217,14 @@ export class BrowserCode {
           using value = status.value;
           const text = vm.getString(value);
           if (Buffer.byteLength(text) > this.limits.valueBytes * 2)
-            throw new Error("Browser output exceeds the size limit.");
+            bounded(
+              z.json().parse(text),
+              this.limits.valueBytes * 2,
+              "return value with its state",
+            );
           const parsed = envelope.parse(JSON.parse(text));
-          bounded(parsed.output);
-          const state = bounded(parsed.state);
+          bounded(parsed.output, undefined, "return value");
+          const state = bounded(parsed.state, undefined, "state");
           // A call the code made without awaiting still runs to completion, so its effect never
           // depends on scheduling and its failure is reported. Its continuations then run, and
           // any browser call they make is refused by name.
