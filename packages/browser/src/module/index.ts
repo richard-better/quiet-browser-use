@@ -9,6 +9,7 @@ import type {
   Download,
   ElementHandle,
   Frame,
+  Locator,
   Page,
   Request,
   Response,
@@ -36,7 +37,14 @@ import { currentObservedIdentity, sameObservedIdentity } from "./target-identity
 import { ariaObservation } from "./observation/aria-observation";
 import { keepObservedElements, observedElement } from "./observation/observed-elements";
 import { clickVerification } from "./observation/verification";
-import { blockedBy, blockedReason, interceptorActsForTarget, linkOf } from "./actionability";
+import {
+  blockedBy,
+  blockedReason,
+  detachedBeforeInput,
+  elementGone,
+  interceptorActsForTarget,
+  linkOf,
+} from "./actionability";
 import { captureVisual, validateVisual } from "./observation/visual";
 import { failedRequestLines, recordNetworkError, recordResponse } from "./failed-requests";
 import { PageShields, type PlaywrightBlocker } from "./page-shields";
@@ -103,6 +111,14 @@ function release(tab: Tab, target: Target) {
     return;
   }
   void target.element?.dispose().catch(() => {});
+}
+
+/** Why a locator that must name one element cannot be acted on. */
+function notOneMatch(count: number, visible?: number) {
+  if (count === 0)
+    return "Locator must resolve to exactly one element; matched 0. Check the name in a fresh browser_observe (search for it), or act on its ref.";
+  const shown = visible === undefined ? "" : `, ${visible} of them visible`;
+  return `Locator must resolve to exactly one element; matched ${count}${shown}. Refine the locator, as getByRole(role,{name,exact:true}) inside a narrower scope does, or act on the element's ref from browser_observe.`;
 }
 
 /** The id of the dialog open now, when it is not the one that was open `before`. */
@@ -1523,6 +1539,11 @@ export class BrowserModule {
             await target.waitForElementState("editable", { timeout: this.actionability });
         } catch (thrown) {
           const error = thrown instanceof Error ? thrown : new Error(String(thrown));
+          if (elementGone(error))
+            throw new BrowserFailure(
+              "The element went away before the action reached it, as when the page re-renders or loads anew; nothing was done. Observe again and act on a fresh ref.",
+              "stale_target",
+            );
           // An item in a menu that opens on hover is covered or hidden, but a link goes where
           // the click would have gone.
           // Only when the element is covered or hidden: a slow page is no reason to open a link
@@ -1724,8 +1745,20 @@ export class BrowserModule {
           artifacts: this.artifacts(task),
           message: downloadError || undefined,
         };
-      } catch {
+      } catch (error) {
         this.invalidate(tab);
+        // Playwright checks a click's, hover's, selection's or key press's element is attached
+        // before it sends anything, so an element that went away got no input.
+        if (
+          ["click", "hover", "select", "press"].includes(action.type) &&
+          target !== undefined &&
+          error instanceof Error &&
+          detachedBeforeInput(error)
+        )
+          throw new BrowserFailure(
+            "The element went away before the action reached it, as when the page re-renders; nothing was done. Observe again and act on a fresh ref.",
+            "stale_target",
+          );
         return {
           status: "uncertain",
           tab: tab.id,
@@ -2017,25 +2050,54 @@ export class BrowserModule {
         throw new BrowserFailure("Narrow this locator before reading more than 2000 elements.");
       return read(task.secrets.redactParts(await locator.allTextContents()));
     }
-    if (count !== 1)
-      throw new BrowserFailure(
-        "Locator must resolve to exactly one element; matched " +
-          count +
-          ". Refine the locator before acting.",
-      );
     if (request.method === "textContent") {
+      if (count !== 1) throw new BrowserFailure(notOneMatch(count));
       const value = await locator.textContent();
       return read(value === null ? null : this.redact(task, value));
     }
+    const first = await this.locatorAction(task, tab, request, locator, signal);
+    // A locator names what to act on, not one element: when the element it found went away
+    // before the action reached it, as when the page re-rendered, it is found again, once.
+    if (first.result.status !== "failed" || first.result.failureCode !== "stale_target")
+      return first;
+    await this.documentReady(task, tab);
+    return await this.locatorAction(task, tab, request, locator, signal);
+  }
+
+  /**
+   * Acts on the one element the locator matches; among several, on the one a person could see
+   * and use, when only one is visible, as a page's hidden copy of a menu or a closed sheet's.
+   */
+  private async locatorAction(
+    task: Task,
+    tab: Tab,
+    request: Extract<CodeLocatorRequest, { selectors: unknown }>,
+    locator: Locator,
+    signal: AbortSignal,
+  ): Promise<{ result: BrowserResult; changed: boolean }> {
+    const count = await locator.count();
+    let one = locator;
+    if (count !== 1) {
+      const visible: number[] = [];
+      for (let index = 0; index < Math.min(count, 20); index++)
+        if (await locator.nth(index).isVisible()) visible.push(index);
+      if (visible.length !== 1 || count > 20)
+        throw new BrowserFailure(notOneMatch(count, visible.length));
+      one = locator.nth(visible[0]!);
+    }
+    this.checkControl(task, tab, signal);
     const revision = tab.revision;
-    const element = await locator.elementHandle({ timeout: this.timeout });
+    const element = await one.elementHandle({ timeout: this.timeout });
     if (!element) throw new BrowserFailure("Locator target is no longer available.");
     const target = randomBytes(12).toString("base64url") + ".l";
     try {
       const fingerprint = await targetFingerprint(element);
       this.checkControl(task, tab, signal);
       if (revision !== tab.revision || fingerprint === null)
-        throw new BrowserFailure("Page changed during locator resolution. Observe again.");
+        throw new BrowserFailure(
+          "Page changed during locator resolution. Observe again.",
+          "stale_target",
+        );
       tab.targets.set(target, { element, revision, fingerprint, kind: "control" });
       let action: BrowserAction;
       if (request.method === "fill") action = { type: "fill", target, text: request.text };

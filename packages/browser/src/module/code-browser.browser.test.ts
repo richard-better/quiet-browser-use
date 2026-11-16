@@ -132,6 +132,46 @@ test("typing into a field that writes its value into the page's address complete
   }
 });
 
+test("a locator acts on its one visible match and says how many are visible otherwise", async () => {
+  // A page keeps a hidden copy of its filter labels, as 4shared's sublevel titles are.
+  const s = await setup(
+    `<div style="display:none"><span>Duration</span></div><button onclick="document.querySelector('output').textContent='opened'">Duration</button><p>Sort</p><p>Sort</p><output></output>`,
+  );
+  try {
+    const clicked = await s.capability.execute("browser_run", {
+      tab: s.tab,
+      code: "await page.getByText('Duration',{exact:true}).click();",
+    });
+    assert.equal(clicked.status, "succeeded", clicked.message);
+    assert.equal(await s.page.locator("output").textContent(), "opened");
+    const ambiguous = await s.capability.execute("browser_run", {
+      tab: s.tab,
+      code: "await page.getByText('Sort',{exact:true}).click();",
+    });
+    assert.equal(ambiguous.status, "failed");
+    assert.match(ambiguous.message!, /matched 2, 2 of them visible/);
+  } finally {
+    await s.close();
+  }
+});
+
+test("a locator finds its element again when the page re-renders it under the action", async () => {
+  // Choosing a filter re-renders the result list and its controls, as single-page shops do.
+  const s = await setup(
+    `<button onclick="setTimeout(() => { const old = document.querySelector('#more'); const fresh = old.cloneNode(true); fresh.onclick = () => { document.querySelector('output').textContent = 'page 2'; }; old.replaceWith(fresh); }, 30)">Size L</button><button id="more">Next page</button><output></output>`,
+  );
+  try {
+    const result = await s.capability.execute("browser_run", {
+      tab: s.tab,
+      code: "await page.getByRole('button',{name:'Size L',exact:true}).click(); await page.getByRole('button',{name:'Next page',exact:true}).click();",
+    });
+    assert.equal(result.status, "succeeded", result.message);
+    assert.equal(await s.page.locator("output").textContent(), "page 2");
+  } finally {
+    await s.close();
+  }
+});
+
 test("browser code cannot redirect its injected browser capability to another tab", async () => {
   const s = await setup("<p>Selected tab content</p>");
   try {

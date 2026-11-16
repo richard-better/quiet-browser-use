@@ -5,6 +5,21 @@
  */
 import type { ElementHandle } from "patchright";
 
+/**
+ * Whether the element went away under the call, before anything reached it: the page re-rendered
+ * or loaded anew, or the handle was let go.
+ */
+export function elementGone(error: Error) {
+  return /JSHandle is disposed|Execution context was destroyed|Element is not attached to the DOM|Frame was detached/i.test(
+    error.message,
+  );
+}
+
+/** Playwright's error for an element that left the page before its action sent any input. */
+export function detachedBeforeInput(error: Error) {
+  return /Element is not attached to the DOM/.test(error.message);
+}
+
 /** What Playwright's call log says kept a timed-out element action from happening. */
 export function blockedBy(error: Error) {
   if (error.name !== "TimeoutError") return undefined;

@@ -47,7 +47,7 @@ Procedure uses {operation:"procedure",input:{operation:"lookup",tab,name}} or re
 Use browser_run with {tab,code} for local loops, branching and extraction.
 page supports getByRole(role,{name?,exact?}), getByLabel(text,{exact?}), getByText(text,{exact?}),
 locator(CSS/XPath), chained scopes and frameLocator(selector). Locator methods: click(),fill(text),press(key),
-selectOption(valueOrValues),count(),textContent(),allTextContents(). Actions/textContent require one match.
+selectOption(valueOrValues),count(),textContent(),allTextContents(). textContent needs one match; an action takes the one visible match.
 No first/nth/filter/evaluate/regex. page.goto(url),reload(),goBack(),goForward(),url(),title() are available.
 Selectors must already match; use browser.act({type:"wait",text:"expected text"}) for expected content still loading.
 Known-form example: await page.getByLabel("Name",{exact:true}).fill("Ada");
