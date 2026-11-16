@@ -15,20 +15,21 @@ actions, session and checks; the agent adds `ai` as its one new dependency).
 
 ```ts
 const agent = createBrowserAgent({
-  model,                 // AI SDK LanguageModel that acts
-  browser,               // BrowserCapability: the service client's capability, or the test service's
-  task,                  // what the agent is asked to do
-  access: "public",      // or "owner"; see the rules below
-  start,                 // optional { url } or { tab } to begin in; else page_navigate opens a tab
-  maxSteps,              // model turns of the acting loop (default 40, the research role's)
-  checks,                // PageChecks; default modelPageChecks over `checkModel ?? model`
-  approveStep,           // owner access: approve a step the site would keep, or throw to refuse
-  checkOpen,             // optional: the owner's rules before a page opens by URL
-  tracer,                // optional: spans for the checks
-  instructions, tools,   // optional: role instructions appended, extra tools (web_search, ...)
-  onEvent,               // optional: every tool call and its result, every check
+  model, // AI SDK LanguageModel that acts
+  browser, // BrowserCapability: the service client's capability, or the test service's
+  task, // what the agent is asked to do
+  access: "public", // or "owner"; see the rules below
+  start, // optional { url } or { tab } to begin in; else page_navigate opens a tab
+  maxSteps, // model turns of the acting loop (default 40, the research role's)
+  checks, // PageChecks; default modelPageChecks over `checkModel ?? model`
+  approveStep, // owner access: approve a step the site would keep, or throw to refuse
+  checkOpen, // optional: the owner's rules before a page opens by URL
+  tracer, // optional: spans for the checks
+  instructions,
+  tools, // optional: role instructions appended, extra tools (web_search, ...)
+  onEvent, // optional: every tool call and its result, every check
 });
-const run = agent.run();                  // { result: Promise<BrowserAgentResult>, stop() }
+const run = agent.run(); // { result: Promise<BrowserAgentResult>, stop() }
 const { status, answer, evidence, tab, url } = await run.result;
 agent.run({ message: "The owner signed in; go on." }); // resume after needs_owner, a stop, ...
 ```
@@ -53,16 +54,16 @@ Moves into the package, behaviour unchanged unless listed under "differences":
 
 Stays in the runtime and becomes a hook:
 
-| Runtime dependency                                         | Hook                                       |
-| ---------------------------------------------------------- | ------------------------------------------ |
-| Approval of an owner role's kept step (`approveTool`)      | `approveStep(step, signal)`                |
-| Owner's Always ask / Hand off rules on opening a page      | `checkOpen(open, signal)`                  |
-| Jev or the helper model answering checks (`pageCheckModel`)| `checks` or `checkModel`                   |
-| Owner hand-off admission and deadline (`browserHandoff`)   | the `browser` capability Quiet wraps       |
-| Local tracing spans                                        | `tracer`                                   |
-| Model choice, provider options, thinking level, retries    | the `model` the caller builds              |
-| Durable steps, history storage, parent messages            | the caller keeps the agent; `run({message})` |
-| web_search, web_extract, scratch, skills                   | `tools`, `instructions`, `agent.extracted()` |
+| Runtime dependency                                          | Hook                                         |
+| ----------------------------------------------------------- | -------------------------------------------- |
+| Approval of an owner role's kept step (`approveTool`)       | `approveStep(step, signal)`                  |
+| Owner's Always ask / Hand off rules on opening a page       | `checkOpen(open, signal)`                    |
+| Jev or the helper model answering checks (`pageCheckModel`) | `checks` or `checkModel`                     |
+| Owner hand-off admission and deadline (`browserHandoff`)    | the `browser` capability Quiet wraps         |
+| Local tracing spans                                         | `tracer`                                     |
+| Model choice, provider options, thinking level, retries     | the `model` the caller builds                |
+| Durable steps, history storage, parent messages             | the caller keeps the agent; `run({message})` |
+| web_search, web_extract, scratch, skills                    | `tools`, `instructions`, `agent.extracted()` |
 
 ## Identity and approval rules (kept from production)
 

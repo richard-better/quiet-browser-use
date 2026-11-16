@@ -1,8 +1,8 @@
 {
   "name": "quiet-benchmark-browser-use-pi-arm",
   "private": true,
-  "type": "module",
   "description": "The browser-use-pi arm of the Quiet browser benchmark.",
+  "type": "module",
   "dependencies": {
     "@browser_use/pi": "0.1.0",
     "@earendil-works/pi-ai": "0.85.1"
