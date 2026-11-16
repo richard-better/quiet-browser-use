@@ -7,15 +7,9 @@ node_modules
 /.artifacts/
 dist
 build
-!apps/desktop/build/
-apps/desktop/build/*
-!apps/desktop/build/icon.png
 target
 __pycache__/
 .ruff_cache/
-artifacts/benchmarks/injection
-artifacts/benchmarks/reviewer
-apps/desktop/release-artifacts/
 *.tsbuildinfo
 
 # Environment variables
@@ -43,13 +37,6 @@ yarn-error.log*
 lerna-debug.log*
 .pnpm-debug.log*
 
-# Turbo
-.turbo
-.nx
-
-# Cloudflare
-.wrangler
-
 # Testing
 coverage
 .nyc_output
@@ -57,13 +44,9 @@ coverage
 # Misc
 *.tgz
 .cache
-.expo/
 tmp
 temp
-.omo
 .env*
 
 # Worktree-local development targets
-/.claude/worktrees/
 /.quiet/
-apps/web/test-results/

@@ -2,7 +2,7 @@
 
 Goal: the package ships the agent Quiet runs, and the benchmark drives that agent, so what hill
 climbing finds reaches real Quiet. Today the `quiet` arm runs an eval-only tool loop
-(`packages/browser/evals/shared/tool-journey.ts`, three `browser_*` tools with `browser_run` code)
+(`evals/src/journey/tool-journey.ts`, three `browser_*` tools with `browser_run` code)
 while Quiet's browser helper is a different agent: a helper conversation with ref-based page tools
 over `@quietlabs/browser-actions`, a check of every step the site might keep, and a finish check of
 its report against quoted evidence (`packages/runtime/src/features/browser/page-tools.ts` in the

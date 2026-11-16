@@ -106,10 +106,10 @@ Fix:
    `includeObservation: {screenshot: true}` or by keeping the image of the last
    `browser.observe({screenshot:true})` in the code's result. Files:
    `packages/browser-contract/src/tools.ts` (the `browser_run` schema and description),
-   `packages/browser-contract/src/presentation.ts`, `packages/browser/evals/shared/tool-journey.ts`
+   `packages/browser-contract/src/presentation.ts`, `evals/src/journey/tool-journey.ts`
    (`modelOutput` and the screenshot pick-up in `execute`), and the runtime's `browserToolResult`
    for parity.
-2. Add to `codeGuidance` in `packages/browser/evals/shared/gemini.ts`: each call is a model turn,
+2. Add to `codeGuidance` in `evals/src/journey/prompt.ts`: each call is a model turn,
    so act and read the effect (or take the screenshot) in the same `browser_run`, and batch the
    known clicks of one form or filter panel.
 3. Do not fail on ambiguity the model cannot see. On "matched N", return the visible candidates'
@@ -163,7 +163,7 @@ Evidence:
   different ways have failed" and "A claim of success must follow observable evidence for EVERY
   material constraint" reward searching for the literal label over acting on the nearest equivalent.
 
-Fix, in `completionGuidance` (`packages/browser/evals/shared/gemini.ts:96-98`):
+Fix, in `completionGuidance` (`evals/src/journey/prompt.ts`):
 
 - When the site has no control or section by the task's exact name, use the nearest one it offers
   (the first puzzle on the puzzles page, the closest size or category), do the end action there,
@@ -208,7 +208,7 @@ passed once). It also reduces judge-variance losses like `c8c1ff11`.
 ### Cause 6: the 300-second abort inside the tool loop
 
 Evidence: `runToolJourney` builds `signals = [AbortSignal.timeout(300_000)]`
-(`packages/browser/evals/shared/tool-journey.ts:220`), while the Quiet arm already passes
+(`evals/src/journey/tool-journey.ts`), while the Quiet arm already passes
 `AbortSignal.timeout(run.timeoutMs)` (600 s, `evals/src/arms/quiet.ts`).
 
 - In R4a, `012-6174e5dd-quiet` (`"error": "TimeoutError: The operation timed out."`, status
@@ -221,7 +221,7 @@ Evidence: `runToolJourney` builds `signals = [AbortSignal.timeout(300_000)]`
   ever passed it. Two other R5a runs finished at 292 s and 297 s.
 
 Fix: drop the fixed 300 s timeout from `runToolJourney`, or make it an option that defaults to the
-caller's signal. Track A can keep its own limit. File: `packages/browser/evals/shared/tool-journey.ts`.
+caller's signal. Track A can keep its own limit. File: `evals/src/journey/tool-journey.ts`.
 
 Estimate: +0.3 to +0.5 tasks per batch (`6174e5dd` passes about 1 in 3). It also removes the
 worst-case charges and the empty answers on runs the judge happens to pass.
@@ -354,8 +354,8 @@ below, given its lower call count.
 | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------- |
 | Screenshot from `browser_run`, act and look in one call, help with locator ambiguity     | `browser-contract/src/tools.ts`, `presentation.ts`, `evals/shared/tool-journey.ts`, `gemini.ts`, `browser/src/module/index.ts` | about +1 (`7e6993f2`), plus headroom on long tasks |
 | Bring the result into view by ref before answering                                       | `gemini.ts`, scroll-into-view in `packages/browser/src`                                                                        | about +0.5 (`f05e87c5`)                            |
-| Closest-equivalent end action, and completing quizzes                                    | `packages/browser/evals/shared/gemini.ts`                                                                                      | +0.3 to +0.5 (`a48e2f1e`), possibly `dcd26e66`     |
-| Remove the 300 s abort in `runToolJourney`                                               | `packages/browser/evals/shared/tool-journey.ts`                                                                                | +0.3 to +0.5 (`6174e5dd`)                          |
+| Closest-equivalent end action, and completing quizzes                                    | `evals/src/journey/prompt.ts`                                                                                                  | +0.3 to +0.5 (`a48e2f1e`), possibly `dcd26e66`     |
+| Remove the 300 s abort in `runToolJourney`                                               | `evals/src/journey/tool-journey.ts`                                                                                            | +0.3 to +0.5 (`6174e5dd`)                          |
 | Compact `includeObservation` and `search` results                                        | `browser-contract/src/presentation.ts`, `packages/browser/src/module`                                                          | 0 directly; cost -20% or more                      |
 | Harness: count CAPTCHA pages as blocked, measure judge agreement, compare on repetitions | `evals/src/online-mind2web/blocking.ts`, `judge-agreement.ts`, report                                                          | makes the comparison fair                          |
 

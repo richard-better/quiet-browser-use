@@ -9,7 +9,7 @@ that work end to end; add scenarios and competitors only once these give stable 
 - Every model call in every arm uses the owner's ChatGPT (Codex) sign-in, model
   `gpt-6.1-sol`. The owner has approved $500 in total for this project, priced at list
   (input $2, cached input $0.10, output $10 per million tokens; see
-  `packages/development-support/src/spend-guard/prices.ts`).
+  `evals/src/spend-guard/prices.ts`).
 - One local proxy carries every arm's model traffic to the Codex backend. It meters tokens,
   prices them at list, writes a ledger, and refuses a request that would cross the run's cap.
   The competitors therefore cannot spend outside the guard, and every arm's cost is measured
@@ -21,7 +21,7 @@ that work end to end; add scenarios and competitors only once these give stable 
 
 ## Scenarios
 
-All reuse the synthetic Track-A fixtures already in `packages/browser/evals/track-a/`: local
+All reuse the synthetic Track-A fixtures already in `evals/src/track-a/`: local
 pages, no live-site drift or bot checks, and deterministic graders. The first two proved the
 harness end to end on the real backend; the smoke run showed both too easy to separate the arms,
 so all twelve families now run, `mise run bench`'s default.
@@ -65,7 +65,7 @@ answer and grades it with the Track-A grader. The harness and how to run it are 
 - A round that changes only Quiet runs only Quiet and compares it against stored competitor runs
   on the same tasks (`--baseline`), measured the same way and no older than about a day, since
   live sites drift. Read Quiet's difference paired by task; refresh the competitors' runs daily.
-- Report per arm: success rate with a bootstrap interval (`@quietlabs/evals/compare`), median
+- Report per arm: success rate with a bootstrap interval (`evals/src/bootstrap.ts`), median
   time, median cost, and failures by cause.
 - Keep every run's trace (model requests through the proxy, the arm's own log, the final
   answer) under `.quiet/evaluations/benchmark/<timestamp>/`, outside git.
@@ -74,7 +74,7 @@ answer and grades it with the Track-A grader. The harness and how to run it are 
 
 - **Endpoints.** No arm needs Chat Completions. Quiet's AI SDK model and browser-use's Pydantic
   AI `OpenAIResponsesModel` speak the Responses API to the proxy's `/v1/responses`, which
-  rewrites requests for Codex the way `packages/browser-actions/evals/codex.ts` does.
+  rewrites requests for Codex.
   browser-use's `ChatOpenAI(base_url=...)` would have switched it to Chat Completions, which is
   not the setup browser-use evaluates; the Responses model with the stateless profile its own
   gateway serves gpt-6.1-sol with is. browser-use-pi keeps pi-ai's own `openai-codex`
