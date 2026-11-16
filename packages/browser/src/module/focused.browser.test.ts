@@ -813,6 +813,53 @@ test("unproductive recovery stops input after the initial action and two retries
   }
 });
 
+test("trying other controls after unproductive attempts is not refused, repeating one is", async () => {
+  // A filter sheet that slides in without changing its text, as many sites' sheets do: the
+  // first controls tried do nothing visible, and the agent goes on trying other ones.
+  const s = await setup(
+    `<button>Filters</button><button>Sort</button><button>Duration</button><p>179 files</p><output></output><button onclick="document.querySelector('output').textContent = 'Long videos'">Long</button>`,
+  );
+  try {
+    await s.page.locator("button").first().focus();
+    const click = async (name: string) => {
+      const observed = await s.capability.execute("browser_observe", { tab: s.tab });
+      const target = observed.observation!.elements.find((element) => element.name === name)!;
+      return await s.capability.execute("browser_act", {
+        tab: s.tab,
+        action: { type: "click", target: target.ref },
+      });
+    };
+    const code = (source: string) =>
+      s.capability.execute("browser_run", { tab: s.tab, code: source });
+    // A locator that matches nothing, a wait for text already shown, and three controls that do
+    // nothing visible: none of them is a retry of another.
+    assert.equal(
+      (await code("await page.getByRole('button',{name:'Missing',exact:true}).click();")).status,
+      "failed",
+    );
+    assert.equal(
+      (await code("await browser.act({type:'wait',text:'179 files'});")).status,
+      "succeeded",
+    );
+    for (const name of ["Filters", "Sort", "Duration"])
+      assert.equal((await click(name)).status, "succeeded");
+    const effective = await click("Long");
+    assert.equal(effective.status, "succeeded", effective.message);
+    assert.equal(await s.page.locator("output").textContent(), "Long videos");
+    // The same control three times without an effect is a loop, and the fourth is refused. The
+    // first click moves focus to it, which the page shows.
+    assert.equal((await click("Sort")).status, "succeeded");
+    for (let attempt = 0; attempt < 3; attempt++)
+      assert.equal((await click("Sort")).status, "succeeded");
+    const stopped = await click("Sort");
+    assert.equal(stopped.status, "failed");
+    assert.match(stopped.message!, /two recovery attempts/);
+    assert.equal((await click("Filters")).status, "succeeded");
+  } finally {
+    await s.close();
+  }
+});
+
 test("an observed tab stays actionable while its accessible label reports changing prices", async () => {
   const s = await setup(
     '<div role="tab" aria-label="Cheapest from Fetching results 2996 euros">Cheapest</div><output></output>',

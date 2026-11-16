@@ -16,7 +16,7 @@ import type {
 import { errors } from "patchright";
 import { z } from "zod";
 import type { LocalTracing } from "@quietlabs/telemetry/local-tracing";
-import { BrowserRecovery } from "./recovery";
+import { attemptKey, BrowserRecovery } from "./recovery";
 import { BrowserCode } from "./code/code";
 import {
   codeLocatorSchema,
@@ -1825,6 +1825,8 @@ export class BrowserModule {
     input: BrowserInput,
     signal?: AbortSignal,
     observeAfter = true,
+    /** What makes this attempt the same as an earlier one, when the action's target does not. */
+    key?: string,
   ): Promise<BrowserResult> {
     const id = tab.id;
     const parsed =
@@ -1832,13 +1834,25 @@ export class BrowserModule {
         ? browserTools.browser_act.schema.transform(({ action }) => [action]).safeParse(input)
         : browserTools.browser_batch.schema.transform(({ actions }) => actions).safeParse(input);
     const first = parsed.success && parsed.data.length === 1 ? parsed.data[0] : undefined;
+    const fields =
+      typeof input === "object" && input !== null && !Array.isArray(input) ? input : {};
+    const attempt =
+      key ??
+      attemptKey(
+        parsed.success
+          ? name === "browser_act"
+            ? parsed.data[0]
+            : parsed.data
+          : (fields.action ?? fields.actions),
+      );
     const blocker = tab.recovery.beforeAction(
+      attempt,
       parsed.success && NAVIGATIONS.has(parsed.data[0]!.type),
       first?.type === "dialog" ? first.dialog : undefined,
     );
     if (blocker) return { ...blocker, tab: id };
     if (!parsed.success) {
-      tab.recovery.result("failed", false);
+      tab.recovery.result(attempt, "failed", false);
       return {
         status: "failed",
         tab: id,
@@ -1879,6 +1893,7 @@ export class BrowserModule {
     completed?.(result);
     if (observeAfter)
       tab.recovery.result(
+        attempt,
         result.status,
         before !== after,
         result.failureCode,
@@ -2035,6 +2050,8 @@ export class BrowserModule {
         { tab: tab.id, action },
         signal,
         false,
+        // The target is a fresh handle each time; the locator is what a retry repeats.
+        attemptKey(request),
       );
       const after = await targetFingerprint(element).catch(() => null);
       return { result, changed: result.status === "succeeded" && fingerprint !== after };
@@ -2068,6 +2085,7 @@ export class BrowserModule {
     let facadeChanged = false;
     let facadeDispatched = false;
     let facadeStatus: BrowserResult["status"] | undefined;
+    let facadeAttempt = "";
     const facadeBefore = await this.progress(task, tab);
     const dialogBefore = tab.dialog;
     const generation = tab.generation;
@@ -2099,6 +2117,7 @@ export class BrowserModule {
             if (++actions > 20)
               throw new BrowserFailure("Browser code exceeded its 20-action budget.");
             facadeDirty = true;
+            facadeAttempt = attemptKey(request);
           }
           try {
             const executed = await this.codeLocator(task, tab, request, runSignal);
@@ -2185,6 +2204,7 @@ export class BrowserModule {
     if (facadeStatus) {
       const after = await this.progress(task, tab);
       tab.recovery.result(
+        facadeAttempt,
         latest?.status === "uncertain" ? "uncertain" : facadeStatus,
         facadeChanged || facadeBefore !== after,
         undefined,

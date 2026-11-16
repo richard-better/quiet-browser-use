@@ -1,6 +1,28 @@
-/** A read can inspect uncertain effects but cannot replenish the action budget. */
+import type { BrowserAction } from "@quietlabs/browser-contract";
+
+/**
+ * What makes two actions the same attempt: the action with its target, but not the screenshot a
+ * visual action was aimed on, since every retry takes a new one, and with its point rounded to a
+ * few pixels. A ref names one element for its document's life, so a ref is the element.
+ */
+export function attemptKey(action: BrowserAction | readonly BrowserAction[] | unknown): string {
+  const one = (item: unknown) => {
+    if (typeof item !== "object" || item === null) return item;
+    const { screenshot: _screenshot, ...rest } = item as Record<string, unknown>;
+    const near = (value: unknown) => (typeof value === "number" ? Math.round(value / 8) : value);
+    if ("x" in rest) return { ...rest, x: near(rest.x), y: near(rest.y) };
+    return rest;
+  };
+  return JSON.stringify(Array.isArray(action) ? action.map(one) : one(action));
+}
+
+/**
+ * Stops an action that keeps having no effect. A read can inspect uncertain effects but cannot
+ * replenish an action's attempts.
+ */
 export class BrowserRecovery {
-  private unproductive = 0;
+  /** Attempts without visible progress, by `attemptKey`; any progress clears them all. */
+  private unproductive = new Map<string, number>();
   private inspectRequired = false;
   /**
    * The dialog the uncertain action opened, if it opened one. The open dialog is that action's
@@ -10,13 +32,16 @@ export class BrowserRecovery {
    */
   private openedDialog: string | undefined;
   /**
-   * Why the next action may not run. Three actions without visible progress stop further input on
-   * the page, but not a navigation, which is how a task gets unstuck; the task decides what to do,
-   * and only it asks the owner for help (browser_handoff), so a stuck page never waits on them.
-   * `dialog` is the id a dialog action resolves; after an uncertain action it is the one input
-   * that needs no fresh observation first, and only for the dialog that action opened.
+   * Why the next action may not run. The same action tried three times without visible progress
+   * is refused, but not a navigation, which is how a task gets unstuck, and not a different
+   * action: trying another control, another locator or a point on a screenshot is how a task
+   * works around a control that does not respond. The task decides what to do, and only it asks
+   * the owner for help (browser_handoff), so a stuck page never waits on them. `dialog` is the id
+   * a dialog action resolves; after an uncertain action it is the one input that needs no fresh
+   * observation first, and only for the dialog that action opened.
    */
   beforeAction(
+    key: string,
     navigating = false,
     dialog?: string,
   ): { status: "failed"; message: string } | undefined {
@@ -28,11 +53,11 @@ export class BrowserRecovery {
         message:
           "An uncertain action requires a fresh observation of its effects before any further input.",
       };
-    if (this.unproductive >= 3 && !navigating)
+    if ((this.unproductive.get(key) ?? 0) >= 3 && !navigating)
       return {
         status: "failed",
         message:
-          "The initial action and two recovery attempts made no observable progress. Try another way: open a different page, or report the blocker. Hand the tab to the owner only for a step only they can take.",
+          "This exact action was tried three times, the initial action and two recovery attempts, and made no observable progress. Do not repeat it. Try another way: a different control or locator, a point on a fresh screenshot, keyboard input, the site's search, a URL the page links to, or another page; or report the blocker if those fail too. Hand the tab to the owner only for a step only they can take.",
       };
     // The dialog action's own result decides whether its effects need inspecting.
     if (continuesUncertain) this.observed();
@@ -43,17 +68,23 @@ export class BrowserRecovery {
     this.openedDialog = undefined;
   }
   /** `openedDialog` is the id of a dialog that opened during the action, if one did. */
-  result(status: string, changed: boolean, failureCode?: string, openedDialog?: string) {
+  result(
+    key: string,
+    status: string,
+    changed: boolean,
+    failureCode?: string,
+    openedDialog?: string,
+  ) {
     if (status === "failed" && failureCode === "stale_target") return;
     if (status === "uncertain") {
       this.inspectRequired = true;
       this.openedDialog = openedDialog;
     }
-    if (status === "succeeded" && changed) this.unproductive = 0;
-    else this.unproductive++;
+    if (status === "succeeded" && changed) this.unproductive.clear();
+    else this.unproductive.set(key, (this.unproductive.get(key) ?? 0) + 1);
   }
   resume() {
-    this.unproductive = 0;
+    this.unproductive.clear();
     this.inspectRequired = false;
     this.openedDialog = undefined;
   }
