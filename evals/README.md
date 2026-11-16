@@ -237,6 +237,18 @@ site. Browser Use publishes its own scores on this benchmark, so ours can be set
   nor as failures, and are shown in the report's Blocked column; a task blocked for every arm in
   every run is left out and named.
 
+## Replaying recorded runs
+
+`mise run bench:replay -- <batch>...` replays every Quiet run of the batches through this
+checkout's tool loop, free: each model request is answered with the reply the proxy recorded for
+it, and each browser call with the result the run's trace recorded. A change to the loop or to what
+the tools return is measured on real trajectories: per run, the request bytes as recorded and as
+replayed, the largest request, and how much of each request repeats the previous one from its start
+(what a prompt cache can serve, counting an image as 1,000 tokens of text). At the revision that
+recorded a batch the replay sends the recorded requests byte for byte. The model's replies stay
+the recorded ones, so the replay measures what the loop sends on the same trajectory, not how the
+model would act on it.
+
 ## The fake Codex backend
 
 `src/fake-codex/` stands in for the Codex backend in tests and in `--upstream=fake` runs. It

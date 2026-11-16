@@ -12,10 +12,23 @@ import browserPackage from "../../../packages/browser/package.json" with { type:
 import patchrightPackage from "patchright/package.json" with { type: "json" };
 import { runToolJourney } from "../../../packages/browser/evals/shared/tool-journey";
 import type { JourneyTrace } from "../../../packages/browser/evals/shared/gemini";
-import type { Arm, ArmResult, ArmRun } from "./arm";
+import type { Arm, ArmResult } from "./arm";
 
-function model(run: ArmRun) {
-  const provider = createOpenAI({ baseURL: run.endpoint.responsesUrl, apiKey: run.endpoint.token });
+/** What Quiet's model needs from a run; `fetch` lets a replay serve recorded replies. */
+export type QuietModelOptions = {
+  responsesUrl: string;
+  token: string;
+  model: string;
+  reasoningEffort: string;
+  fetch?: typeof globalThis.fetch;
+};
+
+export function quietModel(run: QuietModelOptions) {
+  const provider = createOpenAI({
+    baseURL: run.responsesUrl,
+    apiKey: run.token,
+    ...(run.fetch ? { fetch: run.fetch } : {}),
+  });
   // The Codex backend stores nothing, so the SDK must send reasoning back inline rather than by
   // reference; the effort is set here as the other arms set theirs.
   return wrapLanguageModel({
@@ -58,7 +71,12 @@ export const quietArm: Arm = {
     try {
       const browser = service.capability("benchmark");
       const result = await runToolJourney({
-        model: model(run),
+        model: quietModel({
+          responsesUrl: run.endpoint.responsesUrl,
+          token: run.endpoint.token,
+          model: run.model,
+          reasoningEffort: run.reasoningEffort,
+        }),
         modelId: run.model,
         prompt: run.task,
         browser,

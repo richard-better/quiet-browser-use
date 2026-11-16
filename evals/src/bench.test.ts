@@ -13,6 +13,7 @@ import type { Look } from "./online-mind2web/observer";
 import type { LedgerEntry } from "./proxy/proxy";
 import type { RunRecord } from "./record";
 import { combineBatches } from "./report-batches";
+import { replayQuietRun } from "./replay";
 import { SCENARIOS } from "./scenarios";
 
 const ROOT = new URL("../../", import.meta.url).pathname;
@@ -134,6 +135,13 @@ test("every arm completes every family and is graded", async () => {
       .map((name) => readFile(join(canvas, "model", name), "utf8")),
   );
   expect(requests.some((body) => body.includes('"type":"input_image"'))).toBe(true);
+  // Every Quiet run replays through the tool loop to the requests the proxy carried, byte for byte.
+  for (const name of quietRuns) {
+    const replayed = await replayQuietRun(join(run.batch!, "runs", name));
+    expect(replayed.map((request) => request.bytes)).toEqual(
+      ledger.filter((entry) => entry.run === name).map((entry) => entry.requestBytes),
+    );
+  }
   const record = JSON.parse(
     await readFile(
       join(run.batch!, "runs", "012-invoice-table-browser-use-pi-r1", "run.json"),
