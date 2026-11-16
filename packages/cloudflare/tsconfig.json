@@ -1,8 +1,0 @@
-{
-  "extends": "@quietlabs/tsconfig/tsconfig.base.json",
-  "compilerOptions": {
-    "noEmit": true,
-    "types": ["bun"]
-  },
-  "include": ["src"]
-}

@@ -1,6 +1,0 @@
-{
-  "extends": "@quietlabs/tsconfig/tsconfig.base.json",
-  "compilerOptions": { "noEmit": true, "lib": ["ESNext", "DOM"], "types": ["node"] },
-  "include": ["src/spend-guard/**/*.ts"],
-  "exclude": ["src/spend-guard/**/*.test.ts"]
-}

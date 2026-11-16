@@ -1,9 +1,0 @@
-{
-  "extends": "@quietlabs/tsconfig/tsconfig.base.json",
-  "compilerOptions": {
-    "lib": ["ES2023"],
-    "noEmit": true,
-    "types": ["bun"]
-  },
-  "include": ["src"]
-}
