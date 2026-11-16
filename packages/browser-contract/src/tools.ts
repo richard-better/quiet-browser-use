@@ -197,12 +197,12 @@ export function browserModelToolsFor(identities: readonly BrowserIdentity[]) {
     browser_run: {
       schema: browserTools.browser_run.schema,
       description:
-        "Run isolated async JavaScript on the selected tab. Use page locators, page.waitForTimeout(ms) up to 10000, or browser.observe/act/batch; an unsupported member fails naming its alternative. Return selected JSON. state persists per task/tab. Await calls sequentially; no raw evaluate, filesystem, network or extra model. Inspect receipts before retrying. includeObservation:true returns the final page. Limits: 20 actions, 40 reads, 60-second dispatch budget.",
+        "Run isolated async JavaScript on the selected tab. Use page locators, page.waitForTimeout(ms) up to 10000, or browser.observe/act/batch; an unsupported member fails naming its alternative. A locator action uses its one visible match. A succeeded action means the input was delivered, not that the page did what you meant: read its effect, in the same code or with includeObservation:true, before relying on it. Return selected JSON. state persists per task/tab. Await calls sequentially; no raw evaluate, filesystem, network or extra model. Inspect receipts before retrying. includeObservation:true returns the final page. Limits: 20 actions, 40 reads, 60-second dispatch budget.",
     },
     browser_observe: {
       schema: browserTools.browser_observe.schema,
       description:
-        'Read page text and grounded refs. Use search, target or page for focused reads; full:true recovers suppressed text, baseline requests changes. screenshot:true returns a grounded image. [column=3/7 "Wed"] gives an element\'s layout column where reading order would misplace it. Refs expire after actions, navigation or handoff.',
+        'Read page text and grounded refs. Use search, target or page for focused reads; full:true recovers suppressed text, baseline requests changes. screenshot:true returns a grounded image, which shows what text cannot, such as an open sheet or a highlighted choice. [column=3/7 "Wed"] gives an element\'s layout column where reading order would misplace it; [offscreen] marks an element laid out outside the page, as a closed drawer or filter sheet is, until the control that shows it is used. Refs expire after actions, navigation or handoff.',
     },
     browser_manage: {
       schema: z
