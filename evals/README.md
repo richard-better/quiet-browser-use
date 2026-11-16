@@ -166,7 +166,9 @@ spend meter holds it at: its reservation, the most it could have billed, so the 
 conservative. The two totals therefore differ. The ledger's running `totalUsd`, the report's
 spend line and `ledger.md` are the cap's count, unmetered calls at their bound; an arm's cost
 (`model.usd` in `run.json`, the report's median and total) is what its replies reported, and the
-report counts unmetered calls per arm in a column of their own.
+report counts unmetered calls per arm in a column of their own. A client that closes its
+connection once it has `response.completed`, as pi-ai does, is logged as ok: the reply it read was
+complete and reported its usage.
 
 The estimate the runner prints assumes every run uses its whole step limit at 20,000 input and 1,500
 output tokens per call, so it errs high. On the Online-Mind2Web suite it assumes 40,000 input tokens

@@ -20,13 +20,15 @@ type Received = { authorization?: string; accountId?: string; body: Record<strin
 
 /**
  * A Codex backend that answers every request with the recorded SSE capture, or a refusal.
- * `events` replaces the capture.
+ * `events` replaces the capture; `holdOpen` keeps the stream open after its last event until the
+ * proxy hangs up, as the real backend can for a moment after `response.completed`.
  */
 async function upstream(
   options: {
     usage?: Record<string, unknown>;
     status?: number;
     events?: typeof RECORDED_SSE_EVENTS;
+    holdOpen?: boolean;
   } = {},
 ) {
   const received: Received[] = [];
@@ -57,6 +59,7 @@ async function upstream(
           : event;
       response.write(`event: ${event.type}\ndata: ${JSON.stringify(sent)}\n\n`);
     }
+    if (options.holdOpen) await new Promise((resolve) => response.on("close", resolve));
     response.end();
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -291,4 +294,36 @@ test("a reply that reports no usage is held at its bound for the cap, not charge
   expect(entry!.totalUsd).toBeCloseTo(entry!.unmeteredUsd!, 12);
   expect(scope.close()).toMatchObject({ calls: 1, usd: 0, unmeteredCalls: 1 });
   expect(proxy.capReached).toBe(false);
+});
+
+test("a Codex client that hangs up once it has the completed reply is logged as ok", async () => {
+  const codex = await upstream({ holdOpen: true });
+  const { scope, ledger } = await proxyFor(codex.url, 5);
+  const abort = new AbortController();
+  const response = await fetch(`${scope.codexBaseUrl}/codex/responses`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${scope.token}`, "content-type": "application/json" },
+    body: JSON.stringify({ model: "gpt-6.1-sol", instructions: "pi", input: [], stream: true }),
+    signal: abort.signal,
+  });
+  // Read as pi-ai does, and close the connection at the terminal event.
+  const reader = response.body!.getReader();
+  let text = "";
+  while (!text.includes("response.completed")) {
+    const { value, done } = await reader.read();
+    if (done) throw new Error("The stream ended before its terminal event.");
+    text += new TextDecoder().decode(value);
+  }
+  abort.abort();
+  await reader.cancel().catch(() => {});
+  let entries = await ledger();
+  for (let tries = 0; !entries.length && tries < 100; tries++) {
+    await Bun.sleep(10);
+    entries = await ledger();
+  }
+  expect(entries).toMatchObject([
+    { outcome: "ok", status: 200, usageReported: true, inputTokens: 26, outputTokens: 5 },
+  ]);
+  expect(entries[0]!.error).toBeUndefined();
+  expect(scope.close()).toMatchObject({ calls: 1, unmeteredCalls: 0, upstreamErrors: [] });
 });

@@ -187,6 +187,11 @@ export class ResponseStream {
     return JSON.stringify({ ...event, response });
   }
 
+  /** True once the reply's terminal event arrived: the reply is complete. */
+  get finished() {
+    return this.#completed !== undefined;
+  }
+
   /** What the reply billed, when its terminal event said. */
   get usage() {
     return this.#usage;

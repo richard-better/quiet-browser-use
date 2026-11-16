@@ -433,6 +433,7 @@ export async function startProxy(options: {
           response.write(sseFrame(event));
       }
     };
+    let failure: unknown;
     try {
       for await (const chunk of upstream.body) {
         raw.push(Buffer.from(chunk));
@@ -441,15 +442,20 @@ export async function startProxy(options: {
       }
       forward(splitter.end());
     } catch (error) {
-      writeFileSync(join(model, `${number}-response.sse`), Buffer.concat(raw), { mode: 0o600 });
-      settle("stream-error", 502, stream.usage, String(error));
+      failure = error;
+    }
+    writeFileSync(join(model, `${number}-response.sse`), Buffer.concat(raw), { mode: 0o600 });
+    // pi-ai closes its connection as soon as it has the terminal event, before the backend ends
+    // the stream; the reply it read was complete, so its close is no failure.
+    const leftWithReply = failure !== undefined && abort.signal.aborted && stream.finished;
+    if (failure !== undefined && !leftWithReply) {
+      settle("stream-error", 502, stream.usage, String(failure));
       response.destroy();
       return;
     }
-    writeFileSync(join(model, `${number}-response.sse`), Buffer.concat(raw), { mode: 0o600 });
     const calls = toolCallsOf(stream);
     if (calls.length) scope.summary.actions.push({ request: number, calls });
-    if (clientStreams) {
+    if (clientStreams || leftWithReply) {
       settle(stream.usage ? "ok" : "stream-error", 200, stream.usage);
       response.end();
       return;
