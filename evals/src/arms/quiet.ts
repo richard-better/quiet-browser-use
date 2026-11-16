@@ -4,6 +4,7 @@
  * through the benchmark proxy as an api.openai.com Responses model.
  */
 import { appendFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { createOpenAI } from "@ai-sdk/openai";
 import { wrapLanguageModel } from "ai";
@@ -20,6 +21,8 @@ export type QuietModelOptions = {
   token: string;
   model: string;
   reasoningEffort: string;
+  /** One conversation's key, the same on each of its requests (see `quietModel`). */
+  promptCacheKey: string;
   fetch?: typeof globalThis.fetch;
 };
 
@@ -30,7 +33,12 @@ export function quietModel(run: QuietModelOptions) {
     ...(run.fetch ? { fetch: run.fetch } : {}),
   });
   // The Codex backend stores nothing, so the SDK must send reasoning back inline rather than by
-  // reference; the effort is set here as the other arms set theirs.
+  // reference; the effort is set here as the other arms set theirs. A request without a
+  // prompt_cache_key gets a random one from the backend, which routes it to a cache that has
+  // never seen the conversation: in the 2026-11-16 batches Quiet's prompts repeated about 80% of
+  // the previous request, yet 8% of its input was served from cache, mostly a 2,048-token system
+  // prefix. One key per run keeps a run's requests on one cache, as the Codex CLI's conversation
+  // id does.
   return wrapLanguageModel({
     model: provider.responses(run.model),
     middleware: {
@@ -45,6 +53,7 @@ export function quietModel(run: QuietModelOptions) {
               store: false,
               reasoningEffort: run.reasoningEffort,
               reasoningSummary: "auto",
+              promptCacheKey: run.promptCacheKey,
             },
           },
         };
@@ -76,6 +85,7 @@ export const quietArm: Arm = {
           token: run.endpoint.token,
           model: run.model,
           reasoningEffort: run.reasoningEffort,
+          promptCacheKey: randomUUID(),
         }),
         modelId: run.model,
         prompt: run.task,

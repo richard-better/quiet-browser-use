@@ -135,12 +135,20 @@ test("every arm completes every family and is graded", async () => {
       .map((name) => readFile(join(canvas, "model", name), "utf8")),
   );
   expect(requests.some((body) => body.includes('"type":"input_image"'))).toBe(true);
-  // Every Quiet run replays through the tool loop to the requests the proxy carried, byte for byte.
+  // Every Quiet run replays through the tool loop to the requests the proxy carried, byte for
+  // byte, and one key holds each run's requests on one prompt cache.
   for (const name of quietRuns) {
     const replayed = await replayQuietRun(join(run.batch!, "runs", name));
     expect(replayed.map((request) => request.bytes)).toEqual(
       ledger.filter((entry) => entry.run === name).map((entry) => entry.requestBytes),
     );
+    const keys = new Set(
+      replayed.map(
+        (request) => (request.upstream as { prompt_cache_key?: unknown }).prompt_cache_key,
+      ),
+    );
+    expect(keys.size).toBe(1);
+    expect([...keys][0]).toEqual(expect.any(String));
   }
   const record = JSON.parse(
     await readFile(

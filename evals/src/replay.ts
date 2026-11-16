@@ -132,9 +132,10 @@ export async function replayQuietRun(
   const recorded = await exchanges(run);
   const first = recorded[0];
   if (!first) return [];
-  const prompt = userText.parse(
-    JSON.parse(await readFile(join(run, "model", `${first.number}-request.json`), "utf8")),
-  );
+  const firstRequest = JSON.parse(
+    await readFile(join(run, "model", `${first.number}-request.json`), "utf8"),
+  ) as { prompt_cache_key?: string };
+  const prompt = userText.parse(firstRequest);
   const steps = (await readFile(join(run, "quiet-trace.jsonl"), "utf8"))
     .split("\n")
     .filter(Boolean)
@@ -184,6 +185,7 @@ export async function replayQuietRun(
       token: "replay",
       model: manifest.model ?? "gpt-6.1-sol",
       reasoningEffort: manifest.effort ?? "medium",
+      promptCacheKey: firstRequest.prompt_cache_key ?? basename(run),
       fetch: fetch as typeof globalThis.fetch,
     }),
     modelId: manifest.model ?? "gpt-6.1-sol",
