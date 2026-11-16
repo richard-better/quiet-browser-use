@@ -327,3 +327,25 @@ test("a Codex client that hangs up once it has the completed reply is logged as 
   expect(entries[0]!.error).toBeUndefined();
   expect(scope.close()).toMatchObject({ calls: 1, unmeteredCalls: 0, upstreamErrors: [] });
 });
+
+test("every request is sent with its run's cache key unless it names its own", async () => {
+  const codex = await upstream();
+  const { scope } = await proxyFor(codex.url, 5);
+  const send = (extra: Record<string, string>) =>
+    fetch(`${scope.codexBaseUrl}/codex/responses`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${scope.token}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "gpt-6.1-sol",
+        instructions: "pi",
+        input: [{ role: "user", content: [{ type: "input_text", text: "Reply exactly OK." }] }],
+        store: false,
+        stream: true,
+        ...extra,
+      }),
+    }).then((response) => response.text());
+  await send({});
+  await send({ prompt_cache_key: "own" });
+  expect(codex.received.map((request) => request.body.prompt_cache_key)).toEqual(["r1", "own"]);
+  scope.close();
+});

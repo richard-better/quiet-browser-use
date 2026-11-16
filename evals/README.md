@@ -170,6 +170,11 @@ report counts unmetered calls per arm in a column of their own. A client that cl
 connection once it has `response.completed`, as pi-ai does, is logged as ok: the reply it read was
 complete and reported its usage.
 
+Every request reaches the backend with a `prompt_cache_key`: its own if the arm sent one, its run's
+name otherwise. Without one the backend picks a random key per request, and a run's requests
+rarely reach the cache holding their shared prefix; none of the three arms sent one before
+2026-11-16, so all three get the run's key the same way.
+
 The estimate the runner prints assumes every run uses its whole step limit at 20,000 input and 1,500
 output tokens per call, so it errs high. On the Online-Mind2Web suite it assumes 40,000 input tokens
 per agent call, and adds every run's WebJudge at its worst: a key-points call, a screenshot call for

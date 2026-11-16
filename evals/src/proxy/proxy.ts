@@ -297,7 +297,12 @@ export async function startProxy(options: {
       return;
     }
     const clientStreams = route === "codex" || parsed.stream === true;
-    const body = route === "codex" ? parsed : toCodexRequest(parsed);
+    const converted = route === "codex" ? parsed : toCodexRequest(parsed);
+    // Without a prompt_cache_key the backend picks a random one per request, so a run's requests
+    // rarely reach the cache that holds their shared prefix. Every arm gets the same treatment: a
+    // request that names no key is given its run's, and one that names its own keeps it.
+    const ownKey = z.object({ prompt_cache_key: z.string() }).safeParse(converted).data;
+    const body = { ...converted, prompt_cache_key: ownKey?.prompt_cache_key ?? scope.identity.run };
     const upstreamText = JSON.stringify(body);
     const effort = effortOf.safeParse(body).data ?? null;
     if (effort) scope.summary.efforts.add(effort);
