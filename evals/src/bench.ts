@@ -19,21 +19,17 @@ import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "n
 import os from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { readOwnerCodexOAuth } from "@quietlabs/evals/owner-key";
 import { chromium } from "patchright";
 import { z } from "zod";
-import {
-  SpendMeter,
-  spendCapOption,
-  startPaidRun,
-} from "./spend-guard";
+import { SpendMeter, spendCapOption, startPaidRun } from "./spend-guard";
 import { ARMS, DEFAULT_ARMS, type Arm, type ArmName, type ArmResult } from "./arms/arm";
 import { stopLeftovers } from "./arms/child";
 import { writeChromiumWrapper } from "./chromium";
+import { parseCodexOAuth, readOwnerCodexOAuth } from "./owner-codex";
 import { browserUseArm, browserUsePiArm } from "./arms/competitors";
 import { quietArm } from "./arms/quiet";
 import { quietAgentArm } from "./arms/quiet-agent";
-import { CODEX_BASE_URL, codexCredential, type CodexCredential } from "./codex/protocol";
+import { CODEX_BASE_URL, type CodexCredential } from "./codex/protocol";
 import { scriptedBrowserAgent } from "./fake-codex/policy";
 import { startFakeCodex } from "./fake-codex/server";
 import { loadBaseline, taskSourceOf, type Measurement } from "./batches";
@@ -308,17 +304,11 @@ if (!existsSync(chromiumPath))
 
 /**
  * The owner's sign-in, read only after the guard: `CODEX_OAUTH` when set, otherwise the owner's
- * Quiet instance, read-only from a private copy of its vault. Only the access token and the
- * account id are kept; the refresh token is never touched.
+ * Quiet installation through a reader in a Quiet checkout (`owner-codex.ts`). Only the access
+ * token and the account id are kept; the refresh token is never touched.
  */
 async function ownerCredential(): Promise<CodexCredential> {
-  let raw = process.env.CODEX_OAUTH;
-  if (!raw) {
-    const owner = await readOwnerCodexOAuth();
-    console.log(owner.notice);
-    raw = owner.secret.reveal();
-  }
-  const credential = codexCredential.parse(JSON.parse(raw));
+  const credential = parseCodexOAuth(process.env.CODEX_OAUTH || (await readOwnerCodexOAuth()));
   if (credential.expires !== undefined && credential.expires < Date.now() + 15 * 60_000)
     throw new Error(
       `The Codex access token expires at ${new Date(credential.expires).toISOString()}, too soon for a run. Sign in again where it came from; this harness never refreshes it.`,

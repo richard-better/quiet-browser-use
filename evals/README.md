@@ -46,11 +46,17 @@ mise run bench -- --suite=online-mind2web --reps=10  # prints the plan and estim
 | `--dataset`       | `.quiet/evaluations/datasets/...`  | Online-Mind2Web: the local copy of `Online_Mind2Web.json`.      |
 | `--selection`     | `evals/online-mind2web/...`        | Online-Mind2Web: the task selection to run.                     |
 
-The model calls use the owner's Codex sign-in. A run reads it from the owner's Quiet instance,
-read-only from a private copy of its vault (`readOwnerCodexOAuth`), or from `CODEX_OAUTH` when
-that holds the `codex-oauth` JSON (`access`, `accountId`, `expires`). Only the access token and
-the account id are kept; the refresh token is never used, so a run cannot sign the owner's
-installation out. A token that expires within 15 minutes is refused before any run.
+The model calls use the owner's Codex sign-in, the `codex-oauth` JSON (`access`, `accountId`,
+`expires`). A run takes it from `CODEX_OAUTH` when that is set. Otherwise it reads it from the
+owner's Quiet installation without depending on Quiet's vault here (`src/owner-codex.ts`): it
+runs a small reader inside a Quiet checkout (`QUIET_CHECKOUT`, by default
+`/Users/richard/dev/gh/richard-better/assistant-app`) with `mise exec -- bun -e`, which calls that
+checkout's `readOwnerCodexOAuth` from `@quietlabs/evals/owner-key`. That reads a private copy of
+the installation's vault and never writes to the installation. The JSON comes back over the
+reader's stdout into memory only; it is never written to disk or a log, and the reader's stderr
+carries only Quiet's notice of what it read and from where. Only the access token and the account
+id are kept; the refresh token is never used, so a run cannot sign the owner's installation out.
+A token that expires within 15 minutes is refused before any run.
 
 Each invocation writes a batch under `.quiet/evaluations/benchmark/<timestamp>/` (gitignored):
 
@@ -61,7 +67,7 @@ Each invocation writes a batch under `.quiet/evaluations/benchmark/<timestamp>/`
   backend and its raw reply), and the arm's own log: `quiet-trace.jsonl` for Quiet, `agent.log`,
   `result.json` and `workspace/` (the agent's own run journal) for the competitors.
 - `report.md` and `report.json`: per arm, and per arm and scenario, the success rate with a
-  bootstrap interval (`@quietlabs/evals/compare`), right answers, median time, median cost,
+  bootstrap interval (`src/bootstrap.ts`), right answers, median time, median cost,
   median model calls, and failures by cause.
 
 A run against the real backend also appends its spend to [`ledger.md`](ledger.md), the running
@@ -173,7 +179,7 @@ below), the same model and effort, at most `--max-steps` model requests and the 
 
 | Arm              | Version                       | What runs                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | ---------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `quiet`          | this repository               | `packages/browser`'s service behind its three model tools (`browser_run`, `browser_observe`, `browser_manage`), driven by Track A's tool loop (`runToolJourney`), with an AI SDK Responses model pointed at the proxy. In process.                                                                                                                                                                                                                                                          |
+| `quiet`          | this repository               | `packages/browser`'s service behind its three model tools (`browser_run`, `browser_observe`, `browser_manage`), driven by Track A's tool loop (`runToolJourney` in `src/journey/`), with an AI SDK Responses model pointed at the proxy. In process.                                                                                                                                                                                                                                        |
 | `browser-use`    | `browser-use==1.0.5` (uv)     | `arms/browser-use/run_agent.py`: browser-use's evaluated setup for OpenAI reasoning models, a Pydantic AI `OpenAIResponsesModel` with the stateless profile its own gateway uses for gpt-6.1-sol, pointed at the proxy. Judge off.                                                                                                                                                                                                                                                          |
 | `browser-use-pi` | `@browser_use/pi@0.1.0` (npm) | `arms/browser-use-pi/run-agent.mjs`: pi-ai 0.85.1's own `openai-codex` transport, what a ChatGPT sign-in uses in Pi, with its base URL moved to the proxy. Server-sent events rather than its WebSocket.                                                                                                                                                                                                                                                                                    |
 | `quiet-agent`    | this repository               | The agent Quiet ships, `createBrowserAgent` from `@quietlabs/browser-actions/agent`: the page tools over the same service, the step check and the finish check, with its checks' model at low effort through the proxy. Not in the default `--arms`. Approval as Quiet gives an unattended run: owner access approving kept steps on the task's fixture origin when the task says "Local fixture form submissions are authorized", else Quiet's public research helper, which refuses them. |
@@ -195,7 +201,7 @@ wrapper passes it for every arm, so none touches the owner's keychain.
 ## Scenarios and grading
 
 Every scenario is a Track-A family, served by Track A's fixture and graded by Track A's grader
-(`packages/browser/evals/track-a/`) through `src/grade.ts`: `long-article`, `recipe`,
+(`src/track-a/`) through `src/grade.ts`: `long-article`, `recipe`,
 `course-conflict`, `invoice-table`, `shadow-form`, `portal-menu`, `nested-frame`,
 `virtual-list`, `canvas`, `dialog`, `duplicate-write` and `access-block`. Repetitions take the
 three development variants in turn.
@@ -217,8 +223,7 @@ by family".
 One local proxy (`src/proxy/proxy.ts`) carries every arm's model traffic to the Codex backend.
 Each run gets its own token, so arms never see the owner's access token and every call in the
 ledger has an owner. The proxy serves the Responses API as api.openai.com does
-(`POST /v1/responses`, streamed or not, rewritten for Codex as
-`packages/browser-actions/evals/codex.ts` does) and the Codex backend's own route
+(`POST /v1/responses`, streamed or not, rewritten for Codex) and the Codex backend's own route
 (`POST /backend-api/codex/responses`, passed through), and refuses any other model and any other
 route.
 
@@ -227,7 +232,7 @@ three as input tokens, and gpt-6.1-sol's whole 128,000-token output allowance, a
 call that could take the batch past `--max-spend-usd` is refused unsent with HTTP 402
 `spend_cap_reached`, the run is recorded as a `spend-cap` failure, and no further run starts.
 Settled calls are priced from the usage the reply reported, at list price from
-`packages/development-support/src/spend-guard/prices.ts` ($2 input, $0.10 cached input, $10
+`src/spend-guard/prices.ts` ($2 input, $0.10 cached input, $10
 output per million).
 
 A call whose reply reports no usage is unmetered: the backend failed its stream (as when it was
@@ -266,7 +271,7 @@ site. Browser Use publishes its own scores on this benchmark, so ours can be set
   ([`online-mind2web/selection.json`](online-mind2web/selection.json)); the task text is read from
   the local copy `bench:fetch-online-mind2web` downloads and verifies.
 - **Which tasks.** `src/online-mind2web/draw.ts` leaves out the 40 tasks of
-  `packages/browser/evals/datasets/online-mind2web-40.json`, which the Quiet monorepo hill-climbed
+  `datasets/online-mind2web-40.json`, which the Quiet monorepo hill-climbed
   on, and every task on their sites; shuffles the rest with a seeded generator; and takes 8 easy,
   14 medium and 8 hard tasks (the dataset's proportions), one per site, whose start page loads
   in headless Chromium without a bot check. The file records the 16 drawn tasks it passed over
@@ -346,7 +351,7 @@ refuses what the real backend is known to refuse (a wrong token or account id, m
 `instructions`, `store` other than false, an unstreamed request, `max_output_tokens`,
 `temperature`, `top_p`, `previous_response_id`, stored item references, reasoning it did not
 issue), and it builds every reply from the envelopes of a real Codex SSE capture
-(`packages/evals/src/model-budget/fixtures/codex-recorded-responses.json`); its tests check the
+(`src/fake-codex/fixtures/codex-recorded-responses.json`); its tests check the
 event order and every event's fields against that capture. A scripted policy plays the model: it
 solves every family, development and held-out variants alike, with the asking arm's own tools
 (Quiet's `browser_run` and `browser_observe`; one Python or JavaScript cell for the competitors)

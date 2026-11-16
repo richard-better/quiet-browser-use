@@ -2,8 +2,8 @@
   "name": "@quietlabs/benchmark",
   "version": "0.0.0",
   "private": true,
-  "type": "module",
   "description": "Runs the same browser tasks through Quiet's browser and competing browser agents, on one model, and grades every run the same way.",
+  "type": "module",
   "scripts": {
     "check-types": "tsc --noEmit",
     "test": "bun test ./src"
@@ -13,7 +13,6 @@
     "@quietlabs/browser": "workspace:*",
     "@quietlabs/browser-actions": "workspace:*",
     "@quietlabs/browser-contract": "workspace:*",
-    "@quietlabs/evals": "workspace:*",
     "ai": "7.0.161",
     "patchright": "1.64.2",
     "zod": "catalog:"
