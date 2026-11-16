@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage } from "node:http";
 import { z } from "zod";
 import type { BrowserIdentity } from "@quietlabs/browser-contract";
-import type { LocalTracing } from "@quietlabs/telemetry/local-tracing";
+import type { Tracer } from "../tracing";
 import { authorizedRequest } from "../service";
 import { createBrowserRoutes } from "../service/routes";
 import type { BrowserModule } from "../module";
@@ -30,13 +30,13 @@ export async function createBrowserHost(options: {
   token: string;
   identities(sessionId: string): readonly BrowserIdentity[];
   port?: number;
-  localTracing?: LocalTracing;
+  tracer?: Tracer;
 }) {
   if (options.token.length < 32) throw new Error("Browser host token is invalid.");
   const routes = createBrowserRoutes({
     module: options.module,
     identities: options.identities,
-    localTracing: options.localTracing,
+    tracer: options.tracer,
   });
   const server = createServer(async (request, response) => {
     if (request.method === "GET" && request.url === "/healthz") {

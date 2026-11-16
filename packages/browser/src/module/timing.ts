@@ -4,7 +4,7 @@ import { z } from "zod";
 import patchrightPackage from "patchright/package.json" with { type: "json" };
 import type { BrowserResult, BrowserTiming } from "@quietlabs/browser-contract";
 import { BrowserFailure, BrowserTimeout } from "./task";
-import type { LocalTraceOutcome, LocalTracing } from "@quietlabs/telemetry/local-tracing";
+import type { TraceOutcome, Tracer } from "../tracing";
 
 const driverVersion = z.object({ version: z.string().min(1) }).parse(patchrightPackage).version;
 
@@ -32,7 +32,7 @@ type Trace = {
   browsers: Set<string | null>;
   signal?: AbortSignal;
 };
-function spanOutcome(aborted: boolean | undefined, succeeded: boolean): LocalTraceOutcome {
+function spanOutcome(aborted: boolean | undefined, succeeded: boolean): TraceOutcome {
   if (aborted) return "cancelled";
   return succeeded ? "ok" : "error";
 }
@@ -40,7 +40,7 @@ function spanOutcome(aborted: boolean | undefined, succeeded: boolean): LocalTra
 export class BrowserTimings {
   private readonly current = new AsyncLocalStorage<Trace>();
 
-  constructor(private readonly localTracing?: LocalTracing) {}
+  constructor(private readonly tracer?: Tracer) {}
 
   async run(
     operation: () => Promise<BrowserResult>,
@@ -54,7 +54,7 @@ export class BrowserTimings {
       browsers: new Set(),
       signal,
     };
-    const operationSpan = this.localTracing?.start("browser.tool", { operation: operationName });
+    const operationSpan = this.tracer?.start("browser.tool", { operation: operationName });
     let outcome: "ok" | "error" | "cancelled" = "error";
     const execute = (): Promise<BrowserResult> =>
       this.current.run(trace, async (): Promise<BrowserResult> => {
@@ -102,7 +102,7 @@ export class BrowserTimings {
     if (!trace) return operation();
     const start = performance.now();
     let outcome: "completed" | "failed" = "failed";
-    const span = this.localTracing?.start("browser.stage", { stage });
+    const span = this.tracer?.start("browser.stage", { stage });
     try {
       const result = span ? await span.with(operation) : await operation();
       outcome = "completed";

@@ -1,20 +1,16 @@
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { after as afterAll, before as beforeAll, test } from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Browser } from "patchright";
-import {
-  currentLocalTraceparent,
-  withLocalTraceparent,
-  type LocalTraceOutcome,
-  type LocalTracing,
-} from "@quietlabs/telemetry/local-tracing";
 import { BrowserServiceClient } from "@quietlabs/browser-contract/client";
 import { BrowserModule } from "../module";
 import { createBrowserHost } from "../testing/http-host";
 import { createBrowserFixture } from "../testing/fixture";
 import { testSessions } from "../testing/sessions";
+import type { TraceOutcome, Tracer } from "../tracing";
 
 const parentTraceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
 const token = "synthetic-browser-tracing-token-1234567890";
@@ -37,16 +33,18 @@ type RecordedSpan = {
   attributes: Record<string, string | number | boolean>;
   traceparent: string;
   parentSpanId?: string;
-  outcome?: LocalTraceOutcome;
+  outcome?: TraceOutcome;
 };
 
-function recordingTracing() {
+/** A tracer that records its spans and keeps the current parent as OpenTelemetry's context does. */
+function recordingTracer() {
   const spans: RecordedSpan[] = [];
+  const parent = new AsyncLocalStorage<string>();
   let nextSpanId = 1;
-  const tracing: LocalTracing = {
-    start(name, attributes = {}, explicitParent) {
-      const parent = explicitParent ?? currentLocalTraceparent();
-      const traceId = parent?.slice(3, 35) ?? "8".repeat(32);
+  const tracer: Tracer = {
+    start(name, attributes = {}) {
+      const current = parent.getStore();
+      const traceId = current?.slice(3, 35) ?? "8".repeat(32);
       const spanId = nextSpanId.toString(16).padStart(16, "0");
       nextSpanId++;
       const traceparent = `00-${traceId}-${spanId}-01`;
@@ -54,29 +52,33 @@ function recordingTracing() {
         name,
         attributes: { ...attributes },
         traceparent,
-        parentSpanId: parent?.slice(36, 52),
+        parentSpanId: current?.slice(36, 52),
       };
       spans.push(record);
       return {
-        traceparent,
-        with: <T>(operation: () => T) => withLocalTraceparent(traceparent, operation),
+        with: (operation) => parent.run(traceparent, operation),
         attributes: (next) => Object.assign(record.attributes, next),
-        end: (outcome = "ok") => {
+        end: (outcome) => {
           record.outcome = outcome;
         },
       };
     },
-    flush: async () => {},
-    shutdown: async () => {},
+    withRemoteParent: (traceparent, operation) => parent.run(traceparent, operation),
   };
-  return { tracing, spans };
+  return {
+    tracer,
+    spans,
+    current: () => parent.getStore(),
+    within: <T>(traceparent: string, operation: () => T) => parent.run(traceparent, operation),
+  };
 }
 
 test("browser HTTP calls carry an authenticated local parent through a real navigation", async () => {
   const fixture = await createBrowserFixture();
   const directory = await mkdtemp(join(tmpdir(), "quiet-browser-tracing-"));
   const context = await browser.newContext();
-  const { tracing, spans } = recordingTracing();
+  const tracing = recordingTracer();
+  const { spans } = tracing;
   const module = new BrowserModule({
     sessions: testSessions({
       contexts: { agent: context },
@@ -85,13 +87,13 @@ test("browser HTTP calls carry an authenticated local parent through a real navi
     credentials: fixture.credentials,
     artifactDirectory: directory,
     onHandoff: async () => {},
-    localTracing: tracing,
+    tracer: tracing.tracer,
   });
   const host = await createBrowserHost({
     module,
     token,
     identities: () => ["agent"],
-    localTracing: tracing,
+    tracer: tracing.tracer,
   });
 
   try {
@@ -103,8 +105,10 @@ test("browser HTTP calls carry an authenticated local parent through a real navi
     assert.equal(denied.status, 401);
     assert.equal(spans.length, 0, "unauthenticated trace context must not create browser spans");
 
-    const capability = new BrowserServiceClient(host.origin, token).capability("session", "run");
-    const result = await withLocalTraceparent(parentTraceparent, () =>
+    const capability = new BrowserServiceClient(host.origin, token, fetch, {
+      traceparent: tracing.current,
+    }).capability("session", "run");
+    const result = await tracing.within(parentTraceparent, () =>
       capability.execute("browser_open", {
         identity: "agent",
         url: `${fixture.origin}/article`,
@@ -137,7 +141,8 @@ test("browser HTTP calls carry an authenticated local parent through a real navi
 
 test("browser operation and stage spans close as failed or cancelled", async () => {
   for (const cancelled of [false, true]) {
-    const { tracing, spans } = recordingTracing();
+    const tracing = recordingTracer();
+    const { spans } = tracing;
     const controller = new AbortController();
     const directory = await mkdtemp(join(tmpdir(), "quiet-browser-tracing-failure-"));
     const context = await browser.newContext();
@@ -155,12 +160,12 @@ test("browser operation and stage spans close as failed or cancelled", async () 
       },
       artifactDirectory: directory,
       onHandoff: async () => {},
-      localTracing: tracing,
+      tracer: tracing.tracer,
     });
 
     try {
       const capability = browserModule.bind(`task-${cancelled}`, ["temporary"]);
-      const result = await withLocalTraceparent(parentTraceparent, () =>
+      const result = await tracing.within(parentTraceparent, () =>
         capability.execute(
           "browser_open",
           { identity: "temporary", url: "http://127.0.0.1:8096/article" },

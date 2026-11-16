@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { currentLocalTraceparent } from "@quietlabs/telemetry/local-tracing";
 import {
   OwnerInputNotDispatchedError,
   liveFrameSchema,
@@ -99,6 +98,13 @@ export class BrowserServiceClient {
     private readonly token: string,
     /** How requests reach the host; a Unix socket fetch when it serves on one. */
     private readonly fetcher: typeof fetch = fetch,
+    private readonly options: {
+      /**
+       * The W3C `traceparent` of the caller's current span, sent with each request so the
+       * service's spans join the caller's trace. Absent, requests carry none.
+       */
+      traceparent?: () => string | undefined;
+    } = {},
   ) {
     const parsed = new URL(origin);
     if (
@@ -488,7 +494,7 @@ export class BrowserServiceClient {
       cleanup ? this.cleanup.signal : this.requests.signal,
     ];
     if (signal) signals.push(signal);
-    const traceparent = currentLocalTraceparent();
+    const traceparent = this.options.traceparent?.();
     const headers = new Headers({
       authorization: `Bearer ${this.token}`,
       "content-type": "application/json",

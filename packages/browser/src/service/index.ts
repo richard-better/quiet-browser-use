@@ -9,7 +9,7 @@ import { createManagedBrowser, type BrowserLauncher } from "./managed";
 import { localBrowserLauncher } from "./local-launcher";
 import { createBrowserRoutes } from "./routes";
 import type { Scrubber } from "../scrubber";
-import type { LocalTracing } from "@quietlabs/telemetry/local-tracing";
+import type { Tracer } from "../tracing";
 
 export { loadAdBlocker } from "./ad-blocker";
 export { cdpBrowserLauncher, type BrowserLauncher } from "./managed";
@@ -38,7 +38,8 @@ export type StartBrowserOptions = {
   adBlocker?: PlaywrightBlocker;
   /** Human-like pointer and typing; absent, on. See `BrowserModuleOptions.humanInput`. */
   humanInput?: boolean;
-  localTracing?: LocalTracing;
+  /** Receives the browser's spans and joins them to a request's `traceparent`. Absent, none. */
+  tracer?: Tracer;
   /** Scrubs credentials from the request URLs and headers the browser reports. Absent, `defaultScrubber`. */
   scrubber?: Scrubber;
 };
@@ -51,7 +52,7 @@ export const noCredentials: CredentialAccess = {
 
 /**
  * Starts the browser service. With no options it drives a headless local Chromium with no saved
- * logins, keeps its state in a temporary directory and scrubs with the default
+ * logins, keeps its state in a temporary directory, traces nothing and scrubs with the default
  * scrubber. Tests' listener in `testing/http-host.ts` goes through the same `createBrowserRoutes`,
  * so the API is the same in each.
  */
@@ -73,7 +74,7 @@ export async function startBrowser(options: StartBrowserOptions = {}): Promise<B
       onHandoff: async () => {},
       adBlocker: options.adBlocker,
       humanInput: options.humanInput,
-      localTracing: options.localTracing,
+      tracer: options.tracer,
       scrubber: options.scrubber,
     });
   } catch (error) {
@@ -91,7 +92,7 @@ export async function startBrowser(options: StartBrowserOptions = {}): Promise<B
     const routes = createBrowserRoutes({
       module: managed.module,
       identities: () => browserRunIdentities,
-      localTracing: options.localTracing,
+      tracer: options.tracer,
     });
     return { fetch: (request) => routes.handle(request), stop };
   } catch (error) {

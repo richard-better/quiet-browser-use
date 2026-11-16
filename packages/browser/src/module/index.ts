@@ -16,7 +16,6 @@ import type {
 } from "patchright";
 import { errors } from "patchright";
 import { z } from "zod";
-import type { LocalTracing } from "@quietlabs/telemetry/local-tracing";
 import { attemptKey, BrowserRecovery } from "./recovery";
 import { BrowserCode } from "./code/code";
 import {
@@ -53,6 +52,7 @@ import {
 import { captureVisual, validateVisual } from "./observation/visual";
 import { failedRequestLines, recordNetworkError, recordResponse } from "./failed-requests";
 import { defaultScrubber, type Scrubber } from "../scrubber";
+import type { Tracer } from "../tracing";
 import { PageShields, type PlaywrightBlocker } from "./page-shields";
 import {
   BrowserFailure,
@@ -196,7 +196,8 @@ export type BrowserSessions = {
   release(taskId: string): Promise<void>;
 };
 export type BrowserModuleOptions = {
-  localTracing?: LocalTracing;
+  /** Receives a span for each tool call and each of its stages; absent, no spans. */
+  tracer?: Tracer;
   procedures?: SiteProcedures;
   sessions: BrowserSessions;
   credentials: CredentialAccess;
@@ -253,7 +254,7 @@ export class BrowserModule {
     this.actionability = Math.min(this.timeout, 2000);
     this.humanInput = options.humanInput ?? true;
     this.shields = new PageShields(options);
-    this.timings = new BrowserTimings(options.localTracing);
+    this.timings = new BrowserTimings(options.tracer);
     this.recorder = new EvidenceRecorder<Task>({
       screencast: this.screencast,
       openEncoderBrowser: options.evidenceBrowser,

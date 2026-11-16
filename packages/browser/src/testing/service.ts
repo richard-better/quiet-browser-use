@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { BrowserIdentity } from "@quietlabs/browser-contract";
 import { BrowserServiceClient } from "@quietlabs/browser-contract/client";
-import type { LocalTracing } from "@quietlabs/telemetry/local-tracing";
+import type { Tracer } from "../tracing";
 import type { BrowserModuleOptions, CredentialAccess } from "../module";
 import { noCredentials } from "../service";
 import { createManagedBrowser } from "../service/managed";
@@ -25,7 +25,7 @@ export async function startTestBrowserService(options: {
   executablePath?: string;
   timezoneId?: TestBrowserServiceOptions["timezoneId"];
   sites?: TestBrowserServiceOptions["sites"];
-  localTracing?: LocalTracing;
+  tracer?: Tracer;
 }) {
   const managed = await createManagedBrowser({
     stateDirectory: options.stateDirectory,
@@ -38,7 +38,7 @@ export async function startTestBrowserService(options: {
     }),
     credentials: options.credentials ?? noCredentials,
     onHandoff: options.onHandoff ?? (async () => {}),
-    localTracing: options.localTracing,
+    tracer: options.tracer,
   });
   try {
     const token = randomUUID() + randomUUID();
@@ -46,7 +46,7 @@ export async function startTestBrowserService(options: {
       module: managed.module,
       token,
       identities: () => options.identities,
-      localTracing: options.localTracing,
+      tracer: options.tracer,
     });
     const client = new BrowserServiceClient(host.origin, token);
     return {

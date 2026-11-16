@@ -21,7 +21,6 @@
     "@ghostery/adblocker-playwright": "2.20.3",
     "@quietlabs/browser-contract": "workspace:*",
     "@quietlabs/contract": "workspace:*",
-    "@quietlabs/telemetry": "workspace:*",
     "mediabunny": "1.65.0",
     "patchright": "1.64.2",
     "quickjs-emscripten": "0.32.0",

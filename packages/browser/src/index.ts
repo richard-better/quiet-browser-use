@@ -33,6 +33,7 @@ export {
 
 // Scrubbing and tracing.
 export { defaultScrubber, type Scrubber } from "./scrubber";
+export type { Tracer, TraceSpan, TraceOutcome, TraceAttributes } from "./tracing";
 
 // The module itself, for a host that mounts it without the HTTP service.
 export { BrowserModule, type BrowserModuleOptions, type BrowserSessions } from "./module";

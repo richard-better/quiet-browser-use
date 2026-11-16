@@ -4,7 +4,6 @@ import { chromium, type Browser, type BrowserContext } from "patchright";
 import { SiteProcedures } from "../module/site-procedures";
 import { AccountSessionPool, type AccountLease } from "./account-sessions";
 import { BrowserModule, type BrowserContextOptions, type BrowserModuleOptions } from "../module";
-import type { LocalTracing } from "@quietlabs/telemetry/local-tracing";
 
 /**
  * The Chromium the browser service drives. Temporary sessions take disposable contexts from it, and
@@ -164,7 +163,7 @@ export async function createManagedBrowser(options: {
   launcher: BrowserLauncher;
   adBlocker?: BrowserModuleOptions["adBlocker"];
   humanInput?: boolean;
-  localTracing?: LocalTracing;
+  tracer?: BrowserModuleOptions["tracer"];
   /** The headless browser failure videos are encoded in; Patchright's own Chromium by default. */
   evidenceBrowser?: BrowserModuleOptions["evidenceBrowser"];
   scrubber?: BrowserModuleOptions["scrubber"];
@@ -184,7 +183,7 @@ export async function createManagedBrowser(options: {
       procedures: new SiteProcedures(join(options.stateDirectory, "procedures")),
       sessions: accountSessions,
       credentials: options.credentials,
-      localTracing: options.localTracing,
+      tracer: options.tracer,
       artifactDirectory: join(options.stateDirectory, "artifacts"),
       onHandoff: options.onHandoff,
       adBlocker: options.adBlocker,

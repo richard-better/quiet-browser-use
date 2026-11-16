@@ -19,8 +19,7 @@ import {
   type OwnerSnapshot,
 } from "@quietlabs/browser-contract";
 import { timeZoneSchema } from "@quietlabs/contract/time-zone";
-import { withLocalTraceparent } from "@quietlabs/telemetry/local-tracing";
-import type { LocalTracing } from "@quietlabs/telemetry/local-tracing";
+import type { Tracer } from "../tracing";
 
 const admissionSchema = z
   .object({ sessionId: z.string().min(1).max(200), runId: z.string().min(1).max(200) })
@@ -76,7 +75,8 @@ type RouteFailure = { error: string; code?: "owner-input-not-dispatched" | "brow
 export function createBrowserRoutes(options: {
   module: BrowserModule;
   identities(sessionId: string): readonly BrowserIdentity[];
-  localTracing?: LocalTracing;
+  /** Joins each tool call's spans to the `traceparent` its request carried. */
+  tracer?: Tracer;
 }) {
   const runs = new Map<string, Run>();
   /**
@@ -104,7 +104,7 @@ export function createBrowserRoutes(options: {
   }
   async function handle(request: Request, signal: AbortSignal = request.signal): Promise<Response> {
     if (request.method !== "POST") return new Response(null, { status: 405 });
-    const traceparent = options.localTracing
+    const traceparent = options.tracer
       ? z.string().safeParse(request.headers.get("traceparent") ?? undefined).data
       : undefined;
     try {
@@ -208,8 +208,8 @@ export function createBrowserRoutes(options: {
     if (path.length === 3 && path[2] === "tools" && !run.finishedAt) {
       const { name, input } = actionSchema.parse(body);
       const execute = () => run.capability.execute(name, input, signal);
-      return options.localTracing
-        ? await withLocalTraceparent(traceparent, execute)
+      return options.tracer && traceparent
+        ? await options.tracer.withRemoteParent(traceparent, execute)
         : await execute();
     }
     if (path.length === 3 && path[2] === "finish") {
