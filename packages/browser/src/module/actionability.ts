@@ -12,6 +12,7 @@ export function blockedBy(error: Error) {
   const seen = (text: string) => log.some((line) => line.includes(text));
   if (seen("intercepts pointer events")) return "covered";
   if (seen("element is not visible")) return "hidden";
+  if (seen("element is outside of the viewport")) return "offscreen";
   if (seen("element is not enabled")) return "disabled";
   if (seen("element is not editable")) return "readonly";
   return "unusable";
@@ -58,6 +59,8 @@ export function blockedReason(error: Error) {
     }
     case "hidden":
       return "The element is hidden. Open the menu or section that contains it (hover or click its parent), scroll to it, or navigate to its link.";
+    case "offscreen":
+      return "The element lies outside the page, where a closed drawer, filter sheet or menu keeps its items, and scrolling does not reach it. Open the control that shows it (a Filters, Menu or More button), observe again, then retry; or navigate to its link.";
     case "disabled":
       return "The element is disabled. Fill in or choose what it depends on first.";
     case "readonly":

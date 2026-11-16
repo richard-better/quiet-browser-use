@@ -14,6 +14,7 @@ import {
 import type { Page } from "patchright";
 import { annotateColumns } from "./aria-columns";
 import { annotateLinks } from "./aria-links";
+import { annotateOffscreen } from "./aria-offscreen";
 import { detectVerification, EMPTY_VERIFICATION, type VerificationElement } from "./verification";
 
 /** One page of snapshot text; a longer snapshot continues on `nextPage`. */
@@ -67,7 +68,10 @@ export async function ariaObservation(
   root: string | undefined,
   redact: (value: string) => string,
 ): Promise<AriaObservation> {
-  const read = await annotateLinks(page, await annotateColumns(page, await pageSnapshot(page)));
+  const read = await annotateLinks(
+    page,
+    await annotateOffscreen(page, await annotateColumns(page, await pageSnapshot(page))),
+  );
   // A subtree read is of one element; a verification widget belongs to the page.
   const verification = root === undefined ? await detectVerification(page) : EMPTY_VERIFICATION;
   const raw = [read, ...verification.lines].join("\n");

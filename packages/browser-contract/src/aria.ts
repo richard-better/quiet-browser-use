@@ -9,7 +9,8 @@ import { z } from "zod";
  *
  * Refs (`e12`, or `f7e42` inside an iframe) resolve through `aria-ref=` locators. The task
  * browser adds `[column=2/7 "09.29 K"]` after the ref of an element laid out in a column that
- * reading in order would misplace.
+ * reading in order would misplace, and `[offscreen]` after the ref of one laid out outside the
+ * page, as a closed drawer's or filter sheet's items are.
  */
 
 export type AriaLine = {
