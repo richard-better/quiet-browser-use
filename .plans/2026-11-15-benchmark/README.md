@@ -62,6 +62,9 @@ answer and grades it with the Track-A grader. The harness and how to run it are 
 - A comparison runs all arms in one invocation, interleaved, with at least 10 repetitions per
   scenario and arm (the repository rule from Quiet: runs of one revision hours apart differ
   widely).
+- A round that changes only Quiet runs only Quiet and compares it against stored competitor runs
+  on the same tasks (`--baseline`), measured the same way and no older than about a day, since
+  live sites drift. Read Quiet's difference paired by task; refresh the competitors' runs daily.
 - Report per arm: success rate with a bootstrap interval (`@quietlabs/evals/compare`), median
   time, median cost, and failures by cause.
 - Keep every run's trace (model requests through the proxy, the arm's own log, the final

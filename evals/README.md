@@ -24,7 +24,10 @@ mise run bench -- --suite=online-mind2web --reps=10  # prints the plan and estim
 | Option            | Default                            | Meaning                                                         |
 | ----------------- | ---------------------------------- | --------------------------------------------------------------- |
 | `--suite`         | `track-a`                          | `online-mind2web` runs the external suite (below).              |
-| `--scenarios`     | the whole suite                    | Track-A families, or Online-Mind2Web task ids.                  |
+| `--tasks`         | the whole suite                    | Track-A families, or Online-Mind2Web task ids (`--scenarios`).  |
+| `--tasks-from`    | none                               | `<batch>:failed:<arm>`: the tasks an arm failed there (below).  |
+| `--controls`      | `3`                                | With `--tasks-from`: tasks the arm passed there, run as checks. |
+| `--baseline`      | none                               | Batches whose other arms this batch is compared against.        |
 | `--arms`          | `quiet,browser-use,browser-use-pi` | Agents to compare.                                              |
 | `--reps`          | `10`                               | Repetitions per scenario and arm; compare at 10 or more.        |
 | `--split`         | `development`                      | `held-out` runs variant 4 only, for a round's final comparison. |
@@ -112,6 +115,55 @@ parts), a part named twice and a run in two batches, and writes the combined `re
 `report.json` under `.quiet/evaluations/benchmark/combined-<timestamp>/` from every graded run. A
 part stopped by a signal, or killed before its report, adds the runs it finished, and the report
 says which parts are missing. It writes no ledger row: each part wrote its own.
+
+## A Quiet-only round
+
+The competitors' code never changes, so a round that changes Quiet runs only Quiet and compares it
+against stored runs of the competitors on the same tasks. Run from the checkout that holds the
+batches (a bare batch name is looked up under `.quiet/evaluations/benchmark/`):
+
+```sh
+# Prints the plan and the estimate, and checks the baseline; free.
+mise run bench -- --suite=online-mind2web --arms=quiet --reps=3 --concurrency=4 \
+  --baseline=2026-11-15T23-39-14.391Z,2026-11-16T00-32-48.490Z,2026-11-16T01-31-59.556Z,2026-11-16T02-33-57.865Z,2026-11-16T03-39-35.751Z,2026-11-16T04-35-12.724Z,2026-11-16T05-32-24.148Z
+
+# Runs it. Paid: ask the owner first and use the cap they approve.
+mise run bench -- ...the same... --max-spend-usd=<approved cap>
+```
+
+Those seven batches are every batch after the capture fix: together they hold two or three runs of
+each competitor on 29 of the 30 tasks and one on the last. Three Quiet runs per task, four at a
+time, take about 40 minutes at 97 s a run; one run per task of all three arms, one at a time, took
+three hours and about $40.
+
+- **What the baseline must share.** `--baseline` refuses a batch measured another way: another
+  suite, model backend, model, effort, step or time limit, split, task data (Online-Mind2Web's
+  revision and file, or Track A's dataset), judge, or grading code, a batch without one of the
+  tasks, a competitor pinned at another version, or a competitor with no run of a task. Grading
+  code is a fingerprint of the files that decide a grade (`src/grading.ts`), recorded in each
+  manifest as `gradingSources`; a batch from before that was recorded takes its revision's
+  fingerprint from git, and the report marks it, since a dirty checkout's changes cannot be read
+  back. A batch from before `--concurrency` ran one run at a time.
+- **What the report adds.** A Baseline section says, per competitor, its runs, its batches, how
+  long before this batch they started, and their revisions. By task lists every task's successes
+  per arm, this batch's next to the baseline's, so a round's change shows task by task. Paired
+  by task gives Quiet's success rate minus each competitor's, averaged over the tasks both ran,
+  with a 95% bootstrap interval that resamples tasks: tasks differ far more in difficulty than
+  the arms do, so this is the comparison to read once there are several runs per task. Every
+  report has the last two sections; with all arms in one batch they compare them in it.
+- **How old a baseline may be.** Live sites drift (the competitors moved from 16/27 to 13/27
+  between two batches a few hours apart), so, as Quiet's monorepo does, compare against
+  competitor runs no older than about a day; the report warns past 24 hours. Refresh once per day
+  of climbing, or sooner after a site visibly changes, with the competitors alone:
+  `--arms=browser-use,browser-use-pi --reps=3 --concurrency=4`, and name that batch as the
+  baseline. A refresh is also the time to check that a competitor's rate has not moved.
+- **Rerunning failures.** `--tasks-from=<batch>:failed:<arm>` runs the tasks the arm failed in
+  that batch (a run that counts was not a success; blocked and capped runs count neither way),
+  and `--controls=N` (default 3) of those it passed there, chosen by a hash of the task id so the
+  same failures bring the same controls. The flag repeats to read several batches; a task failed
+  in any of them is failed. `--tasks` adds tasks by name.
+
+`bench:report` takes the same `--baseline`: `mise run bench:report -- <batch>... --baseline=<batch>,...`.
 
 ## The arms
 
