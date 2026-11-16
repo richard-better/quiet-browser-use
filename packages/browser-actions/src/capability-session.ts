@@ -15,7 +15,7 @@ import type {
   BrowserTab,
 } from "@quietlabs/browser-contract";
 import { browserDetailsOf, type BrowserDetails } from "@quietlabs/browser-contract";
-import type { ActResult, BrowserAction, BrowserSession, Snapshot } from "./actions";
+import type { ActResult, BrowserAction, BrowserSession, Screenshot, Snapshot } from "./actions";
 
 /** The longest plain wait, in seconds; waiting for text is bounded by the browser service. */
 const LONGEST_WAIT = 5;
@@ -32,6 +32,10 @@ export async function openCapabilitySession(options: {
   let tab = "";
   let tabs: BrowserTab[] = [];
   let latest: Snapshot | undefined;
+  /** The dialog the page waits on, by the id an answer names. */
+  let dialog: string | undefined;
+  /** The newest screenshot's id, which a click at a point names. */
+  let screenshot: string | undefined;
 
   const call = (name: Parameters<BrowserCapability["execute"]>[0], input: BrowserInput) =>
     capability.execute(name, input, signal);
@@ -62,6 +66,7 @@ export async function openCapabilitySession(options: {
       observation.nextPage !== undefined
         ? `\n[The page continues in part ${observation.nextPage}. Read that part, or find text in the rest.]`
         : "";
+    dialog = observation.dialog?.id;
     latest = {
       url: observation.url,
       title: observation.title,
@@ -74,6 +79,9 @@ export async function openCapabilitySession(options: {
       text: shown + observation.text + more,
       full: observation.text,
       failedRequests: observation.failedRequests,
+      ...(observation.dialog
+        ? { dialog: { type: observation.dialog.type, message: observation.dialog.message } }
+        : {}),
     };
     return latest;
   };
@@ -175,7 +183,35 @@ export async function openCapabilitySession(options: {
         return settled(await act({ type: "press", key: action.key }));
       case "scroll":
         return settled(
-          await act({ type: "scroll", direction: action.direction, pixels: SCROLL_PIXELS }),
+          await act({
+            type: "scroll",
+            direction: action.direction,
+            pixels: SCROLL_PIXELS,
+            ...(action.ref ? { target: action.ref } : {}),
+          }),
+        );
+      case "click_at":
+        if (!screenshot)
+          return {
+            ok: false,
+            message: "Take a screenshot first: a point is read from the newest screenshot.",
+            snapshot: latest ?? (await observe()),
+          };
+        return settled(await act({ type: "visual_click", screenshot, x: action.x, y: action.y }));
+      case "dialog":
+        if (!dialog)
+          return {
+            ok: false,
+            message: "The page shows no dialog to answer.",
+            snapshot: latest ?? (await observe()),
+          };
+        return settled(
+          await act({
+            type: "dialog",
+            dialog,
+            accept: action.accept,
+            ...(action.text === undefined ? {} : { promptText: action.text }),
+          }),
         );
       case "wait":
         if (action.text) return settled(await act({ type: "wait", text: action.text }));
@@ -236,10 +272,13 @@ export async function openCapabilitySession(options: {
         url: result.observation?.url,
       };
     },
-    async screenshot() {
+    async screenshot(): Promise<Screenshot> {
       const result = await call("browser_observe", { tab, screenshot: true });
-      const data = result.observation?.screenshot?.data;
-      return data ? Buffer.from(data, "base64") : Buffer.alloc(0);
+      const image = result.observation?.screenshot;
+      if (!image?.data) throw new Error(result.message ?? "The page could not be captured.");
+      if (result.observation) await toSnapshot(result.observation);
+      screenshot = image.id;
+      return image;
     },
     // The tab belongs to the conversation's browser; the main model may carry on in it.
     async close() {},

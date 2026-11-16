@@ -23,7 +23,8 @@ export const browserAction = z.discriminatedUnion("type", [
   z.object({ type: z.literal("check"), ref, checked: z.boolean() }),
   z.object({ type: z.literal("hover"), ref }),
   z.object({ type: z.literal("press"), key: z.string().min(1) }),
-  z.object({ type: z.literal("scroll"), direction: z.enum(["down", "up"]) }),
+  /** With `ref`, scrolls inside that element, such as a list that scrolls within the page. */
+  z.object({ type: z.literal("scroll"), direction: z.enum(["down", "up"]), ref: ref.optional() }),
   z.object({
     type: z.literal("wait"),
     text: z.string().optional(),
@@ -31,6 +32,18 @@ export const browserAction = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("tab"), index: z.number().int().nonnegative() }),
   z.object({ type: z.literal("handoff"), reason: z.string().min(1).max(1000) }),
+  /** A click at a point of the session's latest screenshot, in its CSS pixels. */
+  z.object({
+    type: z.literal("click_at"),
+    x: z.number().finite().nonnegative(),
+    y: z.number().finite().nonnegative(),
+  }),
+  /** Answers the native dialog (alert, confirm, prompt) the page shows; `text` fills a prompt. */
+  z.object({
+    type: z.literal("dialog"),
+    accept: z.boolean(),
+    text: z.string().max(1000).optional(),
+  }),
 ]);
 export type BrowserAction = z.infer<typeof browserAction>;
 
@@ -44,6 +57,18 @@ export type Snapshot = {
   full: string;
   /** Backend requests of this document that failed, which can explain a page left blank. */
   failedRequests?: string[];
+  /** A native dialog the page opened and is waiting on; the page takes no input until answered. */
+  dialog?: { type: string; message: string };
+};
+
+/** An image of the session's tab, which `click_at` points into. */
+export type Screenshot = {
+  id: string;
+  mimeType: string;
+  /** Base64. */
+  data: string;
+  width: number;
+  height: number;
 };
 
 export type ActResult = {
@@ -64,6 +89,7 @@ export type BrowserSession = {
   act(action: BrowserAction): Promise<ActResult>;
   /** Matching blocks from a fresh full snapshot, with its actual source URL when observed. */
   find(text: string): Promise<{ text: string; url?: string }>;
-  screenshot(): Promise<Buffer>;
+  /** An image of the tab now; a later `click_at` points into the newest one. */
+  screenshot(): Promise<Screenshot>;
   close(): Promise<void>;
 };

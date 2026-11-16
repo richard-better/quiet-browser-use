@@ -13,11 +13,18 @@ export const SNAPSHOT_MARKER = "\n--- page snapshot ---\n";
 /** What an older snapshot is cut down to, so the model sees one page at a time. */
 export const SUPERSEDED = "[Older page snapshot removed; the latest one is further down.]";
 
-const MUTATIONS = new Set<BrowserAction["type"]>(["click", "type", "select", "check"]);
+const MUTATIONS = new Set<BrowserAction["type"]>(["click", "click_at", "type", "select", "check"]);
 
-/** Whether the site might keep what `action` does: a click, typing, a choice, or Enter. */
+/**
+ * Whether the site might keep what `action` does: a click (by ref or at a point), typing, a
+ * choice, Enter, or accepting a dialog, which is how a page asks to confirm a step it keeps.
+ */
 export function mayCommit(action: BrowserAction) {
-  return MUTATIONS.has(action.type) || (action.type === "press" && action.key === "Enter");
+  return (
+    MUTATIONS.has(action.type) ||
+    (action.type === "press" && action.key === "Enter") ||
+    (action.type === "dialog" && action.accept)
+  );
 }
 
 /**
@@ -90,11 +97,18 @@ export function keepsNothing(action: BrowserAction, element?: AriaElement) {
   }
 }
 
-/** The action in words: `click button "Place order"`, `type "77449" into textbox "From ZIP"`. */
-export function describeBrowserAction(action: BrowserAction, element?: AriaElement) {
+/**
+ * The action in words: `click button "Place order"`, `type "77449" into textbox "From ZIP"`.
+ * `dialog` is the dialog the page shows, which an answer to it is about.
+ */
+export function describeBrowserAction(
+  action: BrowserAction,
+  element?: AriaElement,
+  dialog?: { type: string; message: string },
+) {
   let target = "";
   if (element) target = `${element.role} "${element.name}"`;
-  else if ("ref" in action) target = action.ref;
+  else if ("ref" in action && action.ref) target = action.ref;
   switch (action.type) {
     case "type":
       return `type ${JSON.stringify(action.text)} into ${target}${action.submit ? " and press Enter" : ""}`;
@@ -104,6 +118,12 @@ export function describeBrowserAction(action: BrowserAction, element?: AriaEleme
       return `${action.checked ? "check" : "uncheck"} ${target}`;
     case "press":
       return `press ${action.key}`;
+    case "click_at":
+      return `click at (${action.x}, ${action.y}) on the screenshot`;
+    case "dialog":
+      return `${action.accept ? "accept" : "dismiss"} the page's ${dialog?.type ?? "dialog"} ${JSON.stringify(dialog?.message ?? "")}${action.text === undefined ? "" : ` answering ${JSON.stringify(action.text)}`}`;
+    case "scroll":
+      return `scroll ${action.direction}${target ? ` in ${target}` : ""}`;
     default:
       return `${action.type} ${target}`.trim();
   }
@@ -124,6 +144,11 @@ export function renderActResult(result: { ok: boolean; message?: string; snapsho
     result.ok ? "Done." : `Failed: ${result.message}`,
     `Page: ${result.snapshot.title} <${result.snapshot.url}>`,
     `Tabs:\n${tabs}`,
+    ...(result.snapshot.dialog
+      ? [
+          `The page shows a ${result.snapshot.dialog.type} dialog and takes no other input until it is answered: ${JSON.stringify(result.snapshot.dialog.message)}`,
+        ]
+      : []),
     ...(result.snapshot.failedRequests?.length
       ? [
           `The site's own requests for this page failed, so missing content may not mean it is empty:\n${result.snapshot.failedRequests.map((line) => `- ${line}`).join("\n")}`,

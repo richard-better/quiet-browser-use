@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { browserTools, type BrowserResult } from "@quietlabs/browser-contract";
+import {
+  browserTools,
+  type BrowserResult,
+  type BrowserToolName,
+} from "@quietlabs/browser-contract";
 import { openCapabilitySession } from "./capability-session";
 
 test("an uncertain host result never becomes recoverable even if it carries a stale error code", async () => {
@@ -229,4 +233,92 @@ test("a current reading needs no baseline from before the session", async () => 
     assert.equal(session.latest()?.full, text);
     assert.equal((await session.snapshot()).text, text);
   }
+});
+
+/** A capability that records every call and answers with `observation`, plus a screenshot. */
+function recordingCapability(observation: {
+  id: string;
+  url: string;
+  title: string;
+  text: string;
+  elements: [];
+  dialog?: { id: string; type: string; message: string; defaultValue: string };
+}) {
+  const calls: { name: string; input: unknown }[] = [];
+  return {
+    calls,
+    capability: {
+      async execute(name: BrowserToolName, input: unknown): Promise<BrowserResult> {
+        calls.push({ name, input });
+        if (name === "browser_tabs") return { status: "succeeded", tabs: [] };
+        const screenshot =
+          name === "browser_observe" && (input as { screenshot?: boolean }).screenshot
+            ? { id: "shot-2", mimeType: "image/jpeg" as const, data: "AAAA", width: 10, height: 10 }
+            : undefined;
+        return {
+          status: "succeeded",
+          tab: "k1",
+          observation: screenshot ? { ...observation, screenshot } : observation,
+        };
+      },
+    },
+  };
+}
+
+test("a click at a point names the newest screenshot, and is refused before any", async () => {
+  const page = {
+    id: "o",
+    url: "https://example.test/",
+    title: "Canvas",
+    text: "",
+    elements: [] as [],
+  };
+  const { calls, capability } = recordingCapability(page);
+  const session = await openCapabilitySession({ start: { url: page.url }, capability });
+  const before = await session.act({ type: "click_at", x: 5, y: 6 });
+  assert.equal(before.ok, false);
+  assert.match(before.message!, /screenshot first/u);
+  const shot = await session.screenshot();
+  assert.equal(shot.id, "shot-2");
+  await session.act({ type: "click_at", x: 5, y: 6 });
+  assert.deepEqual(calls.findLast((call) => call.name === "browser_act")?.input, {
+    tab: "k1",
+    action: { type: "visual_click", screenshot: "shot-2", x: 5, y: 6 },
+  });
+});
+
+test("a dialog the page shows is in the snapshot and answered by its observed id", async () => {
+  const page = {
+    id: "o",
+    url: "https://example.test/",
+    title: "Form",
+    text: '- button "Submit request" [ref=e1]',
+    elements: [] as [],
+    dialog: { id: "d-7", type: "confirm", message: "Send the request?", defaultValue: "" },
+  };
+  const { calls, capability } = recordingCapability(page);
+  const session = await openCapabilitySession({ start: { url: page.url }, capability });
+  assert.deepEqual(session.latest()?.dialog, { type: "confirm", message: "Send the request?" });
+  await session.act({ type: "dialog", accept: true });
+  assert.deepEqual(calls.findLast((call) => call.name === "browser_act")?.input, {
+    tab: "k1",
+    action: { type: "dialog", dialog: "d-7", accept: true },
+  });
+});
+
+test("scrolling with a ref scrolls inside that element", async () => {
+  const page = {
+    id: "o",
+    url: "https://example.test/",
+    title: "List",
+    text: "",
+    elements: [] as [],
+  };
+  const { calls, capability } = recordingCapability(page);
+  const session = await openCapabilitySession({ start: { url: page.url }, capability });
+  await session.act({ type: "scroll", direction: "down", ref: "k1:e4" });
+  assert.deepEqual(calls.findLast((call) => call.name === "browser_act")?.input, {
+    tab: "k1",
+    action: { type: "scroll", direction: "down", pixels: 800, target: "k1:e4" },
+  });
 });
