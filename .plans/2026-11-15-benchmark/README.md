@@ -227,3 +227,32 @@ The competitors, unchanged, scored 16/27 the batch before and 13/27 here: one re
 sites moves by several tasks between batches, so neither batch alone ranks the arms. Quiet's cost
 includes three upstream failures charged at their worst case (about $7) and requests three times
 the competitors' size; round 5 works on both.
+
+### Online-Mind2Web: the shipped agent (2026-11-16)
+
+Batch `2026-11-16T07-48-37.727Z`: `quiet` (eval tool loop) and `quiet-agent` (the agent Quiet
+ships, now in `@quietlabs/browser-actions/agent`), 1 repetition, concurrency 4, against the
+competitors' runs from the eight batches since the capture fix (`--baseline`). $31.33.
+
+| Arm            | Success     | Median cost | Median time | Median calls |
+| -------------- | ----------- | ----------- | ----------- | ------------ |
+| quiet-agent    | 16/28 (57%) | $0.20       | 83 s        | 11           |
+| quiet          | 15/27 (56%) | $0.25       | 97 s        | 13           |
+| browser-use    | 37/74 (50%) | $0.29       | 80 s        | 16           |
+| browser-use-pi | 39/72 (54%) | $0.30       | 85 s        | 19           |
+
+Paired by task, `quiet` is +2 points against browser-use (-12 to +17) and 0 against
+browser-use-pi (-14 to +14): level within noise. The shipped agent is at least as good as the
+eval loop and the cheapest arm. Production's unattended approval policy refused a kept step in 4
+of its 28 runs (3 failures, 1 blocked); in real Quiet the owner or the approval reviewer decides
+those.
+
+## Where to pick up
+
+1. Round 6 on `quiet-agent`, from `.plans/2026-11-16-failure-analysis.md`: act and look in one
+   call, compact results instead of whole pages, the closest-equivalent end action, bringing the
+   result into view before answering. The 300 s abort only affects the eval loop.
+2. Decide the benchmark's approval policy for kept steps (production's reviewer or the owner).
+3. Harness: count CAPTCHA pages as blocked, leave out tasks no arm can do, measure the judge
+   against human labels, refresh the competitor baseline (the stored one is from 2026-11-15/16).
+4. Then the interface freeze, the package publish and real Quiet adopting the agent.
