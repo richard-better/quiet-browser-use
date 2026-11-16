@@ -87,6 +87,7 @@ export const quietAgentArm: Arm = {
           ...endpoint,
           reasoningEffort: CHECK_EFFORT,
           promptCacheKey: `${promptCacheKey}:checks`,
+          purpose: "check",
         }),
         browser,
         task: run.task,

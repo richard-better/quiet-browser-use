@@ -414,3 +414,19 @@ test("every request is sent with its run's cache key unless it names its own", a
   expect(codex.received.map((request) => request.body.prompt_cache_key)).toEqual(["r1", "own"]);
   scope.close();
 });
+
+test("an agent's own check is metered but is neither evidence nor an action", async () => {
+  const codex = await upstream();
+  const { scope } = await proxyFor(codex.url, 5);
+  const model = createOpenAI({
+    baseURL: scope.responsesUrl,
+    apiKey: scope.token,
+    headers: { "x-bench-purpose": "check" },
+  }).responses("gpt-6.1-sol");
+  await generateText({
+    model,
+    prompt: "Reply exactly OK.",
+    providerOptions: { openai: { store: false } },
+  });
+  expect(scope.close()).toMatchObject({ calls: 1, environment: [], actions: [] });
+});

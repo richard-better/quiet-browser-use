@@ -306,7 +306,10 @@ export async function startProxy(options: {
     const upstreamText = JSON.stringify(body);
     const effort = effortOf.safeParse(body).data ?? null;
     if (effort) scope.summary.efforts.add(effort);
-    for (const text of environmentText(body)) scope.summary.environment.add(text);
+    // An agent's check of its own work quotes the agent's answer back to the model: it is not
+    // something the environment showed, and its calls are not actions on the page.
+    const check = request.headers["x-bench-purpose"] === "check";
+    if (!check) for (const text of environmentText(body)) scope.summary.environment.add(text);
     await scope.beforeForward?.(number).catch(() => {});
     const model = join(scope.traceDirectory, "model");
     mkdirSync(model, { recursive: true, mode: 0o700 });
@@ -459,7 +462,7 @@ export async function startProxy(options: {
       return;
     }
     const calls = toolCallsOf(stream);
-    if (calls.length) scope.summary.actions.push({ request: number, calls });
+    if (calls.length && !check) scope.summary.actions.push({ request: number, calls });
     if (clientStreams || leftWithReply) {
       settle(stream.usage ? "ok" : "stream-error", 200, stream.usage);
       response.end();

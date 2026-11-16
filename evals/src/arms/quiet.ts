@@ -16,6 +16,9 @@ import type { JourneyTrace } from "../../../packages/browser/evals/shared/gemini
 import type { Arm, ArmResult } from "./arm";
 
 /** What Quiet's model needs from a run; `fetch` lets a replay serve recorded replies. */
+/** The header that marks a request as one of an agent's own checks (see `QuietModelOptions`). */
+export const BENCH_PURPOSE_HEADER = "x-bench-purpose";
+
 export type QuietModelOptions = {
   responsesUrl: string;
   token: string;
@@ -23,6 +26,12 @@ export type QuietModelOptions = {
   reasoningEffort: string;
   /** One conversation's key, the same on each of its requests (see `quietModel`). */
   promptCacheKey: string;
+  /**
+   * `check` marks a model the agent uses to check its own steps and answer. The proxy meters its
+   * calls but keeps their text out of the evidence and their calls out of the action history, since
+   * a check's request quotes the agent's own answer back to it.
+   */
+  purpose?: "check";
   fetch?: typeof globalThis.fetch;
 };
 
@@ -30,6 +39,7 @@ export function quietModel(run: QuietModelOptions) {
   const provider = createOpenAI({
     baseURL: run.responsesUrl,
     apiKey: run.token,
+    ...(run.purpose ? { headers: { [BENCH_PURPOSE_HEADER]: run.purpose } } : {}),
     ...(run.fetch ? { fetch: run.fetch } : {}),
   });
   // The Codex backend stores nothing, so the SDK must send reasoning back inline rather than by
