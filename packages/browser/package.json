@@ -27,7 +27,6 @@
   },
   "devDependencies": {
     "@quietlabs/browser-actions": "workspace:*",
-    "@quietlabs/development-support": "workspace:*",
     "@quietlabs/tsconfig": "workspace:*",
     "@types/bun": "^1.4.4",
     "@typescript/native": "npm:typescript@^7.0.2",

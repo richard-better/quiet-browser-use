@@ -43,7 +43,7 @@ function models() {
           id: config.model,
           name: config.model,
           baseUrl: config.endpoint.codexBaseUrl,
-          // gpt-6.1-sol's list price (packages/development-support/src/spend-guard/prices.ts).
+          // gpt-6.1-sol's list price (evals/src/spend-guard/prices.ts).
           cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 0 },
         },
       ],

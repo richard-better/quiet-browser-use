@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import type { BrowserResult } from "@quietlabs/browser-contract";
 import { BrowserServiceClient } from "@quietlabs/browser-contract/client";
-import { matchesFakeRoute } from "@quietlabs/development-support/fake-server";
 import { createBrowserHost } from "../testing/http-host";
 import { browserModuleTests } from "../testing/module-tests";
 import { signIn } from "../testing/sign-in";
@@ -14,7 +13,8 @@ const { setup, tab, ref, open, measured } = suite;
 
 /** A proxy's port is lent by the system, so another client on the machine may still call it. */
 function isServiceCall(request: IncomingMessage) {
-  return matchesFakeRoute(["POST /runs*"], request.method ?? "", request.url ?? "/");
+  const { pathname } = new URL(request.url ?? "/", "http://proxy.test");
+  return request.method === "POST" && pathname.startsWith("/runs");
 }
 
 test("local transport preserves task grants, artifacts and run completion", async () => {
