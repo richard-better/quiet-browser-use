@@ -270,6 +270,49 @@ test("GLM-5.3-Flash runs both Quiet arms over Chat Completions on the fake backe
   const request = JSON.parse(await readFile(join(model, first), "utf8"));
   expect(request).toMatchObject({ model: "glm-5.3-flash", reasoning_effort: "high" });
   expect(Array.isArray(request.messages)).toBe(true);
+
+  // Forked at its first step with this checkout's prompt, the run's request goes out again as it
+  // was recorded: at the revision that recorded it, the current prompt and tools are the run's.
+  const fork = Bun.spawn(
+    [
+      "bun",
+      "--no-env-file",
+      "evals/src/fork.ts",
+      join(run.batch!, "runs", runName),
+      "--step=1",
+      "--samples=2",
+      "--prompt=current",
+      "--upstream=fake",
+      "--max-spend-usd=1",
+    ],
+    {
+      cwd: ROOT,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { PATH: process.env.PATH, HOME: process.env.HOME },
+    },
+  );
+  const [forkOut, forkErr, forkCode] = await Promise.all([
+    new Response(fork.stdout).text(),
+    new Response(fork.stderr).text(),
+    fork.exited,
+  ]);
+  expect(forkErr).not.toContain("Error");
+  expect(forkCode).toBe(0);
+  expect(forkOut).toContain("Step 1 of");
+  const forks = join(run.batch!, "runs", runName, "forks");
+  const [forked] = await readdir(forks);
+  const result = JSON.parse(await readFile(join(forks, forked!, "fork.json"), "utf8"));
+  expect(result).toMatchObject({
+    step: 1,
+    prompt: "current",
+    samples: [[expect.stringMatching(/^page_find /)], [expect.stringMatching(/^page_find /)]],
+  });
+  expect(result.recorded).toHaveLength(1);
+  const sent = join(forks, forked!, "sample-1", "model");
+  const [sentName] = await readdir(sent);
+  const resent = JSON.parse(await readFile(join(sent, sentName!), "utf8"));
+  expect(resent).toEqual({ ...request, stream: false });
 }, 120_000);
 
 test("a Chat Completions model refuses the competitors before anything runs", async () => {

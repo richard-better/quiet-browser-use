@@ -26,6 +26,10 @@ run = "bun test ./evals/src"
 description = "Combine the records of several benchmark batches, such as a suite's parts, into one report"
 run = "bun --no-env-file evals/src/report-batches.ts"
 
+[tasks."bench:fork"]
+description = "Send a recorded quiet-agent run's request at one step to the model again and show what it decides (paid, capped)"
+run = "bun --no-env-file evals/src/fork.ts"
+
 [tasks."bench:replay"]
 description = "Replay recorded Quiet runs through this checkout's tool loop and measure its requests (no paid calls)"
 run = "bun --no-env-file evals/src/replay.ts"

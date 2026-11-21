@@ -362,6 +362,20 @@ another format than the capture now uses is re-encoded by Chromium the way the c
 The model's replies stay the recorded ones, so the replay measures what the loop sends on the same
 trajectory, not how the model would act on it.
 
+## Forking a run at one step
+
+`mise run bench:fork -- <batch>/runs/<run> --step=k --samples=5 --max-spend-usd=0.50` sends the
+model request a `quiet-agent` run made at its k-th step (its checks' requests are not counted;
+without `--step`, its last) to the model again, `--samples` times, and prints what the run decided
+there beside what each sample decides. `--prompt=current` swaps in this checkout's system prompt
+and tool definitions, taken from the agent's first request on a blank page, so a prompt or
+tool-description change is tried on the exact page and history the run had: about 30 s and a cent
+or two, before any batch. The tool results in the history stay the recorded ones, so a change to
+what the tools return needs a batch. The calls go through the proxy, capped and metered like a
+run's, and each fork writes `<run>/forks/<time>-step<k>/` (`fork.json`, and each sample's request
+and reply) and a row in the OpenCode Go ledger. Chat Completions runs only; `--upstream=fake`
+answers from the fake backend.
+
 ## The fake backend
 
 `src/fake-codex/` stands in for the Codex backend and OpenCode Go in tests and in `--upstream=fake`
