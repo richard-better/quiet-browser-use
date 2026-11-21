@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gitBlobId, readSelection, selectedTasks, type Selection } from "./dataset";
+import { defaultTaskIds, gitBlobId, readSelection, selectedTasks, type Selection } from "./dataset";
 
 const records = [
   {
@@ -83,4 +83,14 @@ test("the committed selection has 30 tasks, one per site, in the dataset's level
   const levels = Object.groupBy(committed.tasks, (task) => task.level);
   expect([levels.easy?.length, levels.medium?.length, levels.hard?.length]).toEqual([8, 14, 8]);
   for (const task of committed.tasks) expect(committed.excluded.sites).not.toContain(task.site);
+});
+
+test("a batch leaves out the tasks set aside, which stay in the selection", async () => {
+  const committed = await readSelection();
+  const ids = committed.tasks.map((task) => task.task_id);
+  const setAside = committed.setAside!.tasks.map((task) => task.task_id);
+  expect(setAside).toHaveLength(6);
+  for (const id of setAside) expect(ids).toContain(id);
+  expect(defaultTaskIds(committed)).toEqual(ids.filter((id) => !setAside.includes(id)));
+  expect(defaultTaskIds({ ...committed, setAside: undefined })).toEqual(ids);
 });

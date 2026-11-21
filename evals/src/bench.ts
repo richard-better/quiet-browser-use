@@ -47,6 +47,7 @@ import { datasetBytes, DEFAULT_SCENARIOS, SCENARIOS, startScenario, taskFor } fr
 import type { Preflight } from "./online-mind2web/blocking";
 import {
   DEFAULT_DATASET_PATH,
+  defaultTaskIds,
   readSelection,
   SELECTION_PATH,
   selectedTasks,
@@ -114,11 +115,9 @@ const { values } = parseArgs({
   strict: true,
 });
 const suite = z.enum(["track-a", "online-mind2web"]).parse(values.suite);
+const selection = suite === "online-mind2web" ? await readSelection(values.selection) : undefined;
 /** The Online-Mind2Web tasks, from the committed selection and a verified copy of the dataset. */
-const onlineTasks =
-  suite === "online-mind2web"
-    ? await selectedTasks(await readSelection(values.selection), values.dataset)
-    : [];
+const onlineTasks = selection ? await selectedTasks(selection, values.dataset) : [];
 const onlineById = new Map(onlineTasks.map((task) => [task.task_id, task]));
 const scenarioNames: readonly string[] =
   suite === "track-a" ? SCENARIOS : onlineTasks.map((task) => task.task_id);
@@ -160,7 +159,8 @@ const options = z
   .object({
     scenarios: z
       .string()
-      .default((suite === "track-a" ? DEFAULT_SCENARIOS : scenarioNames).join(","))
+      // The live suite leaves out the tasks set aside (`defaultTaskIds`) unless they are named.
+      .default((selection ? defaultTaskIds(selection) : DEFAULT_SCENARIOS).join(","))
       .pipe(list(scenarioNames as [string, ...string[]])),
     arms: list(ARMS),
     reps: z.coerce.number().int().min(1).max(100),
@@ -236,7 +236,6 @@ if (!runs.length)
 /** A run's time limit as the plan and the report print it: the first scenario's. */
 const maxSeconds = maxSecondsOf(options.scenarios[0]!, 1);
 
-const selection = suite === "online-mind2web" ? await readSelection(values.selection) : undefined;
 const trackADatasetSha256 =
   suite === "track-a"
     ? new Bun.CryptoHasher("sha256").update(datasetBytes).digest("hex")

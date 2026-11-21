@@ -62,8 +62,25 @@ export const selectionSchema = z.object({
   ),
   /** Drawn tasks passed over, in draw order, and why. */
   passedOver: z.array(z.object({ task_id: z.string(), reason: z.string() })),
+  /**
+   * Selected tasks a batch leaves out unless `--tasks` names them: ones no arm has passed, which
+   * add runs and no signal to a comparison. They stay selected, so the suite's draw is unchanged.
+   */
+  setAside: z
+    .object({
+      asOf: z.string(),
+      rule: z.string(),
+      tasks: z.array(z.object({ task_id: z.string(), reason: z.string() })),
+    })
+    .optional(),
 });
 export type Selection = z.infer<typeof selectionSchema>;
+
+/** The tasks a batch runs by default: the selection's, in its order, less those set aside. */
+export function defaultTaskIds(selection: Selection) {
+  const setAside = new Set(selection.setAside?.tasks.map((task) => task.task_id));
+  return selection.tasks.map((task) => task.task_id).filter((id) => !setAside.has(id));
+}
 
 /** `git hash-object`: the id Git and Hugging Face give a file's bytes. */
 export function gitBlobId(bytes: Uint8Array) {

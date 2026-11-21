@@ -291,6 +291,9 @@ site. Browser Use publishes its own scores on this benchmark, so ours can be set
   14 medium and 8 hard tasks (the dataset's proportions), one per site, whose start page loads
   in headless Chromium without a bot check. The file records the 16 drawn tasks it passed over
   and why.
+- **Tasks set aside.** The selection's `setAside` lists the 6 tasks no arm passed in any live
+  batch to 2026-11-16, each with its record. A batch leaves them out unless `--tasks` names them:
+  they add runs and no signal to a comparison. Re-derive the list as pass rates move.
 - **What each arm gets.** The task as the dataset words it, its start URL, and the rule to stop
   before signing in, buying, booking or submitting personal data; 40 model requests and 600 s.
 - **What the judge sees.** At every model request the proxy carries, the harness looks at the

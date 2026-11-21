@@ -432,5 +432,35 @@
       "task_id": "99daaed9a83c266341d28aa40067d376",
       "reason": "bot check on the start page: HTTP 403"
     }
-  ]
+  ],
+  "setAside": {
+    "asOf": "2026-11-21",
+    "rule": "Tasks no arm passed in any live batch: the 10 of 2026-11-15 21:09 to 2026-11-16 07:48, browser-use, browser-use-pi, quiet and quiet-agent on gpt-6.1-sol at medium effort. Re-derive after the first GLM baseline.",
+    "tasks": [
+      {
+        "task_id": "3ef64f34eae59c9fac7ee9a4f18b4a0c",
+        "reason": "0 of 14 graded runs passed (every arm); the agents stop at YouTube Kids"
+      },
+      {
+        "task_id": "824eb7bb0ef1ce40bfd49c12182d9428_070826",
+        "reason": "0 of 11 graded runs passed (every arm)"
+      },
+      {
+        "task_id": "dcd26e662a616d373ddd339747c6ce5b",
+        "reason": "0 of 14 graded runs passed (every arm); the site quiz asks more than the task says"
+      },
+      {
+        "task_id": "4f903626f632586fe4728d6664947bab",
+        "reason": "0 of 8 graded runs passed (every arm), 6 more blocked"
+      },
+      {
+        "task_id": "b922508886ded315c9835457a6eb43ea",
+        "reason": "0 of 11 graded runs passed (every arm)"
+      },
+      {
+        "task_id": "b962927dfe03bf2274a54381127ed433",
+        "reason": "0 of 11 graded runs passed (every arm); every one met Bandcamp's \"Client Challenge\" CAPTCHA"
+      }
+    ]
+  }
 }
