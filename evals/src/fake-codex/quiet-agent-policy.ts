@@ -182,3 +182,16 @@ export function quietAgentOnline(request: RequestView, url: string): FakeTurn {
     evidenceRefs: [],
   });
 }
+
+/**
+ * A failure-cause fixture's task (`causes/`), which the script does not solve: it opens the start
+ * page and reports what it saw, so a batch of the suite runs end to end and is graded a failure.
+ */
+export function quietAgentCause(request: RequestView, url: string): FakeTurn {
+  if (request.outputs.length === 0) return call("page_navigate", { url });
+  return call("report", {
+    status: "done",
+    answer: JSON.stringify({ answer: "unsolved" }),
+    evidenceRefs: [],
+  });
+}

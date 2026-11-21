@@ -15,7 +15,13 @@ import { answerFormatRule } from "../journey/prompt";
 import { decodeJpeg } from "./jpeg";
 import { scenarioOfText, type ScenarioName } from "../scenarios";
 import { PROMPTS } from "../online-mind2web/webjudge";
-import { agentCheck, isAgentCheck, quietAgent, quietAgentOnline } from "./quiet-agent-policy";
+import {
+  agentCheck,
+  isAgentCheck,
+  quietAgent,
+  quietAgentCause,
+  quietAgentOnline,
+} from "./quiet-agent-policy";
 
 export type RequestView = {
   tools: string[];
@@ -612,6 +618,12 @@ export const scriptedBrowserAgent: Policy = (request) => {
   const start = onlineStart(request.userText);
   if (start && request.tools.includes("report")) return quietAgentOnline(request, start);
   if (start) return online(request, start);
+  // A local task that is no Track-A family's is a failure-cause fixture's.
+  const local = /Start at (http:\/\/127\.0\.0\.1:\d+)/.exec(request.userText)?.[1];
+  if (local && !scenarioOfText(request.userText))
+    return request.tools.includes("report")
+      ? quietAgentCause(request, local)
+      : { message: JSON.stringify({ answer: "unsolved" }) };
   const task = taskOf(request.userText);
   if (request.tools.includes("report"))
     return quietAgent(request, {

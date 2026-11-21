@@ -31,6 +31,7 @@ export const GRADING_SOURCES: Record<Suite, readonly string[]> = {
     "evals/src/online-mind2web/",
     "evals/online-mind2web/upstream/",
   ],
+  causes: ["evals/src/causes/"],
 };
 const NOT_GRADING = [
   /\.test\.ts$/,

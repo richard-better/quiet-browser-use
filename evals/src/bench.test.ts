@@ -258,6 +258,41 @@ test("a candidate runs beside its base revision, from a worktree, in one batch",
   ]);
 }, 300_000);
 
+// timeout-justified: two runs, each launching Chromium.
+test("the failure-cause suite runs its fixtures and grades them from what their sites recorded", async () => {
+  const run = await bench(
+    "--model=glm-5.3-flash",
+    "--suite=causes",
+    "--tasks=cart,sticky-filters",
+    "--arms=quiet-agent",
+    "--max-spend-usd=1",
+    "--concurrency=2",
+  );
+  expect(run.stderr).not.toContain("Error");
+  expect(run.code).toBe(0);
+  expect(run.stderr).toContain("failure-cause fixtures cart, sticky-filters x quiet-agent");
+  const manifest = JSON.parse(await readFile(join(run.batch!, "manifest.json"), "utf8"));
+  expect(manifest.suite).toBe("causes");
+  const report = JSON.parse(await readFile(join(run.batch!, "report.json"), "utf8"));
+  // The script opens the start page and gives up, so nothing the tasks ask for is recorded.
+  expect(report.comparison.arms).toEqual([
+    expect.objectContaining({ arm: "quiet-agent", runs: 2, successes: 0 }),
+  ]);
+  const records = await Promise.all(
+    ["001-cart-quiet-agent-r1", "002-sticky-filters-quiet-agent-r1"].map(async (name) =>
+      JSON.parse(await readFile(join(run.batch!, "runs", name, "run.json"), "utf8")),
+    ),
+  );
+  expect(records.map((record) => [record.grade.answer, record.grade.outcome])).toEqual([
+    ["unsolved", "effect-missing"],
+    ["unsolved", "effect-missing"],
+  ]);
+  expect(records[0].fixture.requests).toContain("GET /");
+  expect(await readFile(join(run.batch!, "report.md"), "utf8")).toContain(
+    "Browser benchmark, failure causes",
+  );
+}, 300_000);
+
 // timeout-justified: four Track-A runs, each launching Chromium.
 test("GLM-5.3-Flash runs both Quiet arms over Chat Completions on the fake backend", async () => {
   const run = await bench(

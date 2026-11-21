@@ -1,5 +1,5 @@
 /**
- * `mise run bench -- [--suite=track-a|online-mind2web] --scenarios=... --arms=... --reps=N [--max-spend-usd=X]`
+ * `mise run bench -- [--suite=track-a|online-mind2web|causes] --scenarios=... --arms=... --reps=N [--max-spend-usd=X]`
  *
  * Without a cap it prints the planned runs and their estimated cost and exits. With one it runs
  * them, interleaved, every arm's model traffic through the metering proxy, and writes the batch
@@ -11,7 +11,8 @@
  * `--suite=track-a` (the default) runs Track A's synthetic families. `--suite=online-mind2web`
  * runs the selected Online-Mind2Web tasks on their live sites (`online-mind2web/`): the harness
  * looks at each arm's browser at every model request, WebJudge grades the trajectory through the
- * same proxy and cap, and runs a site blocked are reported apart.
+ * same proxy and cap, and runs a site blocked are reported apart. `--suite=causes` runs the
+ * local failure-cause fixtures (`causes/`), each graded from what its site recorded.
  */
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -45,6 +46,7 @@ import { startProxy } from "./proxy/proxy";
 import type { RunRecord } from "./record";
 import { appendLedgerRow } from "./ledger-table";
 import { batchReport } from "./report";
+import { CAUSE_NAMES, causeNamed, startCause } from "./causes";
 import { datasetBytes, DEFAULT_SCENARIOS, SCENARIOS, startScenario, taskFor } from "./scenarios";
 import type { Preflight } from "./online-mind2web/blocking";
 import {
@@ -119,13 +121,17 @@ const { values } = parseArgs({
   },
   strict: true,
 });
-const suite = z.enum(["track-a", "online-mind2web"]).parse(values.suite);
+const suite = z.enum(["track-a", "online-mind2web", "causes"]).parse(values.suite);
 const selection = suite === "online-mind2web" ? await readSelection(values.selection) : undefined;
 /** The Online-Mind2Web tasks, from the committed selection and a verified copy of the dataset. */
 const onlineTasks = selection ? await selectedTasks(selection, values.dataset) : [];
 const onlineById = new Map(onlineTasks.map((task) => [task.task_id, task]));
 const scenarioNames: readonly string[] =
-  suite === "track-a" ? SCENARIOS : onlineTasks.map((task) => task.task_id);
+  suite === "track-a"
+    ? SCENARIOS
+    : suite === "causes"
+      ? CAUSE_NAMES
+      : onlineTasks.map((task) => task.task_id);
 
 /**
  * The tasks to run: `--tasks` (or its older name `--scenarios`) names them; `--tasks-from` adds
@@ -165,7 +171,14 @@ const options = z
     scenarios: z
       .string()
       // The live suite leaves out the tasks set aside (`defaultTaskIds`) unless they are named.
-      .default((selection ? defaultTaskIds(selection) : DEFAULT_SCENARIOS).join(","))
+      .default(
+        (selection
+          ? defaultTaskIds(selection)
+          : suite === "causes"
+            ? CAUSE_NAMES
+            : DEFAULT_SCENARIOS
+        ).join(","),
+      )
       .pipe(list(scenarioNames as [string, ...string[]])),
     arms: list(ARMS),
     reps: z.coerce.number().int().min(1).max(100),
@@ -177,7 +190,7 @@ const options = z
       .int()
       .min(2)
       .max(100)
-      .default(suite === "track-a" ? 25 : ONLINE_MAX_STEPS),
+      .default(suite === "online-mind2web" ? ONLINE_MAX_STEPS : 25),
     headed: z.boolean(),
     upstream: z.enum(["live", "fake"]),
     "judge-model": z.string().min(1),
@@ -216,11 +229,13 @@ const gradings: Promise<void>[] = [];
 const loadWaits = new Map<string, number>();
 const maxLoad = options["max-load"];
 const judgeModel = options["judge-model"];
-/** A run's time limit: Track A's task's own, or the live suite's. */
+/** A run's time limit: Track A's task's own, a fixture's own, or the live suite's. */
 const maxSecondsOf = (scenario: string, repetition: number) =>
   suite === "track-a"
     ? taskFor(scenario as (typeof SCENARIOS)[number], options.split, repetition).maxSeconds
-    : ONLINE_MAX_SECONDS;
+    : suite === "causes"
+      ? causeNamed(scenario).maxSeconds
+      : ONLINE_MAX_SECONDS;
 const maxSteps = options["max-steps"];
 const arms: Record<ArmName, Arm> = {
   quiet: quietArm,
@@ -267,6 +282,7 @@ const measurement: Measurement = {
   split: options.split,
   ...(judge ? { judge } : {}),
   taskSource: taskSourceOf({
+    suite,
     ...(selection ? { onlineMind2Web: selection.source } : {}),
     ...(trackADatasetSha256 ? { trackADatasetSha256 } : {}),
   }),
@@ -288,7 +304,9 @@ console.error(
   [
     suite === "track-a"
       ? `Planned: ${runs.length} runs (${options.scenarios.join(", ")} x ${options.arms.join(", ")} x ${options.reps} repetitions, ${options.split} variants${part ? `; part ${part.index} of ${part.count}` : ""}), interleaved:`
-      : `Planned: ${runs.length} runs (${options.scenarios.length} Online-Mind2Web tasks x ${options.arms.join(", ")} x ${options.reps} repetitions${part ? `; part ${part.index} of ${part.count}` : ""}), interleaved:`,
+      : suite === "causes"
+        ? `Planned: ${runs.length} runs (failure-cause fixtures ${options.scenarios.join(", ")} x ${options.arms.join(", ")} x ${options.reps} repetitions${part ? `; part ${part.index} of ${part.count}` : ""}), interleaved:`
+        : `Planned: ${runs.length} runs (${options.scenarios.length} Online-Mind2Web tasks x ${options.arms.join(", ")} x ${options.reps} repetitions${part ? `; part ${part.index} of ${part.count}` : ""}), interleaved:`,
     ...runs.map(
       (run) =>
         `  ${String(run.index).padStart(3)}. repetition ${run.repetition}: ${run.scenario} / ${run.arm}`,
@@ -316,7 +334,7 @@ const plan = spendPlan(
   runs,
   options.model,
   maxSteps,
-  suite === "track-a" ? {} : { inputTokens: 40_000, judgeModel },
+  suite === "online-mind2web" ? { inputTokens: 40_000, judgeModel } : {},
 );
 if (suite === "online-mind2web")
   console.error(
@@ -835,6 +853,16 @@ function onlinePreflight(task: TaskRecord, repetition: number) {
 
 /** What a run of `scenario` needs before its arm starts, and how it is graded after. */
 async function prepare(scenario: string, repetition: number): Promise<Prepared> {
+  if (suite === "causes") {
+    const started = await startCause(scenario);
+    return {
+      task: scenario,
+      text: started.text,
+      grade: async (run) => ({ grade: started.grade(run) }),
+      fixture: started.fixture,
+      close: started.close,
+    };
+  }
   if (suite === "track-a") {
     const task = taskFor(scenario as (typeof SCENARIOS)[number], options.split, repetition);
     const started = await startScenario(task);

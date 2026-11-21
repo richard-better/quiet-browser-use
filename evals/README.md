@@ -20,11 +20,14 @@ mise run bench -- --reps=10 --max-spend-usd=<approved cap>
 # The external suite: 30 Online-Mind2Web tasks on their live sites, graded by WebJudge.
 HF_TOKEN=... mise run bench:fetch-online-mind2web   # once: the gated task file, verified
 mise run bench -- --suite=online-mind2web --reps=10  # prints the plan and estimate, judge included
+
+# Local sites, one per way the agent failed live tasks, graded without a model (below).
+mise run bench -- --suite=causes --arms=quiet-agent --reps=3
 ```
 
 | Option                | Default                           | Meaning                                                          |
 | --------------------- | --------------------------------- | ---------------------------------------------------------------- |
-| `--suite`             | `track-a`                         | `online-mind2web` runs the external suite (below).               |
+| `--suite`             | `track-a`                         | `online-mind2web`: the external suite; `causes`: its failures.   |
 | `--tasks`             | the whole suite                   | Track-A families, or Online-Mind2Web task ids (`--scenarios`).   |
 | `--tasks-from`        | none                              | `<batch>:failed:<arm>`: the tasks an arm failed there (below).   |
 | `--controls`          | `3`                               | With `--tasks-from`: tasks the arm passed there, run as checks.  |
@@ -369,6 +372,31 @@ site. Browser Use publishes its own scores on this benchmark, so ours can be set
   reached a page of the site past it. Blocked runs are not judged, count neither as successes
   nor as failures, and are shown in the report's Blocked column; a task blocked for every arm in
   every run is left out and named.
+
+## The failure-cause suite
+
+`--suite=causes` runs local sites (`src/causes/`), one for each way the agent failed live
+Online-Mind2Web tasks, small enough that a run takes seconds and about a cent. Each is graded from
+what its site recorded and the answer, without a model, so a change aimed at one cause is tried on
+it, with repetitions, before a live batch; the live suite then says whether the fix carries over.
+Each fixture's header names the runs it was taken from and what happened in them. From the
+GLM-5.3-Flash baseline (`2026-11-21T11-07-18.882Z`), 12 of whose 21 failures they are taken from:
+
+| Fixture          | Cause                                                                    | Runs lost |
+| ---------------- | ------------------------------------------------------------------------ | --------- |
+| `slow-results`   | A results page that never finishes loading; a checkbox under its label.  | 3         |
+| `meme-editor`    | A cross-origin iframe editor: pictures without names, a canvas caption.  | 3         |
+| `cart`           | The agent's own check refusing "Add to cart"; a location popup.          | 2         |
+| `animated-board` | A canvas board's clicks refused, and failed as an ad changed the screen. | 1         |
+| `sticky-filters` | A filter panel left open over the paging, closed only from inside.       | 1         |
+| `city-combobox`  | Suggestions hidden from the snapshot; an income field asking for more.   | 2         |
+
+The other nine are not here: 9GAG's Cloudflare wall (3 runs), which no change of ours passes;
+Samsung's pages at about 30 s a step (2) and chess.com's missing "trending" section and a misplayed
+move (2), which are the sites' and the model's; and two right answers the judge failed (2), which
+are the judge's to fix. Every fixture runs in public access, as the live suite does, except where its
+header says otherwise. `src/causes/causes.test.ts` drives each one in a browser: the way through
+passes, a wrong way fails, and the trap the live runs fell into is there.
 
 ## Replaying recorded runs
 

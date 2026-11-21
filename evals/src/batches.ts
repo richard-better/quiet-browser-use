@@ -20,7 +20,7 @@ export const manifestSchema = z
     startedAt: z.string(),
     revision: z.string().nullable(),
     dirty: z.boolean(),
-    suite: z.enum(["track-a", "online-mind2web"]),
+    suite: z.enum(["track-a", "online-mind2web", "causes"]),
     upstream: z.string(),
     model: z.string(),
     reasoningEffort: z.string(),
@@ -132,7 +132,11 @@ export function measurementOf(manifest: Manifest): Measurement {
   };
 }
 
-export function taskSourceOf(manifest: Pick<Manifest, "onlineMind2Web" | "trackADatasetSha256">) {
+export function taskSourceOf(
+  manifest: Pick<Manifest, "onlineMind2Web" | "trackADatasetSha256"> & { suite?: string },
+) {
+  // The failure-cause fixtures are code: the grading fingerprint covers them.
+  if (manifest.suite === "causes") return "Failure-cause fixtures in evals/src/causes/";
   return manifest.onlineMind2Web
     ? `Online-Mind2Web ${manifest.onlineMind2Web.revision} file ${manifest.onlineMind2Web.gitBlob}`
     : `Track A dataset ${manifest.trackADatasetSha256 ?? "(not recorded)"}`;

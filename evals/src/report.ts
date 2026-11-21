@@ -311,7 +311,9 @@ function row(summary: ArmSummary, suite: Suite) {
     summary.scenario ? `${summary.arm} / ${summary.scenario}` : summary.arm,
     rate,
     interval,
-    suite === "track-a" ? `${summary.correctAnswers}/${summary.runs}` : String(summary.blocked),
+    suite === "online-mind2web"
+      ? String(summary.blocked)
+      : `${summary.correctAnswers}/${summary.runs}`,
     summary.medianSeconds === null ? "-" : `${summary.medianSeconds.toFixed(1)} s`,
     summary.medianUsd === null ? "-" : formatUsd(summary.medianUsd),
     summary.medianCalls === null ? "-" : String(summary.medianCalls),
@@ -320,13 +322,13 @@ function row(summary: ArmSummary, suite: Suite) {
   ];
 }
 
-export type Suite = "track-a" | "online-mind2web";
+export type Suite = "track-a" | "online-mind2web" | "causes";
 
 const header = (suite: Suite) => [
   "Arm",
   "Success",
   "95% interval",
-  suite === "track-a" ? "Right answer" : "Blocked",
+  suite === "online-mind2web" ? "Blocked" : "Right answer",
   "Median time",
   "Median cost",
   "Median calls",
@@ -362,6 +364,14 @@ const NOTES: Record<Suite, string[]> = {
     "every arm was blocked on is left out. The interval is a bootstrap of the success rate",
     "(`bootstrap.ts`). Cost is the arm's own model calls at list price; the judge's",
     "calls are counted apart.",
+    UNMETERED,
+  ],
+  causes: [
+    "Success is the fixture's own grade (`causes/`): the requested answer, the effect the site",
+    "recorded (a filter applied, an item in the cart, a move played), no failure, and within the",
+    "time limit; no model grades it. Right answer counts runs whose answer matched whatever the",
+    "site recorded. The interval is a bootstrap of the success rate (`bootstrap.ts`). Cost is",
+    "metered at list price by the proxy.",
     UNMETERED,
   ],
 };
@@ -524,7 +534,7 @@ export function batchReport(records: RunRecord[], source: ReportSource) {
   const stopped = source.stopped.length ? source.stopped.join(" and ") : undefined;
   const several = source.batches.length > 1;
   const markdown = reportMarkdown(comparison, {
-    title: `Browser benchmark${source.suite === "track-a" ? "" : ", Online-Mind2Web"}, ${source.date}`,
+    title: `Browser benchmark${{ "track-a": "", "online-mind2web": ", Online-Mind2Web", causes: ", failure causes" }[source.suite]}, ${source.date}`,
     suite: source.suite,
     arms,
     tasks,
