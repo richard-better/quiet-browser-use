@@ -38,7 +38,7 @@ import { startFakeCodex } from "./fake-codex/server";
 import { loadBaseline, taskSourceOf, type Measurement } from "./batches";
 import { checkoutGrading } from "./grading";
 import { parsePart, schedule, spendPlan, type PlannedRun } from "./plan";
-import { runPool, waitForLoad } from "./pool";
+import { limiter, runPool, waitForLoad } from "./pool";
 import { controls, failedAndPassed, parseTasksFrom } from "./tasks";
 import { startProxy } from "./proxy/proxy";
 import type { RunRecord } from "./record";
@@ -106,7 +106,8 @@ const { values } = parseArgs({
     "judge-effort": { type: "string", default: "medium" },
     ledger: { type: "string" },
     part: { type: "string" },
-    concurrency: { type: "string", default: "1" },
+    concurrency: { type: "string", default: "8" },
+    "judge-concurrency": { type: "string", default: "8" },
     "max-load": { type: "string", default: "30" },
     ...spendCapOption,
   },
@@ -177,6 +178,7 @@ const options = z
     "judge-model": z.string().min(1),
     "judge-effort": effortsOf(values["judge-model"]!),
     concurrency: z.coerce.number().int().min(1).max(16),
+    "judge-concurrency": z.coerce.number().int().min(1).max(16),
     "max-load": z.coerce.number().positive(),
   })
   .parse({
@@ -197,6 +199,15 @@ if (dialect === "chat") {
 /** The live backend the agents' model is on, as the manifest and a baseline name it. */
 const agentUpstream = dialect === "chat" ? OPENCODE_GO_BASE_URL : CODEX_BASE_URL;
 const concurrency = options.concurrency;
+/**
+ * Gradings going on at once. A run's grading starts once its arm is done and holds no run slot,
+ * so the next run starts while WebJudge reads the last one's screenshots.
+ */
+const judging = limiter(options["judge-concurrency"]);
+/** The gradings started, awaited before the report. */
+const gradings: Promise<void>[] = [];
+/** How long each run waited to start for the load average, by run. */
+const loadWaits = new Map<string, number>();
 const maxLoad = options["max-load"];
 const judgeModel = options["judge-model"];
 /** A run's time limit: Track A's task's own, or the live suite's. */
@@ -509,6 +520,7 @@ await runPool(
   },
   async (planned) => {
     if (stopReason()) return false;
+    const waitStarted = Date.now();
     await waitForLoad({
       maxLoad,
       signal: stopping.signal,
@@ -517,9 +529,17 @@ await runPool(
           `The 1-minute load average is ${load.toFixed(1)}, above ${maxLoad}: ${runName(planned)} waits to start.`,
         ),
     });
+    const waited = Date.now() - waitStarted;
+    if (waited >= 1_000) {
+      loadWaits.set(runName(planned), waited);
+      console.error(
+        `${runName(planned)}: waited ${(waited / 1000).toFixed(1)} s for the load average.`,
+      );
+    }
     return !stopReason();
   },
 );
+await Promise.all(gradings);
 const reason = stopReason();
 if (reason) stop(reason);
 
@@ -608,73 +628,86 @@ async function runOne(planned: PlannedRun) {
     await leaveOut(stopSignal);
     return;
   }
-  const graded = await prepared.grade({
-    run,
-    repetition: planned.repetition,
-    traceDirectory,
-    final: result.final,
-    milliseconds,
-    failure,
-    environment: summary.environment,
-    actions: summary.actions,
-    looks,
-  });
-  await prepared.close();
-  if (stopSignal) {
-    await leaveOut(stopSignal);
-    return;
-  }
-  const grade = graded.grade;
-  const record: RunRecord = {
-    run,
-    arm: planned.arm,
-    scenario: planned.scenario,
-    task: prepared.task,
-    repetition: planned.repetition,
-    startedAt,
-    milliseconds,
-    final: result.final,
-    ...(failure ? { failure } : {}),
-    ...(result.status ? { status: result.status } : {}),
-    ...(result.error ? { error: result.error } : {}),
-    ...(result.steps !== undefined ? { steps: result.steps } : {}),
-    ...(result.warnings ? { warnings: result.warnings } : {}),
-    model: {
-      calls: summary.calls,
-      usd: summary.usd,
-      unmeteredCalls: summary.unmeteredCalls,
-      unmeteredUsd: summary.unmeteredUsd,
-      inputTokens: summary.inputTokens,
-      cachedInputTokens: summary.cachedInputTokens,
-      outputTokens: summary.outputTokens,
-      efforts: summary.efforts,
-      upstreamErrors: summary.upstreamErrors,
-    },
-    grade,
-    ...(graded.judge ? { judge: graded.judge } : {}),
-    ...(prepared.fixture ? { fixture: prepared.fixture() } : {}),
-  };
-  records.push(record);
-  await writeFile(
-    join(traceDirectory, "run.json"),
-    JSON.stringify({ ...record, directory, leftoverProcessesStopped: leftovers }, null, 2) + "\n",
-    { mode: 0o600 },
-  );
-  console.error(
-    JSON.stringify({
-      run,
-      outcome: grade.outcome,
-      acceptable: grade.acceptable,
-      ...("answer" in grade ? { answer: grade.answer } : {}),
-      ...(record.judge ? { judgeUsd: Math.round(record.judge.usd * 10_000) / 10_000 } : {}),
-      seconds: Math.round(milliseconds / 100) / 10,
-      calls: summary.calls,
-      ...(summary.unmeteredCalls ? { unmeteredCalls: summary.unmeteredCalls } : {}),
-      usd: Math.round(summary.usd * 10_000) / 10_000,
-      spentUsd: Math.round(meter.spent * 10_000) / 10_000,
-      ...(result.warnings ? { warnings: result.warnings.length } : {}),
+  // The run's slot frees here; its grading goes on beside the next runs.
+  gradings.push(
+    finish().catch((error) => {
+      stop(`a harness error (${error instanceof Error ? error.message : String(error)})`);
+      console.error(`${run}: grading:`, error);
     }),
   );
+
+  async function finish() {
+    const graded = await judging(() =>
+      prepared.grade({
+        run,
+        repetition: planned.repetition,
+        traceDirectory,
+        final: result.final,
+        milliseconds,
+        failure,
+        environment: summary.environment,
+        actions: summary.actions,
+        looks,
+      }),
+    );
+    await prepared.close();
+    if (stopSignal) {
+      await leaveOut(stopSignal);
+      return;
+    }
+    const grade = graded.grade;
+    const record: RunRecord = {
+      run,
+      arm: planned.arm,
+      scenario: planned.scenario,
+      task: prepared.task,
+      repetition: planned.repetition,
+      startedAt,
+      ...(loadWaits.has(run) ? { loadWaitMs: loadWaits.get(run) } : {}),
+      milliseconds,
+      final: result.final,
+      ...(failure ? { failure } : {}),
+      ...(result.status ? { status: result.status } : {}),
+      ...(result.error ? { error: result.error } : {}),
+      ...(result.steps !== undefined ? { steps: result.steps } : {}),
+      ...(result.warnings ? { warnings: result.warnings } : {}),
+      model: {
+        calls: summary.calls,
+        usd: summary.usd,
+        unmeteredCalls: summary.unmeteredCalls,
+        unmeteredUsd: summary.unmeteredUsd,
+        inputTokens: summary.inputTokens,
+        cachedInputTokens: summary.cachedInputTokens,
+        outputTokens: summary.outputTokens,
+        efforts: summary.efforts,
+        upstreamErrors: summary.upstreamErrors,
+      },
+      grade,
+      ...(graded.judge ? { judge: graded.judge } : {}),
+      ...(prepared.fixture ? { fixture: prepared.fixture() } : {}),
+    };
+    records.push(record);
+    await writeFile(
+      join(traceDirectory, "run.json"),
+      JSON.stringify({ ...record, directory, leftoverProcessesStopped: leftovers }, null, 2) + "\n",
+      { mode: 0o600 },
+    );
+    console.error(
+      JSON.stringify({
+        run,
+        outcome: grade.outcome,
+        acceptable: grade.acceptable,
+        ...("answer" in grade ? { answer: grade.answer } : {}),
+        ...(record.judge ? { judgeUsd: Math.round(record.judge.usd * 10_000) / 10_000 } : {}),
+        seconds: Math.round(milliseconds / 100) / 10,
+        calls: summary.calls,
+        ...(summary.unmeteredCalls ? { unmeteredCalls: summary.unmeteredCalls } : {}),
+        usd: Math.round(summary.usd * 10_000) / 10_000,
+        spentUsd: Math.round(meter.spent * 10_000) / 10_000,
+        ...(result.warnings ? { warnings: result.warnings.length } : {}),
+      }),
+    );
+  }
 }
 
 await proxy.stop();

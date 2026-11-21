@@ -11,6 +11,8 @@ export type RunRecord = {
   repetition: number;
   /** When the arm started; batches before concurrent runs did not record it. */
   startedAt?: string;
+  /** How long the run waited to start for the machine's load average, when it waited 1 s or more. */
+  loadWaitMs?: number;
   /** Wall time from the arm's start to its result, browser start-up included. */
   milliseconds: number;
   final: string;

@@ -22,30 +22,31 @@ HF_TOKEN=... mise run bench:fetch-online-mind2web   # once: the gated task file,
 mise run bench -- --suite=online-mind2web --reps=10  # prints the plan and estimate, judge included
 ```
 
-| Option            | Default                           | Meaning                                                         |
-| ----------------- | --------------------------------- | --------------------------------------------------------------- |
-| `--suite`         | `track-a`                         | `online-mind2web` runs the external suite (below).              |
-| `--tasks`         | the whole suite                   | Track-A families, or Online-Mind2Web task ids (`--scenarios`).  |
-| `--tasks-from`    | none                              | `<batch>:failed:<arm>`: the tasks an arm failed there (below).  |
-| `--controls`      | `3`                               | With `--tasks-from`: tasks the arm passed there, run as checks. |
-| `--baseline`      | none                              | Batches whose other arms this batch is compared against.        |
-| `--arms`          | `quiet-agent,quiet` on GLM        | Agents to compare; on an OpenAI model, the three original arms. |
-| `--reps`          | `10`                              | Repetitions per scenario and arm; compare at 10 or more.        |
-| `--split`         | `development`                     | `held-out` runs variant 4 only, for a round's final comparison. |
-| `--model`         | `glm-5.3-flash`                   | The one model every arm must ask for; the proxy refuses others. |
-| `--effort`        | `high`; `medium` on OpenAI models | Reasoning effort: GLM takes `low`, `high`, `max`.               |
-| `--max-steps`     | `25`; `40` for Online-Mind2Web    | Model requests per run, in each arm's own step limit.           |
-| `--headed`        | off                               | Show the browsers.                                              |
-| `--upstream`      | `live`                            | `fake` serves the model from the scripted fake backend instead. |
-| `--max-spend-usd` | none                              | Without it the run prints its estimate and exits.               |
-| `--ledger`        | one per budget (below)            | One spend ledger for the whole batch's row instead.             |
-| `--part`          | the whole schedule                | `k/n` runs the k-th of n parts (below).                         |
-| `--concurrency`   | `1`                               | Runs going on at once, started in the schedule's order (below). |
-| `--max-load`      | `30`                              | Each run waits to start while the 1-minute load is above this.  |
-| `--judge-model`   | `gpt-6-luna`                      | Online-Mind2Web: WebJudge's model, upstream's recommendation.   |
-| `--judge-effort`  | `medium`                          | Online-Mind2Web: WebJudge's reasoning effort.                   |
-| `--dataset`       | `.quiet/evaluations/datasets/...` | Online-Mind2Web: the local copy of `Online_Mind2Web.json`.      |
-| `--selection`     | `evals/online-mind2web/...`       | Online-Mind2Web: the task selection to run.                     |
+| Option                | Default                           | Meaning                                                          |
+| --------------------- | --------------------------------- | ---------------------------------------------------------------- |
+| `--suite`             | `track-a`                         | `online-mind2web` runs the external suite (below).               |
+| `--tasks`             | the whole suite                   | Track-A families, or Online-Mind2Web task ids (`--scenarios`).   |
+| `--tasks-from`        | none                              | `<batch>:failed:<arm>`: the tasks an arm failed there (below).   |
+| `--controls`          | `3`                               | With `--tasks-from`: tasks the arm passed there, run as checks.  |
+| `--baseline`          | none                              | Batches whose other arms this batch is compared against.         |
+| `--arms`              | `quiet-agent,quiet` on GLM        | Agents to compare; on an OpenAI model, the three original arms.  |
+| `--reps`              | `10`                              | Repetitions per scenario and arm; compare at 10 or more.         |
+| `--split`             | `development`                     | `held-out` runs variant 4 only, for a round's final comparison.  |
+| `--model`             | `glm-5.3-flash`                   | The one model every arm must ask for; the proxy refuses others.  |
+| `--effort`            | `high`; `medium` on OpenAI models | Reasoning effort: GLM takes `low`, `high`, `max`.                |
+| `--max-steps`         | `25`; `40` for Online-Mind2Web    | Model requests per run, in each arm's own step limit.            |
+| `--headed`            | off                               | Show the browsers.                                               |
+| `--upstream`          | `live`                            | `fake` serves the model from the scripted fake backend instead.  |
+| `--max-spend-usd`     | none                              | Without it the run prints its estimate and exits.                |
+| `--ledger`            | one per budget (below)            | One spend ledger for the whole batch's row instead.              |
+| `--part`              | the whole schedule                | `k/n` runs the k-th of n parts (below).                          |
+| `--concurrency`       | `8`                               | Runs going on at once, started in the schedule's order (below).  |
+| `--judge-concurrency` | `8`                               | Online-Mind2Web: gradings going on at once, apart from the runs. |
+| `--max-load`          | `30`                              | Each run waits to start while the 1-minute load is above this.   |
+| `--judge-model`       | `gpt-6-luna`                      | Online-Mind2Web: WebJudge's model, upstream's recommendation.    |
+| `--judge-effort`      | `medium`                          | Online-Mind2Web: WebJudge's reasoning effort.                    |
+| `--dataset`           | `.quiet/evaluations/datasets/...` | Online-Mind2Web: the local copy of `Online_Mind2Web.json`.       |
+| `--selection`         | `evals/online-mind2web/...`       | Online-Mind2Web: the task selection to run.                      |
 
 The agents' calls use the owner's OpenCode Go key: `OPENCODE_GO_KEY` when set, otherwise that
 one variable from the checkout's gitignored `.env` (`src/opencode-key.ts`); the runner reads
@@ -95,6 +96,10 @@ Everything a run uses is its own: its temporary directory, profile and home, its
 Chromium wrapper and launch log (`runs/<run>/chromium-launches.tsv`), so the observer looks only at
 its own browser, its Track-A fixture on a port of its own, and the leftover-process sweep of its own
 directory. One preflight per task and repetition is shared by the arms that start together. The
+A run's grading is no part of its slot: once its arm is done, its browser is closed and the next
+run starts while WebJudge reads its screenshots, at most `--judge-concurrency` gradings at once.
+A run that waited a second or more to start for the load average says so on stderr and in its
+`run.json` (`loadWaitMs`). The
 spend cap stays exact: the proxy holds every call at its bound until it settles, so calls of
 parallel runs wait for each other rather than together crossing the cap (`proxy.test.ts`).
 

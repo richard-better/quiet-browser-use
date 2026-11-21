@@ -541,7 +541,9 @@ export async function startFakeCodex(options: {
       session: z.string().parse(request.headers["x-opencode-session"]),
       body: checked.body,
     });
-    const reply = chatReply(checked.body, policyTurn(chatViewOf(checked.body)));
+    const turn = policyTurn(chatViewOf(checked.body));
+    if (turn.delayMs) await Bun.sleep(turn.delayMs);
+    const reply = chatReply(checked.body, turn);
     if (!reply.streamed) {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(reply.body);
@@ -585,6 +587,7 @@ export async function startFakeCodex(options: {
         body,
       });
       const turn = policyTurn(viewOf(body));
+      if (turn.delayMs) await Bun.sleep(turn.delayMs);
       response.writeHead(200, { "content-type": "text/event-stream" });
       for (const frame of reply(body, turn)) response.write(frame);
       response.end();

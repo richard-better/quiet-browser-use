@@ -35,6 +35,8 @@ export type FakeTurn = {
   reasoning?: string;
   call?: { name: string; arguments: Record<string, unknown> };
   message?: string;
+  /** How long the backend takes before it answers, as a real model takes time to think. */
+  delayMs?: number;
 };
 export type Policy = (request: RequestView) => FakeTurn;
 
@@ -481,6 +483,16 @@ function competitor(request: RequestView, task: Task, tool: "python" | "javascri
  * harness stops capturing them or stops sending them to the judge.
  */
 function judge(request: RequestView): FakeTurn {
+  return { ...judgeAnswer(request), delayMs: JUDGE_DELAY_MS };
+}
+
+/**
+ * How long each scripted judge call takes: long enough that a run's grading outlasts the next
+ * run's start, so a test sees that grading holds no run slot.
+ */
+export const JUDGE_DELAY_MS = 200;
+
+function judgeAnswer(request: RequestView): FakeTurn {
   if (request.instructions.includes(PROMPTS.keyPointsSystem))
     return { message: "**Key Points**:\n1. Open the page the task names" };
   if (request.instructions.includes(PROMPTS.imageSystem))

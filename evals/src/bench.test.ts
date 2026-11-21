@@ -28,6 +28,8 @@ async function bench(...args: string[]) {
       // The competitors speak only the Responses API, which the Codex fake serves.
       "--model=gpt-6.1-sol",
       "--reps=1",
+      // One run at a time unless a test asks for more; a later --concurrency wins.
+      "--concurrency=1",
       ...args,
     ],
     {
@@ -339,6 +341,7 @@ for (const signal of ["SIGTERM", "SIGINT"] as const)
         // The competitors speak only the Responses API, which the Codex fake serves.
         "--model=gpt-6.1-sol",
         "--reps=1",
+        "--concurrency=1",
         "--scenarios=invoice-table",
         "--max-spend-usd=5",
         `--ledger=${ledger}`,
@@ -586,6 +589,42 @@ test("the Online-Mind2Web suite prints its estimate, judge calls included, and r
     await fixture.close();
   }
 });
+
+// timeout-justified: 2 agent runs, each launching Chromium, and WebJudge's slowed calls.
+test("a run's grading holds no run slot: the next run starts while WebJudge is still at work", async () => {
+  const fixture = await onlineFixture();
+  try {
+    // One run at a time, so only grading off the pool lets the second run start before the
+    // first one's judge, slowed by the fake (JUDGE_DELAY_MS), has answered. Both arms take one
+    // task, so they share its preflight and the second starts as soon as the first is done.
+    const run = await bench(
+      ...fixture.args,
+      "--scenarios=shop-task",
+      "--arms=quiet,quiet-agent",
+      "--max-spend-usd=5",
+    );
+    expect(run.stderr).not.toContain("Error");
+    expect(run.code).toBe(0);
+    const [first, second] = await Promise.all(
+      (await readdir(join(run.batch!, "runs")))
+        .toSorted()
+        .map(
+          async (name) =>
+            JSON.parse(
+              await readFile(join(run.batch!, "runs", name, "run.json"), "utf8"),
+            ) as RunRecord,
+        ),
+    );
+    const judged = (await lines(join(run.batch!, "ledger.jsonl")))
+      .filter((entry) => entry.run === `${first!.run}-judge`)
+      .map((entry) => Date.parse(entry.at));
+    expect(judged.length).toBeGreaterThanOrEqual(3);
+    expect(Date.parse(second!.startedAt!)).toBeLessThan(Math.max(...judged));
+    expect(second!.grade).toMatchObject({ outcome: "success" });
+  } finally {
+    await fixture.close();
+  }
+}, 120_000);
 
 // timeout-justified: 6 agent runs, four at a time, and their preflights, each launching Chromium.
 test("every arm runs a live task, WebJudge grades it on the harness's screenshots, and a walled task is left out", async () => {
