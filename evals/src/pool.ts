@@ -74,3 +74,26 @@ export async function waitForLoad(options: {
     });
   }
 }
+
+/**
+ * A limit on work going on at once, for work that does not start in a fixed order: `limit(work)`
+ * runs `work` once fewer than `concurrency` are running, first come first served.
+ */
+export function limiter(concurrency: number) {
+  if (!Number.isInteger(concurrency) || concurrency < 1)
+    throw new Error(`Concurrency must be a whole number of at least 1, not ${concurrency}.`);
+  let running = 0;
+  const waiting: (() => void)[] = [];
+  return async function limit<T>(work: () => Promise<T>): Promise<T> {
+    if (running >= concurrency) await new Promise<void>((resolve) => waiting.push(resolve));
+    else running++;
+    try {
+      return await work();
+    } finally {
+      // A finished slot passes straight to the next waiter, so `running` counts it throughout.
+      const next = waiting.shift();
+      if (next) next();
+      else running--;
+    }
+  };
+}

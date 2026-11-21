@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { runPool, waitForLoad } from "./pool";
+import { limiter, runPool, waitForLoad } from "./pool";
 
 /** A promise and the function that settles it. */
 function gate() {
@@ -72,4 +72,32 @@ test("the load gate waits while the load is above the threshold, and not when st
   });
   stopping.abort();
   await waiting;
+});
+
+test("a limiter runs at most its concurrency at once, first come first served", async () => {
+  const limit = limiter(2);
+  const gates = Array.from({ length: 4 }, gate);
+  const started: number[] = [];
+  let running = 0;
+  let most = 0;
+  const all = gates.map((g, item) =>
+    limit(async () => {
+      started.push(item);
+      most = Math.max(most, ++running);
+      await g.opened;
+      running--;
+      return item;
+    }),
+  );
+  await Bun.sleep(10);
+  expect(started).toEqual([0, 1]);
+  gates[1]!.open();
+  await Bun.sleep(10);
+  expect(started).toEqual([0, 1, 2]);
+  for (const { open } of gates) open();
+  expect(await Promise.all(all)).toEqual([0, 1, 2, 3]);
+  expect(most).toBe(2);
+  // A failed work frees its slot too.
+  await expect(limit(async () => Promise.reject(new Error("no")))).rejects.toThrow("no");
+  expect(await limit(async () => "after")).toBe("after");
 });
