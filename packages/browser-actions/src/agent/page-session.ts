@@ -163,6 +163,19 @@ export class PageSession {
     return this.context.access === "public";
   }
 
+  /** Whether the owner has had the tab: a handoff may have left their sign-in in it. */
+  private handedOff = false;
+
+  /**
+   * Whether the browser is provably the agent's own signed-out session: a public agent that
+   * opened its tab itself and never handed it over. Only then may a step that stays in the
+   * session, such as adding to a cart, go through; otherwise any step the site keeps is refused.
+   */
+  private get ownSession() {
+    const start = this.context.start;
+    return this.public && !(start && "tab" in start) && !this.handedOff;
+  }
+
   private async check<T>(
     stage: "action" | "finish",
     checks: PageChecks,
@@ -297,6 +310,7 @@ export class PageSession {
     // Navigating before any tab is open opens one at that page, which is the whole step.
     const opens = !this.session && action.type === "navigate" && !(start && "tab" in start);
     const session = await this.open(signal, action.type === "navigate" ? action.url : undefined);
+    if (action.type === "handoff") this.handedOff = true;
     if (action.type === "handoff" && !this.latest)
       throw new Error(
         "Read the page first with page_read: the owner is told what it shows, so you must have seen it.",
@@ -327,7 +341,7 @@ export class PageSession {
             goal: this.context.task,
             action: label,
             page,
-            access: this.public ? "public" : "owner",
+            access: this.ownSession ? "public" : "owner",
             signal,
           }),
         ).catch(() => 1);

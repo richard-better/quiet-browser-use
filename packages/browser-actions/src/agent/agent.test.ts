@@ -149,12 +149,17 @@ function scripted(turns: ((view: View) => Turn)[]) {
 
 /** Checks that judge every step kept and every finished report complete, recording each. */
 function checks(verdicts: { keeps?: number; complete?: boolean[] } = {}) {
-  const asked = { commit: [] as string[], finish: [] as string[] };
+  const asked = {
+    commit: [] as string[],
+    access: [] as (string | undefined)[],
+    finish: [] as string[],
+  };
   const complete = [...(verdicts.complete ?? [])];
   const result: PageChecks = {
     model: "test/checks",
-    async commit({ action }) {
+    async commit({ action, access }) {
       asked.commit.push(action);
+      asked.access.push(access);
       return verdicts.keeps ?? 1;
     },
     async finish({ answer }) {
@@ -267,6 +272,30 @@ test("a public agent never takes a step the check judges kept, and says what to 
   assert.equal(result.status, "needs_owner");
   assert.deepEqual(site.submissions, []);
   assert.equal(site.acts().length, 0);
+});
+
+test("a public agent's own session is asked about the session; a tab it was given or handed over is not", async () => {
+  const askedOn = async (options: { start?: { tab: string } }, before: Call[]) => {
+    const site = shop();
+    const verdicts = checks();
+    const { model } = scripted([
+      ...before.map((step) => () => ({ calls: [step] })),
+      () => ({ calls: [call("page_click", { ref: "k1:e3" })] }),
+      () => ({ calls: [report("Submitting needs the owner.", [], "needs_owner")] }),
+    ]);
+    await agent({ model, browser: site.capability, checks: verdicts.checks, ...options }).run()
+      .result;
+    return verdicts.asked.access.at(-1);
+  };
+  // Its own tab, opened by itself: a step that stays in the session may go through.
+  assert.equal(await askedOn({}, [open]), "public");
+  // A tab it was started on may hold someone's sign-in: every kept step is refused there.
+  assert.equal(await askedOn({ start: { tab: "k1" } }, [call("page_read")]), "owner");
+  // So may a tab the owner has had.
+  assert.equal(
+    await askedOn({}, [open, call("page_handoff", { reason: "A captcha the page shows." })]),
+    "owner",
+  );
 });
 
 test("a public agent skips the check for a step that plainly keeps nothing", async () => {
