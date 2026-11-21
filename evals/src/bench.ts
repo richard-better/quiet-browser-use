@@ -16,7 +16,7 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -42,7 +42,7 @@ import { limiter, runPool, waitForLoad } from "./pool";
 import { controls, failedAndPassed, parseTasksFrom } from "./tasks";
 import { startProxy } from "./proxy/proxy";
 import type { RunRecord } from "./record";
-import { alignTables } from "./ledger-table";
+import { appendLedgerRow } from "./ledger-table";
 import { batchReport } from "./report";
 import { datasetBytes, DEFAULT_SCENARIOS, SCENARIOS, startScenario, taskFor } from "./scenarios";
 import type { Preflight } from "./online-mind2web/blocking";
@@ -873,13 +873,12 @@ async function prepare(scenario: string, repetition: number): Promise<Prepared> 
 
 /** Appends this batch to a ledger (`evals/ledger.md`, `evals/ledger-opencode-go.md`), the project's running total against its budget. */
 async function recordSpend(path: string, spent: number) {
-  const text = await readFile(path, "utf8");
-  const totals = [...text.matchAll(/^\|[^|]+\|[^|]+\|[^|]+\|[^|]+\|\s*\$([\d.]+)\s*\|$/gm)];
-  const previous = Number(totals.at(-1)?.[1] ?? 0);
   const stopped = stoppedBecause
     ? ` (stopped by ${stoppedBecause}, ${runs.length - records.length} not run)`
     : "";
-  const line = `| ${new Date().toISOString().slice(0, 16).replace("T", " ")} | \`${batch.slice(ROOT.length)}\`${stopped} | ${records.length} | $${spent.toFixed(4)} | $${(previous + spent).toFixed(4)} |\n`;
-  // Rewritten whole, so the table stays as the formatter writes it (`ledger-table.ts`).
-  await writeFile(path, alignTables(text.replace(/\n*$/u, "\n") + line));
+  await appendLedgerRow(path, {
+    label: `\`${batch.slice(ROOT.length)}\`${stopped}`,
+    runs: records.length,
+    spent,
+  });
 }
