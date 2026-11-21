@@ -162,6 +162,44 @@ test("observation preserves portal, shadow, table and image context", async () =
   }
 });
 
+test("an animation elsewhere leaves a screenshot good for a click; a change under the point does not", async () => {
+  // A canvas board beside an ad that never stops moving, as on chess.com (benchmark run 020).
+  const s = await setup(
+    '<style>@keyframes pulse{0%{background:#f33}50%{background:#36f}100%{background:#f33}}.ad{position:absolute;left:400px;top:0;width:200px;height:200px;animation:pulse .5s linear infinite}</style><canvas width="250" height="100" onclick="document.querySelector(\'output\').textContent=\'Selected\'"></canvas><div class="ad"></div><output>Waiting</output>',
+  );
+  try {
+    const paint = (color: string) =>
+      s.page.locator("canvas").evaluate((node, color) => {
+        const context = (node as HTMLCanvasElement).getContext("2d")!;
+        context.fillStyle = color;
+        context.fillRect(0, 0, 250, 100);
+      }, color);
+    await paint("green");
+    const screenshot = async () =>
+      (await s.capability.execute("browser_observe", { tab: s.tab, screenshot: true }))
+        .observation!.screenshot!.id;
+    const click = async (id: string) =>
+      s.capability.execute("browser_act", {
+        tab: s.tab,
+        action: { type: "visual_click", screenshot: id, x: 40, y: 40 },
+      });
+
+    const seen = await screenshot();
+    await s.page.waitForTimeout(150);
+    const clicked = await click(seen);
+    assert.equal(clicked.status, "succeeded", clicked.message);
+    assert.equal(await s.page.locator("output").textContent(), "Selected");
+
+    const before = await screenshot();
+    await paint("purple");
+    const changed = await click(before);
+    assert.equal(changed.status, "failed");
+    assert.match(changed.message!, /changed under the point/);
+  } finally {
+    await s.close();
+  }
+});
+
 test("screenshot actions are bound to exact task tab, pixels and current viewport", async () => {
   const s = await setup(
     '<style>::-webkit-scrollbar{width:12px}::-webkit-scrollbar-track{background:#eee}::-webkit-scrollbar-thumb{background:#888}</style><canvas width="250" height="100" onclick="document.querySelector(\'output\').textContent=\'Selected\'"></canvas><output>Waiting</output><p style="margin-top:2000px">Bottom</p>',

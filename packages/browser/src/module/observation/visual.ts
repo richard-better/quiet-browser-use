@@ -1,11 +1,39 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Page } from "patchright";
+import { z } from "zod";
 import type { BrowserObservation } from "@quietlabs/browser-contract";
 export type VisualGrounding = {
   screenshot: NonNullable<BrowserObservation["screenshot"]>;
   hash: string;
   secrets: readonly RegExp[];
+  /** Where the page was when the screenshot was taken: its address and scroll position. */
+  view?: View;
 };
+
+type View = { url: string; x: number; y: number };
+
+/** The page's address and scroll position, or none when the page cannot say (mid-navigation). */
+async function viewOf(page: Page): Promise<View | undefined> {
+  try {
+    const scroll = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
+    return { url: page.url(), ...scroll };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Half the side of the square around a point that must look as it did in the screenshot: about
+ * a control's size, so the click lands on what the model saw there.
+ */
+export const POINT_RADIUS = 24;
+
+/**
+ * Mean difference per channel, out of 255, above which a point's square counts as changed. Two
+ * encodings of the same pixels are the same bytes; a block next to a change differs by a few
+ * levels, while a different control under the point differs by tens.
+ */
+const CHANGED = 6;
 
 /**
  * Chrome's JPEG quality for screenshots. A model reads a 1280x720 page as well from a JPEG at 70
@@ -56,6 +84,7 @@ export async function captureVisual(
     timeout: 5000,
   });
   if (bytes.length > 4 * 1024 * 1024) throw new Error("Screenshot exceeds 4 MiB limit.");
+  const view = await viewOf(page);
   const size = jpegSize(bytes);
   if (size.width < 1 || size.height < 1 || size.width > 1600 || size.height > 1200)
     throw new Error("Captured screenshot exceeds viewport bounds (1600x1200).");
@@ -68,7 +97,68 @@ export async function captureVisual(
     },
     secrets,
     hash: createHash("sha256").update(bytes).digest("hex"),
+    ...(view ? { view } : {}),
   };
+}
+
+/**
+ * Whether the square around any of `points` differs between two screenshots of one size, decoded
+ * by the page's own browser. When the page cannot decode them, every point counts as changed.
+ */
+async function pointsChanged(
+  page: Page,
+  before: string,
+  after: string,
+  points: readonly { x: number; y: number }[],
+) {
+  const input = { before, after, points, radius: POINT_RADIUS, changed: CHANGED };
+  // Sent as source: esbuild's keepNames, which tsx uses, wraps named functions in `__name`,
+  // which the page does not define.
+  const program = `(() => { const __name = (f) => f; return (${squaresDiffer})(${JSON.stringify(input)}); })()`;
+  try {
+    return z.boolean().parse(await page.evaluate(program));
+  } catch {
+    return true;
+  }
+}
+
+/** In the page: whether the square around any point differs between the two JPEGs. */
+async function squaresDiffer(input: {
+  before: string;
+  after: string;
+  points: readonly { x: number; y: number }[];
+  radius: number;
+  changed: number;
+}) {
+  const decode = (data: string) =>
+    createImageBitmap(
+      new Blob([Uint8Array.from(atob(data), (character) => character.charCodeAt(0))], {
+        type: "image/jpeg",
+      }),
+    );
+  const [first, second] = await Promise.all([decode(input.before), decode(input.after)]);
+  const square = (image: ImageBitmap, x: number, y: number, width: number, height: number) => {
+    const canvas = new OffscreenCanvas(width, height);
+    const context = canvas.getContext("2d")!;
+    context.drawImage(image, x, y, width, height, 0, 0, width, height);
+    return context.getImageData(0, 0, width, height).data;
+  };
+  return input.points.some((point) => {
+    const x = Math.max(0, Math.floor(point.x) - input.radius);
+    const y = Math.max(0, Math.floor(point.y) - input.radius);
+    const width = Math.min(first.width, Math.floor(point.x) + input.radius) - x;
+    const height = Math.min(first.height, Math.floor(point.y) + input.radius) - y;
+    if (width < 1 || height < 1) return true;
+    const a = square(first, x, y, width, height);
+    const b = square(second, x, y, width, height);
+    let total = 0;
+    for (let index = 0; index < a.length; index += 4)
+      total +=
+        Math.abs(a[index]! - b[index]!) +
+        Math.abs(a[index + 1]! - b[index + 1]!) +
+        Math.abs(a[index + 2]! - b[index + 2]!);
+    return total / ((a.length / 4) * 3) > input.changed;
+  });
 }
 
 export async function validateVisual(
@@ -84,10 +174,22 @@ export async function validateVisual(
       throw new Error("Point is outside the observed viewport.");
   }
   const current = await captureVisual(page, grounding.secrets);
-  if (
-    current.hash !== grounding.hash ||
+  if (current.hash === grounding.hash) return;
+  // Something on the page moved, such as an animation elsewhere. The click still lands on what
+  // the model saw when the page is where it was and the square around each point looks the same.
+  const moved =
     current.screenshot.width !== grounding.screenshot.width ||
-    current.screenshot.height !== grounding.screenshot.height
+    current.screenshot.height !== grounding.screenshot.height ||
+    !grounding.view ||
+    !current.view ||
+    current.view.url !== grounding.view.url ||
+    current.view.x !== grounding.view.x ||
+    current.view.y !== grounding.view.y;
+  if (
+    moved ||
+    (await pointsChanged(page, grounding.screenshot.data, current.screenshot.data, points))
   )
-    throw new Error("Viewport changed since the screenshot. Observe a new screenshot.");
+    throw new Error(
+      "The page changed under the point since the screenshot. Observe a new screenshot.",
+    );
 }
