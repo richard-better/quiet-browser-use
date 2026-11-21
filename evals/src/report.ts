@@ -184,6 +184,49 @@ export function paired(results: readonly TaskResult[], arm: string, against: str
   };
 }
 
+/**
+ * A task on which two arms differ: each side's runs that count, by name and outcome, so their
+ * traces can be read side by side. A full-batch difference is too noisy to act on alone; the
+ * flips say which tasks moved it and where to look for why.
+ */
+export type Flip = {
+  scenario: string;
+  /** The arm's success rate on the task less the other's. */
+  difference: number;
+  arm: { arm: string; runs: { run: string; success: boolean }[] };
+  against: { arm: string; runs: { run: string; success: boolean }[] };
+};
+
+/** The tasks on which `arm` and `against` differ, the largest differences first. */
+export function flips(
+  records: readonly RunRecord[],
+  arm: string,
+  against: string,
+  scenarios: readonly string[],
+): Flip[] {
+  const side = (name: string, scenario: string) => ({
+    arm: name,
+    runs: records
+      .filter((record) => record.arm === name && record.scenario === scenario && counted(record))
+      .map((record) => ({ run: record.run, success: record.grade.acceptable }))
+      .toSorted((a, b) => a.run.localeCompare(b.run)),
+  });
+  const rate = (runs: { success: boolean }[]) =>
+    runs.filter((run) => run.success).length / runs.length;
+  return scenarios
+    .map((scenario) => ({ scenario, arm: side(arm, scenario), against: side(against, scenario) }))
+    .filter((task) => task.arm.runs.length && task.against.runs.length)
+    .map((task) => ({ ...task, difference: rate(task.arm.runs) - rate(task.against.runs) }))
+    .filter((task) => task.difference !== 0)
+    .toSorted((a, b) => Math.abs(b.difference) - Math.abs(a.difference));
+}
+
+function flipLine(flip: Flip) {
+  const runs = (side: Flip["arm"]) =>
+    `${side.arm} ${side.runs.filter((run) => run.success).length}/${side.runs.length} (${side.runs.map((run) => `\`${run.run}\` ${run.success ? "pass" : "fail"}`).join(", ")})`;
+  return `- ${flip.scenario}, ${points(flip.difference)}: ${runs(flip.arm)}; ${runs(flip.against)}.`;
+}
+
 /** Quiet against every other arm, or the first arm against the rest when Quiet did not run. */
 function pairedAll(results: readonly TaskResult[], arms: readonly string[]) {
   const primary = arms.includes("quiet") ? "quiet" : arms[0];
@@ -332,6 +375,7 @@ export function reportMarkdown(
     arms: readonly string[];
     tasks: readonly TaskResult[];
     paired: readonly Paired[];
+    flips?: readonly Flip[][];
     baseline?: { arms: readonly BaselineArm[]; measuredAt: string };
   },
 ) {
@@ -403,6 +447,16 @@ export function reportMarkdown(
           ...context.paired.map(pairedLine),
         ]
       : []),
+    ...(context.flips?.some((list) => list.length)
+      ? [
+          "",
+          "## Flips",
+          "",
+          "The tasks on which the paired arms differ, largest first, with each run that counts: the traces to read for why.",
+          "",
+          ...context.flips.flatMap((list) => list.map(flipLine)),
+        ]
+      : []),
     "",
     ...NOTES[suite],
     "",
@@ -448,6 +502,14 @@ export function batchReport(records: RunRecord[], source: ReportSource) {
     source.scenarios.filter((scenario) => !comparison.excluded.includes(scenario)),
   );
   const pairs = pairedAll(tasks, arms);
+  const flipped = pairs.map((pair) =>
+    flips(
+      everyRecord,
+      pair.arm,
+      pair.against,
+      tasks.map((task) => task.scenario),
+    ),
+  );
   const notRun = source.planned - records.length;
   const judgeUsd = records.reduce((total, record) => total + (record.judge?.usd ?? 0), 0);
   const judgeCalls = records.reduce((total, record) => total + (record.judge?.calls ?? 0), 0);
@@ -467,6 +529,7 @@ export function batchReport(records: RunRecord[], source: ReportSource) {
     arms,
     tasks,
     paired: pairs,
+    flips: flipped,
     ...(source.baseline
       ? { baseline: { arms: source.baseline.arms, measuredAt: source.baseline.measuredAt } }
       : {}),
@@ -489,6 +552,7 @@ export function batchReport(records: RunRecord[], source: ReportSource) {
     comparison,
     byTask: tasks,
     paired: pairs,
+    flips: flipped.flat(),
     ...(source.baseline ? { baseline: { arms: source.baseline.arms } } : {}),
     notRun,
     stoppedBecause: stopped ?? null,

@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { loadBaseline, manifestSchema, measurementOf, readBatch } from "./batches";
 import { revisionGrading } from "./grading";
 import type { RunRecord } from "./record";
-import { batchReport, byTask, paired } from "./report";
+import { batchReport, byTask, flips, paired } from "./report";
 import { controls, failedAndPassed, parseTasksFrom } from "./tasks";
 
 const directory = await mkdtemp(join(tmpdir(), "bench-batches-test-"));
@@ -278,4 +278,52 @@ test("--tasks-from picks the tasks an arm failed and, as controls, a few it pass
   expect(controls(passed, 3)).toEqual(controls(passed.toReversed(), 3));
   expect(controls(passed, 3)).toHaveLength(3);
   expect(controls(passed, 10)).toHaveLength(6);
+});
+
+test("a candidate against its base lists the tasks that flipped, largest first, with their runs", () => {
+  const outcomes: [string, string, ("success" | "failure")[]][] = [
+    ["quiet-agent", "t1", ["success", "success"]],
+    ["quiet-agent-base", "t1", ["failure", "failure"]],
+    ["quiet-agent", "t2", ["success"]],
+    ["quiet-agent-base", "t2", ["success"]],
+    ["quiet-agent", "t3", ["failure"]],
+    ["quiet-agent-base", "t3", ["success"]],
+    ["quiet-agent", "t4", ["success", "failure"]],
+    ["quiet-agent-base", "t4", ["success", "success"]],
+  ];
+  const records = outcomes.flatMap(([arm, task, results]) =>
+    results.map((outcome, index) => run(arm, task, index + 1, outcome)),
+  );
+  const listed = flips(records, "quiet-agent", "quiet-agent-base", TASKS);
+  expect(listed.map((flip) => [flip.scenario, flip.difference])).toEqual([
+    ["t1", 1],
+    ["t3", -1],
+    ["t4", -0.5],
+  ]);
+  expect(listed[2]!.arm.runs).toEqual([
+    { run: "t4-quiet-agent-r1", success: true },
+    { run: "t4-quiet-agent-r2", success: false },
+  ]);
+  const { markdown, json } = batchReport(records, {
+    suite: "online-mind2web",
+    model: "glm-5.3-flash",
+    effort: "high",
+    fake: false,
+    maxSteps: 40,
+    split: "development",
+    arms: ["quiet-agent", "quiet-agent-base"],
+    scenarios: TASKS,
+    planned: records.length,
+    stopped: [],
+    spentUsd: 1,
+    capUsd: 5,
+    batches: ["new"],
+    date: "2026-11-21",
+  });
+  expect(markdown).toContain("## Flips");
+  expect(markdown).toContain(
+    "- t1, +100 points: quiet-agent 2/2 (`t1-quiet-agent-r1` pass, `t1-quiet-agent-r2` pass); quiet-agent-base 0/2 (`t1-quiet-agent-base-r1` fail, `t1-quiet-agent-base-r2` fail).",
+  );
+  expect(markdown).not.toContain("- t2,");
+  expect(json.flips).toHaveLength(3);
 });
