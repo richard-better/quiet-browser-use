@@ -176,8 +176,8 @@ test("an animation elsewhere leaves a screenshot good for a click; a change unde
       }, color);
     await paint("green");
     const screenshot = async () =>
-      (await s.capability.execute("browser_observe", { tab: s.tab, screenshot: true }))
-        .observation!.screenshot!.id;
+      (await s.capability.execute("browser_observe", { tab: s.tab, screenshot: true })).observation!
+        .screenshot!.id;
     const click = async (id: string) =>
       s.capability.execute("browser_act", {
         tab: s.tab,
@@ -189,6 +189,17 @@ test("an animation elsewhere leaves a screenshot good for a click; a change unde
     const clicked = await click(seen);
     assert.equal(clicked.status, "succeeded", clicked.message);
     assert.equal(await s.page.locator("output").textContent(), "Selected");
+
+    // A small control drawn near the point, as a confirmation button could be, is a change.
+    const small = await screenshot();
+    await s.page.locator("canvas").evaluate((node) => {
+      const context = (node as HTMLCanvasElement).getContext("2d")!;
+      context.fillStyle = "white";
+      context.fillRect(50, 50, 6, 6);
+    });
+    const refused = await click(small);
+    assert.equal(refused.status, "failed");
+    assert.match(refused.message!, /changed under the point/);
 
     const before = await screenshot();
     await paint("purple");

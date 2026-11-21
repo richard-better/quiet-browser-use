@@ -29,11 +29,14 @@ async function viewOf(page: Page): Promise<View | undefined> {
 export const POINT_RADIUS = 24;
 
 /**
- * Mean difference per channel, out of 255, above which a point's square counts as changed. Two
- * encodings of the same pixels are the same bytes; a block next to a change differs by a few
- * levels, while a different control under the point differs by tens.
+ * A pixel of a point's square counts as changed when one of its channels differs by more than
+ * this, out of 255: two encodings of the same pixels are the same bytes, and a JPEG block next to
+ * a change differs by a few levels, while anything drawn there differs by tens.
  */
-const CHANGED = 6;
+const PIXEL_CHANGED = 32;
+
+/** Changed pixels a square may hold and still count as unchanged: JPEG ringing, not a control. */
+const CHANGED_PIXELS = 4;
 
 /**
  * Chrome's JPEG quality for screenshots. A model reads a 1280x720 page as well from a JPEG at 70
@@ -111,7 +114,14 @@ async function pointsChanged(
   after: string,
   points: readonly { x: number; y: number }[],
 ) {
-  const input = { before, after, points, radius: POINT_RADIUS, changed: CHANGED };
+  const input = {
+    before,
+    after,
+    points,
+    radius: POINT_RADIUS,
+    pixel: PIXEL_CHANGED,
+    pixels: CHANGED_PIXELS,
+  };
   // Sent as source: esbuild's keepNames, which tsx uses, wraps named functions in `__name`,
   // which the page does not define.
   const program = `(() => { const __name = (f) => f; return (${squaresDiffer})(${JSON.stringify(input)}); })()`;
@@ -128,7 +138,8 @@ async function squaresDiffer(input: {
   after: string;
   points: readonly { x: number; y: number }[];
   radius: number;
-  changed: number;
+  pixel: number;
+  pixels: number;
 }) {
   const decode = (data: string) =>
     createImageBitmap(
@@ -151,13 +162,15 @@ async function squaresDiffer(input: {
     if (width < 1 || height < 1) return true;
     const a = square(first, x, y, width, height);
     const b = square(second, x, y, width, height);
-    let total = 0;
+    let changed = 0;
     for (let index = 0; index < a.length; index += 4)
-      total +=
-        Math.abs(a[index]! - b[index]!) +
-        Math.abs(a[index + 1]! - b[index + 1]!) +
-        Math.abs(a[index + 2]! - b[index + 2]!);
-    return total / ((a.length / 4) * 3) > input.changed;
+      if (
+        Math.abs(a[index]! - b[index]!) > input.pixel ||
+        Math.abs(a[index + 1]! - b[index + 1]!) > input.pixel ||
+        Math.abs(a[index + 2]! - b[index + 2]!) > input.pixel
+      )
+        changed++;
+    return changed > input.pixels;
   });
 }
 
