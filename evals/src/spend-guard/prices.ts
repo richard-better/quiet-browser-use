@@ -61,8 +61,9 @@ const MODEL_PRICES = {
     outputUsdPerMillion: 0.5,
     cachedInputUsdPerMillion: 0.03,
     maxOutputTokens: 131_072,
-    source: "Pi 1.3.0 model registry (opencode, opencode-go), read 2026-10-19",
-    uncertain: true,
+    // OpenCode Go bills a monthly allowance at these list rates; a reply's usage.opencode.list_cost
+    // matched them to the token on 2026-11-21.
+    source: "OpenCode Go /zen/go/v1/models, read 2026-11-21",
   },
   "deepseek-v4.1-flash": {
     provider: "opencode",

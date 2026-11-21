@@ -4,8 +4,9 @@
  * Without a cap it prints the planned runs and their estimated cost and exits. With one it runs
  * them, interleaved, every arm's model traffic through the metering proxy, and writes the batch
  * (traces, ledger, results, report) under `.quiet/evaluations/benchmark/<timestamp>/`.
- * `--upstream=fake` serves the model from the scripted fake Codex backend instead: no credential,
- * no paid call, the same proxy, cap and grading.
+ * The agents' model is GLM-5.3-Flash on OpenCode Go by default, over Chat Completions; an OpenAI
+ * model runs on the Codex backend, as WebJudge does. `--upstream=fake` serves both from the
+ * scripted fake backend instead: no credential, no paid call, the same proxy, cap and grading.
  *
  * `--suite=track-a` (the default) runs Track A's synthetic families. `--suite=online-mind2web`
  * runs the selected Online-Mind2Web tasks on their live sites (`online-mind2web/`): the harness
@@ -30,6 +31,8 @@ import { browserUseArm, browserUsePiArm } from "./arms/competitors";
 import { quietArm } from "./arms/quiet";
 import { quietAgentArm } from "./arms/quiet-agent";
 import { CODEX_BASE_URL, type CodexCredential } from "./codex/protocol";
+import { CHAT_EFFORTS, dialectOf, OPENCODE_GO_BASE_URL, RESPONSES_EFFORTS } from "./chat/protocol";
+import { readOpenCodeKey } from "./opencode-key";
 import { scriptedBrowserAgent } from "./fake-codex/policy";
 import { startFakeCodex } from "./fake-codex/server";
 import { loadBaseline, taskSourceOf, type Measurement } from "./batches";
@@ -72,7 +75,14 @@ const list = <T extends string>(values: readonly T[]) =>
     )
     .pipe(z.array(z.enum(values)).min(1))
     .transform((items) => [...new Set(items)]);
-const efforts = z.enum(["low", "medium", "high", "xhigh"]);
+/** The agents' model unless `--model` names another. */
+const DEFAULT_MODEL = "glm-5.3-flash";
+/** A model's effort unless `--effort` names another: GLM has no `medium`. */
+const defaultEffort = (model: string) => (dialectOf(model) === "chat" ? "high" : "medium");
+/** The arms a Chat Completions model can run: the competitors speak only Responses so far. */
+const CHAT_ARMS: readonly ArmName[] = ["quiet-agent", "quiet"];
+const effortsOf = (model: string) =>
+  z.enum(dialectOf(model) === "chat" ? CHAT_EFFORTS : RESPONSES_EFFORTS);
 
 const { values } = parseArgs({
   options: {
@@ -82,14 +92,14 @@ const { values } = parseArgs({
     "tasks-from": { type: "string", multiple: true },
     controls: { type: "string" },
     baseline: { type: "string", multiple: true },
-    arms: { type: "string", default: DEFAULT_ARMS.join(",") },
+    arms: { type: "string" },
     reps: { type: "string", default: "10" },
     split: { type: "string", default: "development" },
-    model: { type: "string", default: "gpt-6.1-sol" },
-    effort: { type: "string", default: "medium" },
+    model: { type: "string", default: DEFAULT_MODEL },
+    effort: { type: "string" },
     "max-steps": { type: "string" },
     headed: { type: "boolean", default: false },
-    upstream: { type: "string", default: "codex" },
+    upstream: { type: "string", default: "live" },
     dataset: { type: "string", default: DEFAULT_DATASET_PATH },
     selection: { type: "string", default: SELECTION_PATH },
     "judge-model": { type: "string", default: "gpt-6-luna" },
@@ -155,7 +165,7 @@ const options = z
     reps: z.coerce.number().int().min(1).max(100),
     split: z.enum(["development", "held-out"]),
     model: z.string().min(1),
-    effort: efforts,
+    effort: effortsOf(values.model!),
     "max-steps": z.coerce
       .number()
       .int()
@@ -163,13 +173,29 @@ const options = z
       .max(100)
       .default(suite === "track-a" ? 25 : ONLINE_MAX_STEPS),
     headed: z.boolean(),
-    upstream: z.enum(["codex", "fake"]),
+    upstream: z.enum(["live", "fake"]),
     "judge-model": z.string().min(1),
-    "judge-effort": efforts,
+    "judge-effort": effortsOf(values["judge-model"]!),
     concurrency: z.coerce.number().int().min(1).max(16),
     "max-load": z.coerce.number().positive(),
   })
-  .parse({ ...values, scenarios: requestedTasks });
+  .parse({
+    ...values,
+    scenarios: requestedTasks,
+    arms: values.arms ?? (dialectOf(values.model!) === "chat" ? CHAT_ARMS : DEFAULT_ARMS).join(","),
+    effort: values.effort ?? defaultEffort(values.model!),
+  });
+/** How the agents' model is reached: Chat Completions on OpenCode Go, or Responses on Codex. */
+const dialect = dialectOf(options.model);
+if (dialect === "chat") {
+  const unsupported = options.arms.filter((arm) => !CHAT_ARMS.includes(arm));
+  if (unsupported.length)
+    throw new Error(
+      `${unsupported.join(", ")} speak only the Responses API so far; ${options.model} is served over Chat Completions. Run --arms=${CHAT_ARMS.join(",")}.`,
+    );
+}
+/** The live backend the agents' model is on, as the manifest and a baseline name it. */
+const agentUpstream = dialect === "chat" ? OPENCODE_GO_BASE_URL : CODEX_BASE_URL;
 const concurrency = options.concurrency;
 const maxLoad = options["max-load"];
 const judgeModel = options["judge-model"];
@@ -216,7 +242,7 @@ const judge =
 /** What this batch measures: a baseline must have measured the same (`batches.ts`). */
 const measurement: Measurement = {
   suite,
-  upstream: options.upstream === "fake" ? "fake" : CODEX_BASE_URL,
+  upstream: options.upstream === "fake" ? "fake" : agentUpstream,
   model: options.model,
   reasoningEffort: options.effort,
   maxSteps,
@@ -261,7 +287,7 @@ console.error(
           `Compared against a baseline of ${baseline.arms.map((arm) => `${arm.arm} (${arm.runs} runs from ${arm.batches.length} ${arm.batches.length === 1 ? "batch" : "batches"})`).join(" and ")} on these tasks.`,
         ]
       : []),
-    `Each run: ${options.model} at ${options.effort} effort, at most ${maxSteps} model requests and ${maxSeconds} s; model via ${options.upstream === "fake" ? "the fake Codex backend (no paid calls)" : "the Codex backend"}.`,
+    `Each run: ${options.model} at ${options.effort} effort, at most ${maxSteps} model requests and ${maxSeconds} s; model via ${options.upstream === "fake" ? "the fake backend (no paid calls)" : dialect === "chat" ? "OpenCode Go" : "the Codex backend"}.`,
     ...(suite === "online-mind2web"
       ? [
           `Each run is graded by ${JUDGE_DESCRIPTION} on ${judgeModel} at ${options["judge-effort"]} effort, through the same proxy and cap; its calls are counted apart from the arms'.`,
@@ -284,7 +310,7 @@ if (suite === "online-mind2web")
   );
 let spendSummary = () => "No model calls were made.";
 const paidRun = startPaidRun({
-  name: `Browser benchmark (${runs.length} runs${options.upstream === "fake" ? ", fake Codex backend" : ""})`,
+  name: `Browser benchmark (${runs.length} runs${options.upstream === "fake" ? ", fake backend" : ""})`,
   plan,
   // The proxy meters every arm's calls, including those of processes this one starts.
   managed: {
@@ -321,7 +347,18 @@ const fake =
   options.upstream === "fake"
     ? await startFakeCodex({ credential: fakeCredential, policy: scriptedBrowserAgent })
     : undefined;
-const credential = fake ? fakeCredential : await ownerCredential();
+/** The Codex sign-in, needed only when an agent or the judge runs on an OpenAI model. */
+const needsCodex =
+  dialect === "responses" || (judge !== undefined && dialectOf(judgeModel) === "responses");
+const credential = fake ? fakeCredential : needsCodex ? await ownerCredential() : undefined;
+/** The OpenCode Go key, needed only when an agent or the judge runs on an OpenCode model. */
+const needsOpenCode =
+  dialect === "chat" || (judge !== undefined && dialectOf(judgeModel) === "chat");
+const chatUpstream = fake
+  ? { upstream: fake.chatUrl, key: fakeCredential.access }
+  : needsOpenCode
+    ? { upstream: OPENCODE_GO_BASE_URL, key: await readOpenCodeKey(join(ROOT, ".env")) }
+    : undefined;
 
 const batch = join(
   ROOT,
@@ -347,7 +384,8 @@ for (const name of ["SIGTERM", "SIGINT"] as const)
 
 const proxy = await startProxy({
   upstream: fake?.url ?? CODEX_BASE_URL,
-  credential,
+  ...(credential ? { credential } : {}),
+  ...(chatUpstream ? { chat: chatUpstream } : {}),
   model: options.model,
   meter,
   ledgerPath: join(batch, "ledger.jsonl"),
@@ -371,9 +409,18 @@ await writeFile(
       startedAt,
       revision: git("rev-parse", "HEAD"),
       // The ledger is the harness's own output: a row an earlier batch wrote changes nothing measured.
-      dirty: Boolean(git("status", "--porcelain", "--", ".", ":!evals/ledger.md")),
+      dirty: Boolean(
+        git(
+          "status",
+          "--porcelain",
+          "--",
+          ".",
+          ":!evals/ledger.md",
+          ":!evals/ledger-opencode-go.md",
+        ),
+      ),
       suite,
-      upstream: fake ? "fake" : CODEX_BASE_URL,
+      upstream: fake ? "fake" : agentUpstream,
       model: options.model,
       reasoningEffort: options.effort,
       maxSteps,
@@ -662,9 +709,20 @@ await writeFile(join(batch, "report.json"), JSON.stringify(report, null, 2) + "\
 await writeFile(join(batch, "report.md"), markdown, { mode: 0o600 });
 console.log(markdown);
 
-/** The project's spend ledger: `evals/ledger.md` for the Codex backend, only `--ledger` otherwise. */
-const ledgerPath = values.ledger ?? (fake ? undefined : join(ROOT, "evals/ledger.md"));
-if (ledgerPath) await recordSpend(ledgerPath, meter.spent);
+/**
+ * The project's spend ledgers, one per budget: `evals/ledger.md` for the Codex backend and
+ * `evals/ledger-opencode-go.md` for OpenCode Go. A fake batch writes none; `--ledger` puts the
+ * whole batch's spend in one file instead.
+ */
+if (values.ledger) await recordSpend(values.ledger, meter.spent);
+else if (!fake)
+  for (const [provider, file] of [
+    ["openai", "evals/ledger.md"],
+    ["opencode", "evals/ledger-opencode-go.md"],
+  ] as const) {
+    const spent = meter.spentOn(provider);
+    if (spent > 0) await recordSpend(join(ROOT, file), spent);
+  }
 paidRun.close();
 process.exit(
   stopSignal
@@ -780,7 +838,7 @@ async function prepare(scenario: string, repetition: number): Promise<Prepared> 
   };
 }
 
-/** Appends this batch to the ledger (`evals/ledger.md`), the project's running total against its budget. */
+/** Appends this batch to a ledger (`evals/ledger.md`, `evals/ledger-opencode-go.md`), the project's running total against its budget. */
 async function recordSpend(path: string, spent: number) {
   const text = await readFile(path, "utf8");
   const totals = [...text.matchAll(/^\|[^|]+\|[^|]+\|[^|]+\|[^|]+\|\s*\$([\d.]+)\s*\|$/gm)];

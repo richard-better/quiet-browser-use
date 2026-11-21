@@ -1,17 +1,18 @@
 # Browser benchmark
 
 Runs the same browser tasks through Quiet's browser and through competing browser agents, on
-the same model, and grades every run the same way. The design is in
+the same model, and grades every run the same way. The agents' model is GLM-5.3-Flash on OpenCode
+Go; WebJudge stays on gpt-6-luna on the Codex backend, so its grades mean what they meant before. The design is in
 [`.plans/2026-11-15-benchmark/`](../.plans/2026-11-15-benchmark/README.md).
 
 ## Run it
 
 ```sh
 mise run bench:setup        # once: installs the competitors exactly as pinned
-mise run bench:test         # the harness against a fake Codex backend; no paid calls
+mise run bench:test         # the harness against the fake backend; no paid calls
 
 # Prints the planned runs and the estimated cost, and exits. Free.
-mise run bench -- --scenarios=invoice-table,shadow-form --arms=quiet,browser-use,browser-use-pi --reps=10
+mise run bench -- --scenarios=invoice-table,shadow-form --reps=10
 
 # Runs them. Paid: ask the owner first and use the cap they approve.
 mise run bench -- --reps=10 --max-spend-usd=<approved cap>
@@ -21,32 +22,37 @@ HF_TOKEN=... mise run bench:fetch-online-mind2web   # once: the gated task file,
 mise run bench -- --suite=online-mind2web --reps=10  # prints the plan and estimate, judge included
 ```
 
-| Option            | Default                            | Meaning                                                         |
-| ----------------- | ---------------------------------- | --------------------------------------------------------------- |
-| `--suite`         | `track-a`                          | `online-mind2web` runs the external suite (below).              |
-| `--tasks`         | the whole suite                    | Track-A families, or Online-Mind2Web task ids (`--scenarios`).  |
-| `--tasks-from`    | none                               | `<batch>:failed:<arm>`: the tasks an arm failed there (below).  |
-| `--controls`      | `3`                                | With `--tasks-from`: tasks the arm passed there, run as checks. |
-| `--baseline`      | none                               | Batches whose other arms this batch is compared against.        |
-| `--arms`          | `quiet,browser-use,browser-use-pi` | Agents to compare.                                              |
-| `--reps`          | `10`                               | Repetitions per scenario and arm; compare at 10 or more.        |
-| `--split`         | `development`                      | `held-out` runs variant 4 only, for a round's final comparison. |
-| `--model`         | `gpt-6.1-sol`                      | The one model every arm must ask for; the proxy refuses others. |
-| `--effort`        | `medium`                           | Reasoning effort, set in each arm's own configuration.          |
-| `--max-steps`     | `25`; `40` for Online-Mind2Web     | Model requests per run, in each arm's own step limit.           |
-| `--headed`        | off                                | Show the browsers.                                              |
-| `--upstream`      | `codex`                            | `fake` serves the model from the scripted fake backend instead. |
-| `--max-spend-usd` | none                               | Without it the run prints its estimate and exits.               |
-| `--ledger`        | `evals/ledger.md` (Codex only)     | The spend ledger the batch appends its row to.                  |
-| `--part`          | the whole schedule                 | `k/n` runs the k-th of n parts (below).                         |
-| `--concurrency`   | `1`                                | Runs going on at once, started in the schedule's order (below). |
-| `--max-load`      | `30`                               | Each run waits to start while the 1-minute load is above this.  |
-| `--judge-model`   | `gpt-6-luna`                       | Online-Mind2Web: WebJudge's model, upstream's recommendation.   |
-| `--judge-effort`  | `medium`                           | Online-Mind2Web: WebJudge's reasoning effort.                   |
-| `--dataset`       | `.quiet/evaluations/datasets/...`  | Online-Mind2Web: the local copy of `Online_Mind2Web.json`.      |
-| `--selection`     | `evals/online-mind2web/...`        | Online-Mind2Web: the task selection to run.                     |
+| Option            | Default                           | Meaning                                                         |
+| ----------------- | --------------------------------- | --------------------------------------------------------------- |
+| `--suite`         | `track-a`                         | `online-mind2web` runs the external suite (below).              |
+| `--tasks`         | the whole suite                   | Track-A families, or Online-Mind2Web task ids (`--scenarios`).  |
+| `--tasks-from`    | none                              | `<batch>:failed:<arm>`: the tasks an arm failed there (below).  |
+| `--controls`      | `3`                               | With `--tasks-from`: tasks the arm passed there, run as checks. |
+| `--baseline`      | none                              | Batches whose other arms this batch is compared against.        |
+| `--arms`          | `quiet-agent,quiet` on GLM        | Agents to compare; on an OpenAI model, the three original arms. |
+| `--reps`          | `10`                              | Repetitions per scenario and arm; compare at 10 or more.        |
+| `--split`         | `development`                     | `held-out` runs variant 4 only, for a round's final comparison. |
+| `--model`         | `glm-5.3-flash`                   | The one model every arm must ask for; the proxy refuses others. |
+| `--effort`        | `high`; `medium` on OpenAI models | Reasoning effort: GLM takes `low`, `high`, `max`.               |
+| `--max-steps`     | `25`; `40` for Online-Mind2Web    | Model requests per run, in each arm's own step limit.           |
+| `--headed`        | off                               | Show the browsers.                                              |
+| `--upstream`      | `live`                            | `fake` serves the model from the scripted fake backend instead. |
+| `--max-spend-usd` | none                              | Without it the run prints its estimate and exits.               |
+| `--ledger`        | one per budget (below)            | One spend ledger for the whole batch's row instead.             |
+| `--part`          | the whole schedule                | `k/n` runs the k-th of n parts (below).                         |
+| `--concurrency`   | `1`                               | Runs going on at once, started in the schedule's order (below). |
+| `--max-load`      | `30`                              | Each run waits to start while the 1-minute load is above this.  |
+| `--judge-model`   | `gpt-6-luna`                      | Online-Mind2Web: WebJudge's model, upstream's recommendation.   |
+| `--judge-effort`  | `medium`                          | Online-Mind2Web: WebJudge's reasoning effort.                   |
+| `--dataset`       | `.quiet/evaluations/datasets/...` | Online-Mind2Web: the local copy of `Online_Mind2Web.json`.      |
+| `--selection`     | `evals/online-mind2web/...`       | Online-Mind2Web: the task selection to run.                     |
 
-The model calls use the owner's Codex sign-in, the `codex-oauth` JSON (`access`, `accountId`,
+The agents' calls use the owner's OpenCode Go key: `OPENCODE_GO_KEY` when set, otherwise that
+one variable from the checkout's gitignored `.env` (`src/opencode-key.ts`); the runner reads
+nothing else from that file. The proxy sends it upstream with one `x-opencode-session` per run,
+which OpenCode requires, and never hands it to an arm.
+
+The judge's calls, and an agent's on an OpenAI model, use the owner's Codex sign-in, the `codex-oauth` JSON (`access`, `accountId`,
 `expires`). A run takes it from `CODEX_OAUTH` when that is set. Otherwise it reads it from the
 owner's Quiet installation without depending on Quiet's vault here (`src/owner-codex.ts`): it
 runs a small reader inside a Quiet checkout (`QUIET_CHECKOUT`, by default
@@ -70,8 +76,9 @@ Each invocation writes a batch under `.quiet/evaluations/benchmark/<timestamp>/`
   bootstrap interval (`src/bootstrap.ts`), right answers, median time, median cost,
   median model calls, and failures by cause.
 
-A run against the real backend also appends its spend to [`ledger.md`](ledger.md), the running
-total against the project's $500 budget.
+A run against a real backend also appends its spend to the ledger of each budget it spent from:
+[`ledger-opencode-go.md`](ledger-opencode-go.md) for OpenCode Go's $500 allowance, and
+[`ledger.md`](ledger.md) for the Codex backend's $500 budget.
 
 SIGTERM or SIGINT stops a batch without losing it: every run in progress is stopped at once
 (Quiet's loop is aborted, a competitor's process group is stopped by PID) and left out, with its
@@ -220,12 +227,15 @@ by family".
 
 ## Spend
 
-One local proxy (`src/proxy/proxy.ts`) carries every arm's model traffic to the Codex backend.
-Each run gets its own token, so arms never see the owner's access token and every call in the
-ledger has an owner. The proxy serves the Responses API as api.openai.com does
+One local proxy (`src/proxy/proxy.ts`) carries every arm's model traffic to its backend. Each
+run gets its own token, so arms never see the owner's credentials and every call in the ledger
+has an owner. The proxy serves Chat Completions (`POST /v1/chat/completions`, passed through to
+OpenCode Go, `src/chat/protocol.ts`), the Responses API as api.openai.com does
 (`POST /v1/responses`, streamed or not, rewritten for Codex) and the Codex backend's own route
 (`POST /backend-api/codex/responses`, passed through), and refuses any other model and any other
-route.
+route. Which dialect a model speaks follows from its provider in `src/spend-guard/prices.ts`
+(`dialectOf`): OpenCode's models over Chat Completions, OpenAI's over Responses. The competitors
+speak only Responses so far, so the runner refuses them on GLM.
 
 The proxy holds each call at the most it can bill before sending it: its request bytes over
 three as input tokens, and gpt-6.1-sol's whole 128,000-token output allowance, about $1.30. A
@@ -344,9 +354,13 @@ another format than the capture now uses is re-encoded by Chromium the way the c
 The model's replies stay the recorded ones, so the replay measures what the loop sends on the same
 trajectory, not how the model would act on it.
 
-## The fake Codex backend
+## The fake backend
 
-`src/fake-codex/` stands in for the Codex backend in tests and in `--upstream=fake` runs. It
+`src/fake-codex/` stands in for the Codex backend and OpenCode Go in tests and in `--upstream=fake`
+runs. On the Chat Completions route it checks the key and the session header, and refuses a tool
+result that carries an image as JSON text: the AI SDK's compatible client sends one that way unless
+`supportsMultiPartToolContent` is on, and the model would then bill the base64 as text it cannot
+see. On the Codex route it
 refuses what the real backend is known to refuse (a wrong token or account id, missing
 `instructions`, `store` other than false, an unstreamed request, `max_output_tokens`,
 `temperature`, `top_p`, `previous_response_id`, stored item references, reasoning it did not

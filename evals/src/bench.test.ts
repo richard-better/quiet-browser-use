@@ -20,7 +20,16 @@ const ROOT = new URL("../../", import.meta.url).pathname;
 
 async function bench(...args: string[]) {
   const child = Bun.spawn(
-    ["bun", "--no-env-file", "evals/src/bench.ts", "--upstream=fake", "--reps=1", ...args],
+    [
+      "bun",
+      "--no-env-file",
+      "evals/src/bench.ts",
+      "--upstream=fake",
+      // The competitors speak only the Responses API, which the Codex fake serves.
+      "--model=gpt-6.1-sol",
+      "--reps=1",
+      ...args,
+    ],
     {
       cwd: ROOT,
       stdout: "pipe",
@@ -209,6 +218,66 @@ test("every arm completes every family and is graded, four runs at a time", asyn
   expect(run.stderr).toContain("Up to 4 runs at a time");
 }, 600_000);
 
+// timeout-justified: four Track-A runs, each launching Chromium.
+test("GLM-5.3-Flash runs both Quiet arms over Chat Completions on the fake backend", async () => {
+  const run = await bench(
+    "--model=glm-5.3-flash",
+    "--scenarios=invoice-table,shadow-form",
+    "--max-spend-usd=5",
+    "--concurrency=4",
+  );
+  expect(run.stderr).not.toContain("Error");
+  expect(run.code).toBe(0);
+  expect(run.stderr).toContain("glm-5.3-flash at high effort");
+  const report = z
+    .object({
+      comparison: z.object({
+        arms: z.array(z.object({ arm: z.string(), runs: z.number(), successes: z.number() })),
+      }),
+    })
+    .parse(JSON.parse(await readFile(join(run.batch!, "report.json"), "utf8")));
+  expect(report.comparison.arms).toEqual(
+    [
+      { arm: "quiet-agent", runs: 2, successes: 2 },
+      { arm: "quiet", runs: 2, successes: 2 },
+    ].map((expected) => expect.objectContaining(expected)),
+  );
+  const ledger = await lines(join(run.batch!, "ledger.jsonl"));
+  expect(new Set(ledger.map((entry) => entry.route))).toEqual(new Set(["chat"]));
+  expect(new Set(ledger.map((entry) => entry.model))).toEqual(new Set(["glm-5.3-flash"]));
+  // The agent asks at the batch's effort, and its checks at low effort.
+  expect(new Set(ledger.map((entry) => entry.effort))).toEqual(new Set(["high", "low"]));
+  for (const entry of ledger) expect(entry).toMatchObject({ outcome: "ok", usageReported: true });
+  const manifest = JSON.parse(await readFile(join(run.batch!, "manifest.json"), "utf8"));
+  expect(manifest).toMatchObject({ upstream: "fake", model: "glm-5.3-flash" });
+  const runName = (await readdir(join(run.batch!, "runs"))).find((name) =>
+    name.includes("-quiet-agent-"),
+  )!;
+  // Requests are numbered across the batch: the run's first is its lowest.
+  const model = join(run.batch!, "runs", runName, "model");
+  const first = (await readdir(model))
+    .filter((name) => name.endsWith("-request.json"))
+    .toSorted((a, b) => parseInt(a) - parseInt(b))[0]!;
+  const request = JSON.parse(await readFile(join(model, first), "utf8"));
+  expect(request).toMatchObject({ model: "glm-5.3-flash", reasoning_effort: "high" });
+  expect(Array.isArray(request.messages)).toBe(true);
+}, 120_000);
+
+test("a Chat Completions model refuses the competitors before anything runs", async () => {
+  const run = await bench("--model=glm-5.3-flash", "--arms=quiet,browser-use");
+  expect(run.code).not.toBe(0);
+  expect(run.stderr).toContain("browser-use speak only the Responses API so far");
+});
+
+test("a model's efforts are its own: GLM takes max and refuses medium", async () => {
+  const refused = await bench("--model=glm-5.3-flash", "--effort=medium");
+  expect(refused.code).not.toBe(0);
+  expect(refused.stderr).toContain("effort");
+  const planned = await bench("--model=glm-5.3-flash", "--effort=max");
+  expect(planned.code).toBe(2);
+  expect(planned.stderr).toContain("glm-5.3-flash at max effort");
+});
+
 test("a cap the first call could cross stops the batch before anything is spent", async () => {
   const run = await bench("--max-spend-usd=1");
   expect(run.code).toBe(3);
@@ -267,6 +336,8 @@ for (const signal of ["SIGTERM", "SIGINT"] as const)
         "--no-env-file",
         "evals/src/bench.ts",
         "--upstream=fake",
+        // The competitors speak only the Responses API, which the Codex fake serves.
+        "--model=gpt-6.1-sol",
         "--reps=1",
         "--scenarios=invoice-table",
         "--max-spend-usd=5",
@@ -346,6 +417,8 @@ test("SIGTERM at four runs at a time stops every run in progress and starts no o
       "--no-env-file",
       "evals/src/bench.ts",
       "--upstream=fake",
+      // The competitors speak only the Responses API, which the Codex fake serves.
+      "--model=gpt-6.1-sol",
       "--reps=1",
       "--scenarios=invoice-table,shadow-form,recipe,dialog",
       "--concurrency=4",
