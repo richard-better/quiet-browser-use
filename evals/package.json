@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@ai-sdk/openai": "4.0.107",
+    "@ai-sdk/openai-compatible": "3.0.83",
     "@quietlabs/browser": "workspace:*",
     "@quietlabs/browser-actions": "workspace:*",
     "@quietlabs/browser-contract": "workspace:*",

@@ -258,12 +258,19 @@ test("unknown tokens, other models and unknown routes are refused without a call
   const other = await ask(scope.responsesUrl, scope.token, { model: "gpt-6-luna", input: "x" });
   expect(other.status).toBe(400);
   expect(await other.text()).toContain("scope uses gpt-6.1-sol");
-  const chat = await fetch(`${scope.responsesUrl}/chat/completions`, {
+  const embeddings = await fetch(`${scope.responsesUrl}/embeddings`, {
     method: "POST",
     headers: { authorization: `Bearer ${scope.token}` },
     body: "{}",
   });
-  expect(chat.status).toBe(404);
+  expect(embeddings.status).toBe(404);
+  // A proxy started without a Chat Completions backend refuses that route.
+  const chat = await fetch(`${scope.chatUrl}/chat/completions`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${scope.token}` },
+    body: "{}",
+  });
+  expect(chat.status).toBe(503);
   expect(codex.received).toHaveLength(0);
 });
 

@@ -6,11 +6,13 @@
  * cap. Arms never see the access token: each run gets its own proxy token, so the ledger knows
  * whose call it was and an arm cannot reach the backend another way with the owner's sign-in.
  *
- * Two routes, one per dialect the arms speak:
+ * Three routes, one per dialect the arms speak:
  * - `POST /v1/responses`, the Responses API as api.openai.com serves it (Quiet's AI SDK model and
  *   browser-use's Pydantic AI model), streamed or not. The proxy rewrites it for Codex.
  * - `POST /backend-api/codex/responses`, the Codex backend's own route (pi-ai's `openai-codex`
  *   transport, which browser-use-pi uses), forwarded unchanged apart from zstd decoding.
+ * - `POST /v1/chat/completions`, Chat Completions, forwarded unchanged to OpenCode Go with the
+ *   owner's key and the run's session header (`chat/protocol.ts`).
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
@@ -29,6 +31,9 @@ import {
   type Usage,
 } from "../codex/protocol";
 import { environmentText } from "../evidence";
+import { ChatReply, chatEnvironmentText, chatRequest, SESSION_HEADER } from "../chat/protocol";
+
+type Route = "responses" | "codex" | "chat";
 
 /** Who a run is, for the ledger. */
 export type RunIdentity = { run: string; arm: string; scenario: string; repetition: number };
@@ -37,7 +42,7 @@ export type RunIdentity = { run: string; arm: string; scenario: string; repetiti
 export type LedgerEntry = RunIdentity & {
   at: string;
   sequence: number;
-  route: "responses" | "codex";
+  route: Route;
   model: string;
   effort: string | null;
   outcome: "ok" | "refused-cap" | "upstream-error" | "stream-error" | "bad-request";
@@ -93,6 +98,8 @@ export type ProxyScope = {
   responsesUrl: string;
   /** Base URL for a Codex client that appends `/codex/responses`: `<origin>/backend-api`. */
   codexBaseUrl: string;
+  /** Base URL for a Chat Completions client: `<origin>/v1`, the same as `responsesUrl`. */
+  chatUrl: string;
   close(): ScopeSummary;
 };
 
@@ -184,7 +191,10 @@ function toolCallsOf(stream: ResponseStream): string[] {
 export async function startProxy(options: {
   /** The Codex backend: `https://chatgpt.com/backend-api/codex`, or a fake one. */
   upstream: string;
-  credential: CodexCredential;
+  /** The owner's Codex sign-in; without it the Responses routes refuse every request. */
+  credential?: CodexCredential;
+  /** A Chat Completions backend and its key; without it `/v1/chat/completions` refuses. */
+  chat?: { upstream: string; key: string };
   /** The only model an arm may ask for. */
   model: string;
   meter: SpendMeter;
@@ -226,84 +236,53 @@ export async function startProxy(options: {
     summary.outputTokens += entry.outputTokens;
   };
 
-  async function handle(request: IncomingMessage, response: ServerResponse) {
-    const route =
-      request.url === "/v1/responses"
-        ? "responses"
-        : request.url === "/backend-api/codex/responses"
-          ? "codex"
-          : undefined;
-    if (request.method !== "POST" || !route) {
-      response.writeHead(404, { "content-type": "application/json" });
-      response.end(
-        errorBody(
-          "not_found",
-          `The benchmark proxy serves POST /v1/responses and POST /backend-api/codex/responses, not ${request.method} ${request.url}.`,
-        ),
-      );
-      return;
-    }
-    const token = /^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1];
-    const scope = token ? scopes.get(token) : undefined;
-    if (!scope) {
-      response.writeHead(401, { "content-type": "application/json" });
-      response.end(errorBody("invalid_api_key", "Unknown benchmark proxy token."));
-      return;
-    }
-    const started = Date.now();
-    const number = ++sequence;
-    const text = await readBody(request);
-    const requestBytes = Buffer.byteLength(text);
-    const refuse = (status: number, code: string, message: string) => {
-      ledger(scope, {
-        sequence: number,
-        route,
-        model: scope.model,
-        effort: null,
-        outcome: "bad-request",
-        status,
-        inputTokens: 0,
-        cachedInputTokens: 0,
-        outputTokens: 0,
-        usageReported: true,
-        usd: 0,
-        reservedUsd: 0,
-        milliseconds: Date.now() - started,
-        requestBytes,
-        error: message,
-      });
-      response.writeHead(status, { "content-type": "application/json" });
-      response.end(errorBody(code, message));
-    };
-    let parsed: z.infer<typeof responsesRequest>;
-    try {
-      parsed = responsesRequest.parse(JSON.parse(text));
-    } catch (error) {
-      refuse(400, "invalid_request", `Not a Responses API request body: ${String(error)}`);
-      return;
-    }
-    if (parsed.model !== scope.model) {
-      refuse(
-        400,
-        "model_not_allowed",
-        `This benchmark scope uses ${scope.model}; the request asked for ${parsed.model}.`,
-      );
-      return;
-    }
-    const clientStreams = route === "codex" || parsed.stream === true;
-    const converted = route === "codex" ? parsed : toCodexRequest(parsed);
-    // Without a prompt_cache_key the backend picks a random one per request, so a run's requests
-    // rarely reach the cache that holds their shared prefix. Every arm gets the same treatment: a
-    // request that names no key is given its run's, and one that names its own keeps it.
-    const ownKey = z.object({ prompt_cache_key: z.string() }).safeParse(converted).data;
-    const body = { ...converted, prompt_cache_key: ownKey?.prompt_cache_key ?? scope.identity.run };
-    const upstreamText = JSON.stringify(body);
-    const effort = effortOf.safeParse(body).data ?? null;
+  const ROUTES: Record<string, Route> = {
+    "/v1/responses": "responses",
+    "/backend-api/codex/responses": "codex",
+    "/v1/chat/completions": "chat",
+  };
+
+  /** One received request, once its scope is known: what both dialects' handling shares. */
+  type Call = {
+    scope: Scope;
+    route: Route;
+    number: number;
+    started: number;
+    requestBytes: number;
+    response: ServerResponse;
+  };
+
+  /** Answers `call` with an error before anything is sent upstream, and ledgers it. */
+  const refuse = (call: Call, status: number, code: string, message: string) => {
+    ledger(call.scope, {
+      sequence: call.number,
+      route: call.route,
+      model: call.scope.model,
+      effort: null,
+      outcome: "bad-request",
+      status,
+      inputTokens: 0,
+      cachedInputTokens: 0,
+      outputTokens: 0,
+      usageReported: true,
+      usd: 0,
+      reservedUsd: 0,
+      milliseconds: Date.now() - call.started,
+      requestBytes: call.requestBytes,
+      error: message,
+    });
+    call.response.writeHead(status, { "content-type": "application/json" });
+    call.response.end(errorBody(code, message));
+  };
+
+  /**
+   * Keeps the request as the run's trace, waits for the look taken before it, and holds the most
+   * it can bill against the cap. Returns how to settle it, or undefined once it has answered the
+   * arm with the cap's refusal.
+   */
+  async function admit(call: Call, effort: string | null, upstreamText: string, check: boolean) {
+    const { scope, route, number, started, requestBytes } = call;
     if (effort) scope.summary.efforts.add(effort);
-    // An agent's check of its own work quotes the agent's answer back to the model: it is not
-    // something the environment showed, and its calls are not actions on the page.
-    const check = request.headers["x-bench-purpose"] === "check";
-    if (!check) for (const text of environmentText(body)) scope.summary.environment.add(text);
     await scope.beforeForward?.(number).catch(() => {});
     const model = join(scope.traceDirectory, "model");
     mkdirSync(model, { recursive: true, mode: 0o700 });
@@ -337,16 +316,18 @@ export async function startProxy(options: {
         capReached = true;
         options.onCapReached?.(error);
       }
-      response.writeHead(402, { "content-type": "application/json" });
-      response.end(errorBody("spend_cap_reached", `${error.message} The proxy refused it unsent.`));
-      return;
+      call.response.writeHead(402, { "content-type": "application/json" });
+      call.response.end(
+        errorBody("spend_cap_reached", `${error.message} The proxy refused it unsent.`),
+      );
+      return undefined;
     }
     if (!reservation) throw new Error("The spend meter admitted nothing without an abort signal.");
-    const reservedUsd = reservation.usd;
+    const held = reservation;
 
     const abort = new AbortController();
-    response.on("close", () => {
-      if (!response.writableFinished) abort.abort(new Error("The arm closed its connection."));
+    call.response.on("close", () => {
+      if (!call.response.writableFinished) abort.abort(new Error("The arm closed its connection."));
     });
     const settle = (
       outcome: LedgerEntry["outcome"],
@@ -356,12 +337,12 @@ export async function startProxy(options: {
     ) => {
       // A reply without usage is held at its bound against the cap, which must stay
       // conservative, and reported as unmetered rather than as the arm's cost.
-      const held = {
+      const worst = {
         inputTokens: bound.inputTokens,
         cachedInputTokens: 0,
         outputTokens: outcome === "upstream-error" ? REFUSED_OUTPUT_TOKENS : bound.outputTokens,
       };
-      options.meter.settle(reservation, usage, held);
+      options.meter.settle(held, usage, worst);
       if (error) scope.summary.upstreamErrors.push(`${status}: ${error.slice(0, 500)}`);
       ledger(scope, {
         sequence: number,
@@ -373,21 +354,208 @@ export async function startProxy(options: {
         ...(usage ?? { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 }),
         usageReported: usage !== undefined,
         usd: usage ? costOf(scope.price, usage) : 0,
-        ...(usage ? {} : { unmeteredUsd: costOf(scope.price, held) }),
-        reservedUsd,
+        ...(usage ? {} : { unmeteredUsd: costOf(scope.price, worst) }),
+        reservedUsd: held.usd,
         milliseconds: Date.now() - started,
         requestBytes,
         ...(error ? { error } : {}),
       });
     };
+    const keep = (calls: string[]) => {
+      if (calls.length && !check) scope.summary.actions.push({ request: number, calls });
+    };
+    return { model, abort, settle, keep };
+  }
+
+  async function handle(request: IncomingMessage, response: ServerResponse) {
+    const route = request.method === "POST" ? ROUTES[request.url ?? ""] : undefined;
+    if (!route) {
+      response.writeHead(404, { "content-type": "application/json" });
+      response.end(
+        errorBody(
+          "not_found",
+          `The benchmark proxy serves POST ${Object.keys(ROUTES).join(", ")}, not ${request.method} ${request.url}.`,
+        ),
+      );
+      return;
+    }
+    const token = /^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1];
+    const scope = token ? scopes.get(token) : undefined;
+    if (!scope) {
+      response.writeHead(401, { "content-type": "application/json" });
+      response.end(errorBody("invalid_api_key", "Unknown benchmark proxy token."));
+      return;
+    }
+    const started = Date.now();
+    const number = ++sequence;
+    const text = await readBody(request);
+    const call: Call = {
+      scope,
+      route,
+      number,
+      started,
+      requestBytes: Buffer.byteLength(text),
+      response,
+    };
+    // An agent's check of its own work quotes the agent's answer back to the model: it is not
+    // something the environment showed, and its calls are not actions on the page.
+    const check = request.headers["x-bench-purpose"] === "check";
+    if (route === "chat") return forwardChat(call, text, check);
+    return forwardCodex(call, text, check, request);
+  }
+
+  /** A Chat Completions request, forwarded as sent with the owner's key and a session header. */
+  async function forwardChat(call: Call, text: string, check: boolean) {
+    const { scope, response } = call;
+    if (!options.chat) {
+      refuse(call, 503, "no_chat_upstream", "This benchmark has no Chat Completions backend.");
+      return;
+    }
+    let parsed: z.infer<typeof chatRequest>;
+    try {
+      parsed = chatRequest.parse(JSON.parse(text));
+    } catch (error) {
+      refuse(call, 400, "invalid_request", `Not a Chat Completions request body: ${String(error)}`);
+      return;
+    }
+    if (parsed.model !== scope.model) {
+      refuse(
+        call,
+        400,
+        "model_not_allowed",
+        `This benchmark scope uses ${scope.model}; the request asked for ${parsed.model}.`,
+      );
+      return;
+    }
+    // A streamed reply reports its usage only when asked to.
+    const body = parsed.stream
+      ? {
+          ...parsed,
+          stream_options: {
+            ...z.record(z.string(), z.json()).safeParse(parsed.stream_options).data,
+            include_usage: true,
+          },
+        }
+      : parsed;
+    const upstreamText = JSON.stringify(body);
+    if (!check) for (const text of chatEnvironmentText(parsed)) scope.summary.environment.add(text);
+    const admitted = await admit(call, parsed.reasoning_effort ?? null, upstreamText, check);
+    if (!admitted) return;
+    const { model, abort, settle, keep } = admitted;
+
+    let upstream: Response;
+    try {
+      upstream = await fetch(`${options.chat.upstream}/chat/completions`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${options.chat.key}`,
+          "content-type": "application/json",
+          // One session per conversation: a run's own requests, and its checks' apart from them.
+          [SESSION_HEADER]: `${scope.identity.run}${check ? ":checks" : ""}`,
+        },
+        body: upstreamText,
+        signal: abort.signal,
+      });
+    } catch (error) {
+      settle("stream-error", 502, undefined, String(error));
+      if (!response.headersSent) {
+        response.writeHead(502, { "content-type": "application/json" });
+        response.end(errorBody("upstream_unreachable", `The chat backend: ${String(error)}`));
+      }
+      return;
+    }
+    if (!upstream.ok || !upstream.body) {
+      const failure = await upstream.text();
+      if (upstream.status === 401 || upstream.status === 403) upstreamAuthFailed = true;
+      writeFileSync(join(model, `${call.number}-response.txt`), failure, { mode: 0o600 });
+      settle("upstream-error", upstream.status, undefined, failure.slice(0, 2_000));
+      response.writeHead(upstream.status, {
+        "content-type": upstream.headers.get("content-type") ?? "application/json",
+      });
+      response.end(failure);
+      return;
+    }
+    const reply = new ChatReply();
+    const raw: Buffer[] = [];
+    response.writeHead(200, {
+      "content-type": upstream.headers.get("content-type") ?? "application/json",
+      ...(parsed.stream ? { "cache-control": "no-cache", connection: "keep-alive" } : {}),
+    });
+    let failure: unknown;
+    try {
+      for await (const chunk of upstream.body) {
+        raw.push(Buffer.from(chunk));
+        if (parsed.stream) reply.push(chunk);
+        response.write(chunk);
+      }
+      if (parsed.stream) reply.end();
+      else reply.whole(Buffer.concat(raw).toString("utf8"));
+    } catch (error) {
+      failure = error;
+    }
+    writeFileSync(
+      join(model, `${call.number}-response.${parsed.stream ? "sse" : "json"}`),
+      Buffer.concat(raw),
+      { mode: 0o600 },
+    );
+    if (failure !== undefined) {
+      settle("stream-error", 502, reply.usage, String(failure));
+      response.destroy();
+      return;
+    }
+    keep(reply.toolCalls());
+    // OpenCode can answer 200 with an error in place of a reply.
+    const error = reply.error === undefined ? undefined : JSON.stringify(reply.error);
+    settle(reply.usage && !error ? "ok" : "stream-error", 200, reply.usage, error);
+    response.end();
+  }
+
+  /** A Responses request, rewritten for Codex, or a Codex request forwarded as sent. */
+  async function forwardCodex(call: Call, text: string, check: boolean, request: IncomingMessage) {
+    const { scope, route, response } = call;
+    const credential = options.credential;
+    if (!credential) {
+      refuse(call, 503, "no_codex_upstream", "This benchmark has no Codex sign-in.");
+      return;
+    }
+    let parsed: z.infer<typeof responsesRequest>;
+    try {
+      parsed = responsesRequest.parse(JSON.parse(text));
+    } catch (error) {
+      refuse(call, 400, "invalid_request", `Not a Responses API request body: ${String(error)}`);
+      return;
+    }
+    if (parsed.model !== scope.model) {
+      refuse(
+        call,
+        400,
+        "model_not_allowed",
+        `This benchmark scope uses ${scope.model}; the request asked for ${parsed.model}.`,
+      );
+      return;
+    }
+    const clientStreams = route === "codex" || parsed.stream === true;
+    const converted = route === "codex" ? parsed : toCodexRequest(parsed);
+    // Without a prompt_cache_key the backend picks a random one per request, so a run's requests
+    // rarely reach the cache that holds their shared prefix. Every arm gets the same treatment: a
+    // request that names no key is given its run's, and one that names its own keeps it.
+    const ownKey = z.object({ prompt_cache_key: z.string() }).safeParse(converted).data;
+    const body = { ...converted, prompt_cache_key: ownKey?.prompt_cache_key ?? scope.identity.run };
+    const upstreamText = JSON.stringify(body);
+    const effort = effortOf.safeParse(body).data ?? null;
+    if (!check) for (const text of environmentText(body)) scope.summary.environment.add(text);
+    const admitted = await admit(call, effort, upstreamText, check);
+    if (!admitted) return;
+    const { model, abort, settle, keep } = admitted;
+    const number = call.number;
 
     let upstream: Response;
     try {
       upstream = await fetch(`${options.upstream}/responses`, {
         method: "POST",
         headers: {
-          authorization: `Bearer ${options.credential.access}`,
-          "chatgpt-account-id": options.credential.accountId,
+          authorization: `Bearer ${credential.access}`,
+          "chatgpt-account-id": credential.accountId,
           originator: "quiet-benchmark",
           "OpenAI-Beta": "responses=experimental",
           accept: "text/event-stream",
@@ -455,8 +623,7 @@ export async function startProxy(options: {
       response.destroy();
       return;
     }
-    const calls = toolCallsOf(stream);
-    if (calls.length && !check) scope.summary.actions.push({ request: number, calls });
+    keep(toolCallsOf(stream));
     if (clientStreams || leftWithReply) {
       settle(stream.usage ? "ok" : "stream-error", 200, stream.usage);
       response.end();
@@ -533,6 +700,7 @@ export async function startProxy(options: {
         token,
         responsesUrl: `${origin}/v1`,
         codexBaseUrl: `${origin}/backend-api`,
+        chatUrl: `${origin}/v1`,
         close() {
           scopes.delete(token);
           return {
