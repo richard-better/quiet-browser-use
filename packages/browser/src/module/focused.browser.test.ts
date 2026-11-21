@@ -201,6 +201,19 @@ test("an animation elsewhere leaves a screenshot good for a click; a change unde
     assert.equal(refused.status, "failed");
     assert.match(refused.message!, /changed under the point/);
 
+    // So is a faint overlay across the point, which moves every pixel only a little.
+    const faint = await screenshot();
+    await s.page.evaluate(() => {
+      const veil = document.createElement("div");
+      veil.style.cssText =
+        "position:absolute;left:0;top:0;width:250px;height:100px;background:rgba(255,255,255,.08)";
+      document.body.append(veil);
+    });
+    const veiled = await click(faint);
+    assert.equal(veiled.status, "failed");
+    assert.match(veiled.message!, /changed under the point/);
+    await s.page.evaluate(() => document.body.lastElementChild!.remove());
+
     const before = await screenshot();
     await paint("purple");
     const changed = await click(before);

@@ -39,6 +39,12 @@ const PIXEL_CHANGED = 32;
 const CHANGED_PIXELS = 4;
 
 /**
+ * Mean difference per channel, out of 255, above which a square counts as changed however few of
+ * its pixels changed much: a faint overlay across the point moves every pixel a little.
+ */
+const MEAN_CHANGED = 4;
+
+/**
  * Chrome's JPEG quality for screenshots. A model reads a 1280x720 page as well from a JPEG at 70
  * as from a PNG, at about a sixth of the bytes: 90 KB against 525 KB on the Online-Mind2Web
  * pages of 2026-11-16, where browser-use and browser-use-pi send JPEGs of about 70 KB.
@@ -121,6 +127,7 @@ async function pointsChanged(
     radius: POINT_RADIUS,
     pixel: PIXEL_CHANGED,
     pixels: CHANGED_PIXELS,
+    mean: MEAN_CHANGED,
   };
   // Sent as source: esbuild's keepNames, which tsx uses, wraps named functions in `__name`,
   // which the page does not define.
@@ -140,6 +147,7 @@ async function squaresDiffer(input: {
   radius: number;
   pixel: number;
   pixels: number;
+  mean: number;
 }) {
   const decode = (data: string) =>
     createImageBitmap(
@@ -163,14 +171,15 @@ async function squaresDiffer(input: {
     const a = square(first, x, y, width, height);
     const b = square(second, x, y, width, height);
     let changed = 0;
-    for (let index = 0; index < a.length; index += 4)
-      if (
-        Math.abs(a[index]! - b[index]!) > input.pixel ||
-        Math.abs(a[index + 1]! - b[index + 1]!) > input.pixel ||
-        Math.abs(a[index + 2]! - b[index + 2]!) > input.pixel
-      )
-        changed++;
-    return changed > input.pixels;
+    let total = 0;
+    for (let index = 0; index < a.length; index += 4) {
+      const red = Math.abs(a[index]! - b[index]!);
+      const green = Math.abs(a[index + 1]! - b[index + 1]!);
+      const blue = Math.abs(a[index + 2]! - b[index + 2]!);
+      total += red + green + blue;
+      if (Math.max(red, green, blue) > input.pixel) changed++;
+    }
+    return changed > input.pixels || total / ((a.length / 4) * 3) > input.mean;
   });
 }
 
