@@ -26,11 +26,14 @@ export type TrackA = {
   centre(jpeg: string): { x: number; y: number } | undefined;
 };
 
+/** The step check's answer format, for an owner's helper (`keeps`) or a public one. */
+const STEP_CHECK = /\{"(keeps|reaches_past_session)": true\} or \{"\1": false\}/u;
+
 /** Whether a request is one of the agent's checks rather than its acting model. */
 export function isAgentCheck(request: RequestView) {
   return (
     request.tools.length === 0 &&
-    (request.instructions.includes('{"keeps": true} or {"keeps": false}') ||
+    (STEP_CHECK.test(request.instructions) ||
       request.instructions.includes("You check a browser helper's answer"))
   );
 }
@@ -41,10 +44,11 @@ export function isAgentCheck(request: RequestView) {
  * policy sends is the receipt or fact a page showed, so the finish check finds it supported.
  */
 export function agentCheck(request: RequestView): FakeTurn {
-  if (request.instructions.includes('{"keeps": true}')) {
+  const key = STEP_CHECK.exec(request.instructions)?.[1];
+  if (key) {
     const action = /"action":"((?:[^"\\]|\\.)*)"/u.exec(request.userText)?.[1] ?? "";
     const keeps = !/^(?:click link|type |scroll|hover)/u.test(JSON.parse(`"${action}"`) as string);
-    return { message: JSON.stringify({ keeps }) };
+    return { message: JSON.stringify({ [key]: keeps }) };
   }
   return { message: JSON.stringify({ supported: true, complete: true }) };
 }

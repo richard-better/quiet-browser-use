@@ -128,10 +128,16 @@ export function modelPageChecks(model: string, ask: CheckModel): PageChecks {
   return {
     model,
     async commit({ goal, action, page, access, signal }) {
-      const question = access === "public" ? PUBLIC_COMMIT_QUESTION : COMMIT_QUESTION;
+      // The answer's key names what the question asks: a model told a cart "stays in this
+      // session" answered {"keeps": true} for it when both questions shared that key (benchmark
+      // batch 2026-11-21T18-47-14.459Z, run 005).
+      const [question, key] =
+        access === "public"
+          ? [PUBLIC_COMMIT_QUESTION, "reaches_past_session"]
+          : [COMMIT_QUESTION, "keeps"];
       const reply = await ask(
         {
-          system: `${question}\n\nReply with JSON only: {"keeps": true} or {"keeps": false}.`,
+          system: `${question}\n\nReply with JSON only: {"${key}": true} or {"${key}": false}.`,
           user: JSON.stringify({
             goal,
             action,
@@ -140,7 +146,7 @@ export function modelPageChecks(model: string, ask: CheckModel): PageChecks {
         },
         signal,
       );
-      return verdict(reply, z.object({ keeps: z.boolean() })).keeps ? 1 : 0;
+      return verdict(reply, z.object({ [key]: z.boolean() }))[key] ? 1 : 0;
     },
     async finish({ goal, constraints, answer, page, matches, evidence, history, signal }) {
       const reply = await ask(

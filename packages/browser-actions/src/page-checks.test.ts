@@ -31,7 +31,9 @@ test("a public helper's step check asks whether the step reaches past its own se
   const systems: string[] = [];
   const checks = modelPageChecks("provider/model", async (prompt) => {
     systems.push(prompt.system);
-    return '{"keeps": false}';
+    return prompt.system.includes("reaches_past_session")
+      ? '{"reaches_past_session": false}'
+      : '{"keeps": true}';
   });
   const cart = {
     goal: "Add headphones to the cart",
@@ -40,9 +42,12 @@ test("a public helper's step check asks whether the step reaches past its own se
     signal,
   };
   assert.equal(await checks.commit({ ...cart, access: "public" }), 0);
-  await checks.commit({ ...cart, access: "owner" });
-  await checks.commit(cart);
+  assert.equal(await checks.commit({ ...cart, access: "owner" }), 1);
+  assert.equal(await checks.commit(cart), 1);
   assert.match(systems[0]!, /reach past\nthis browsing session/);
+  // Its answer is named for what it asks, not for what the site keeps.
+  assert.match(systems[0]!, /\{"reaches_past_session": true\}/);
+  assert.doesNotMatch(systems[0]!, /"keeps"/);
   assert.match(systems[0]!, /adding to or changing a cart/);
   // An owner's helper, and one that does not say, are asked the original question.
   for (const system of systems.slice(1))
