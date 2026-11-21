@@ -29,6 +29,7 @@ import { writeChromiumWrapper } from "./chromium";
 import { parseCodexOAuth, readOwnerCodexOAuth } from "./owner-codex";
 import { browserUseArm, browserUsePiArm } from "./arms/competitors";
 import { quietArm } from "./arms/quiet";
+import { baseAgentArm, commitOf } from "./arms/base";
 import { quietAgentArm } from "./arms/quiet-agent";
 import { CODEX_BASE_URL, type CodexCredential } from "./codex/protocol";
 import { CHAT_EFFORTS, dialectOf, OPENCODE_GO_BASE_URL, RESPONSES_EFFORTS } from "./chat/protocol";
@@ -83,6 +84,8 @@ const DEFAULT_MODEL = "glm-5.3-flash";
 const defaultEffort = (model: string) => (dialectOf(model) === "chat" ? "high" : "medium");
 /** The arms a Chat Completions model can run: the competitors speak only Responses so far. */
 const CHAT_ARMS: readonly ArmName[] = ["quiet-agent", "quiet"];
+/** The arms a Chat Completions model can run: the default ones and the base of a comparison. */
+const CHAT_CAPABLE: readonly ArmName[] = [...CHAT_ARMS, "quiet-agent-base"];
 const effortsOf = (model: string) =>
   z.enum(dialectOf(model) === "chat" ? CHAT_EFFORTS : RESPONSES_EFFORTS);
 
@@ -111,6 +114,7 @@ const { values } = parseArgs({
     concurrency: { type: "string", default: "8" },
     "judge-concurrency": { type: "string", default: "8" },
     "max-load": { type: "string", default: "30" },
+    base: { type: "string", default: "HEAD" },
     ...spendCapOption,
   },
   strict: true,
@@ -181,6 +185,7 @@ const options = z
     concurrency: z.coerce.number().int().min(1).max(16),
     "judge-concurrency": z.coerce.number().int().min(1).max(16),
     "max-load": z.coerce.number().positive(),
+    base: z.string().min(1),
   })
   .parse({
     ...values,
@@ -191,7 +196,7 @@ const options = z
 /** How the agents' model is reached: Chat Completions on OpenCode Go, or Responses on Codex. */
 const dialect = dialectOf(options.model);
 if (dialect === "chat") {
-  const unsupported = options.arms.filter((arm) => !CHAT_ARMS.includes(arm));
+  const unsupported = options.arms.filter((arm) => !CHAT_CAPABLE.includes(arm));
   if (unsupported.length)
     throw new Error(
       `${unsupported.join(", ")} speak only the Responses API so far; ${options.model} is served over Chat Completions. Run --arms=${CHAT_ARMS.join(",")}.`,
@@ -222,6 +227,7 @@ const arms: Record<ArmName, Arm> = {
   "browser-use": browserUseArm,
   "browser-use-pi": browserUsePiArm,
   "quiet-agent": quietAgentArm,
+  "quiet-agent-base": baseAgentArm(ROOT, options.base),
 };
 
 /** `--part=k/n`: this sitting runs the k-th of n parts of the schedule (`plan.ts`). */
@@ -450,6 +456,9 @@ await writeFile(
           "a wrapper in each run's own directory that adds --use-mock-keychain (chromium.ts)",
         headless: !options.headed,
       },
+      ...(options.arms.includes("quiet-agent-base")
+        ? { base: { ref: options.base, commit: commitOf(ROOT, options.base) } }
+        : {}),
       concurrency,
       maxLoad,
       capUsd: paidRun.cap,
@@ -481,6 +490,21 @@ await writeFile(
   ) + "\n",
   { mode: 0o600 },
 );
+/**
+ * A comparison against `--base` keeps the candidate's exact code: this checkout's uncommitted
+ * changes as a patch on its revision, so the batch can be rerun and its flips read against it.
+ */
+if (options.arms.includes("quiet-agent-base")) {
+  const patch = git(
+    "diff",
+    "HEAD",
+    "--",
+    ".",
+    ":!evals/ledger.md",
+    ":!evals/ledger-opencode-go.md",
+  );
+  await writeFile(join(batch, "candidate.patch"), patch ? patch + "\n" : "", { mode: 0o600 });
+}
 
 /**
  * Each Online-Mind2Web task's start page, loaded once per repetition before its first arm: the

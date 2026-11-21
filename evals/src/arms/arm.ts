@@ -1,5 +1,11 @@
 /** What every arm gets and returns, so the runner treats Quiet and its competitors alike. */
-export const ARMS = ["quiet", "browser-use", "browser-use-pi", "quiet-agent"] as const;
+export const ARMS = [
+  "quiet",
+  "browser-use",
+  "browser-use-pi",
+  "quiet-agent",
+  "quiet-agent-base",
+] as const;
 export type ArmName = (typeof ARMS)[number];
 /** The arms a batch runs unless `--arms` names others. */
 export const DEFAULT_ARMS: readonly ArmName[] = ["quiet", "browser-use", "browser-use-pi"];

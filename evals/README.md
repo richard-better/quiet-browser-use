@@ -134,6 +134,28 @@ parts), a part named twice and a run in two batches, and writes the combined `re
 part stopped by a signal, or killed before its report, adds the runs it finished, and the report
 says which parts are missing. It writes no ledger row: each part wrote its own.
 
+## A change against its base
+
+To measure a change to the agent, run it beside the revision it changes, in one batch:
+
+```sh
+mise run bench -- --suite=online-mind2web --arms=quiet-agent,quiet-agent-base --base=HEAD \
+  --reps=3 --max-spend-usd=<cap>
+```
+
+`quiet-agent` is this checkout, uncommitted changes included; `quiet-agent-base` is the agent at
+`--base` (default `HEAD`), loaded from a worktree of that commit at `.quiet/worktrees/<commit>`,
+made and installed once and kept. Both arms run the same tasks, interleaved, at the same time,
+through the same proxy and judge, so the sites' and the model's drift cancels out; a stored batch
+from another day does not compare the same way. The manifest names the base commit
+(`base`), and `candidate.patch` keeps the candidate's uncommitted changes, so the batch can be read
+against the exact code. The base must be 4f09873 or later.
+
+The report's paired line is the difference; its **Flips** list the tasks on which the arms
+differ, largest first, with every run on each side. With a few dozen tasks the interval stays wide
+(about +-20 points at 24 tasks x 3 repetitions), so read the flips' traces before believing a
+difference, and keep the change when its mechanism shows in them.
+
 ## A Quiet-only round
 
 The competitors' code never changes, so a round that changes Quiet runs only Quiet and compares it

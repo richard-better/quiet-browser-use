@@ -227,6 +227,37 @@ test("every arm completes every family and is graded, four runs at a time", asyn
   expect(run.stderr).toContain("Up to 4 runs at a time");
 }, 600_000);
 
+// timeout-justified: two Track-A runs, each launching Chromium, and a worktree's install the first time.
+test("a candidate runs beside its base revision, from a worktree, in one batch", async () => {
+  // f973385 is the first revision whose quiet-agent runs on GLM; its worktree is kept for reuse.
+  const run = await bench(
+    "--model=glm-5.3-flash",
+    "--arms=quiet-agent,quiet-agent-base",
+    "--base=f973385",
+    "--scenarios=invoice-table",
+    "--max-spend-usd=1",
+    "--concurrency=2",
+  );
+  expect(run.stderr).not.toContain("Error");
+  expect(run.code).toBe(0);
+  const manifest = JSON.parse(await readFile(join(run.batch!, "manifest.json"), "utf8"));
+  const base = "f973385627d7ae689bf7327f553ab0cc564b4d40";
+  expect(manifest.base).toEqual({ ref: "f973385", commit: base });
+  expect(manifest.arms["quiet-agent-base"]).toEndWith(
+    `from the worktree of ${base} (--base=f973385)`,
+  );
+  expect(existsSync(join(run.batch!, "candidate.patch"))).toBe(true);
+  const report = JSON.parse(await readFile(join(run.batch!, "report.json"), "utf8"));
+  expect(report.comparison.arms).toEqual(
+    ["quiet-agent", "quiet-agent-base"].map((arm) =>
+      expect.objectContaining({ arm, runs: 1, successes: 1 }),
+    ),
+  );
+  expect(report.paired).toEqual([
+    expect.objectContaining({ arm: "quiet-agent", against: "quiet-agent-base", difference: 0 }),
+  ]);
+}, 300_000);
+
 // timeout-justified: four Track-A runs, each launching Chromium.
 test("GLM-5.3-Flash runs both Quiet arms over Chat Completions on the fake backend", async () => {
   const run = await bench(
