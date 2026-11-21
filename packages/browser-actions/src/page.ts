@@ -72,6 +72,10 @@ const SEARCH_FIELD = /search|find|query|keyword|where|destination|location|keres
  * button whose label commits nothing ("Search", "Show more", "Next", "Accept cookies"). Only a
  * public helper, which holds nothing of the owner's, skips the step check on this.
  */
+/** A control whose name says what it does, and what it does is not keeping something. */
+const namedHarmless = (element: AriaElement) =>
+  element.name.trim() !== "" && (CONSENT.test(element.name) || !COMMITS.test(element.name));
+
 export function keepsNothing(action: BrowserAction, element?: AriaElement) {
   switch (action.type) {
     case "type":
@@ -86,11 +90,13 @@ export function keepsNothing(action: BrowserAction, element?: AriaElement) {
     case "check":
       return true;
     case "click":
+      return element !== undefined && (VIEW_ROLES.has(element.role) || namedHarmless(element));
+    case "click_at":
+      // The element under a point may be a container, such as a canvas's, whose name does not say
+      // what is drawn at the point; only a control's name does.
       return (
         element !== undefined &&
-        (VIEW_ROLES.has(element.role) ||
-          (element.name.trim() !== "" &&
-            (CONSENT.test(element.name) || !COMMITS.test(element.name))))
+        (VIEW_ROLES.has(element.role) || (element.role === "button" && namedHarmless(element)))
       );
     default:
       return false;
@@ -119,7 +125,7 @@ export function describeBrowserAction(
     case "press":
       return `press ${action.key}`;
     case "click_at":
-      return `click at (${action.x}, ${action.y}) on the screenshot`;
+      return `click at (${action.x}, ${action.y}) on the screenshot${target ? `, on ${target}` : ""}`;
     case "dialog":
       return `${action.accept ? "accept" : "dismiss"} the page's ${dialog?.type ?? "dialog"} ${JSON.stringify(dialog?.message ?? "")}${action.text === undefined ? "" : ` answering ${JSON.stringify(action.text)}`}`;
     case "scroll":

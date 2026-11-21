@@ -59,6 +59,21 @@ function shop() {
         return { status: "succeeded", tab: "k1", observation: observation() };
       }
       if (name === "browser_observe") {
+        // The page's "Submit order" button spans the top of the screenshot, a link below it.
+        const at = given.at as { screenshot: string; x: number; y: number } | undefined;
+        if (at) {
+          const element =
+            at.y < 50
+              ? { ref: "k1:e3", role: "button", name: "Submit order" }
+              : at.y < 100
+                ? { ref: "k1:e1", role: "link", name: "Blue kettle" }
+                : undefined;
+          return {
+            status: "succeeded",
+            tab: "k1",
+            observation: { ...observation(), elements: element ? [element] : [] },
+          };
+        }
         if (given.search)
           return {
             status: "succeeded",
@@ -428,6 +443,37 @@ test("a screenshot reaches the model as an image, and a point of it is clicked b
     tab: "k1",
     action: { type: "visual_click", screenshot: "shot-1", x: 120, y: 40 },
   });
+});
+
+test("a click at a point of the screenshot is checked by the element there", async () => {
+  const clickAt = async (point: { x: number; y: number }) => {
+    const site = shop();
+    const verdicts = checks();
+    const { model } = scripted([
+      () => ({ calls: [open] }),
+      () => ({ calls: [call("page_screenshot")] }),
+      () => ({ calls: [call("page_click_at", point)] }),
+      () => ({ calls: [report("Submitting needs the owner.", [], "needs_owner")] }),
+    ]);
+    await agent({ model, browser: site.capability, checks: verdicts.checks }).run().result;
+    return { asked: verdicts.asked.commit, acts: site.acts() };
+  };
+  // The check reads which control the point is on, not only its coordinates.
+  const button = await clickAt({ x: 120, y: 40 });
+  assert.deepEqual(button.asked, [
+    'click at (120, 40) on the screenshot, on button "Submit order"',
+  ]);
+  assert.equal(button.acts.length, 0);
+  // A link keeps nothing, so a public helper follows it unasked, as it would by its ref.
+  const link = await clickAt({ x: 120, y: 80 });
+  assert.deepEqual(link.asked, []);
+  assert.equal(
+    (link.acts.at(-1)?.input.action as { type: string } | undefined)?.type,
+    "visual_click",
+  );
+  // A point on nothing the snapshot shows, such as a canvas, is checked by its coordinates.
+  const canvas = await clickAt({ x: 120, y: 300 });
+  assert.deepEqual(canvas.asked, ["click at (120, 300) on the screenshot"]);
 });
 
 test("a run that stops without reporting is reminded once, then ends blocked", async () => {

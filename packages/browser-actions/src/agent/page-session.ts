@@ -11,7 +11,7 @@ import {
   type AriaElement,
   type BrowserCapability,
 } from "@quietlabs/browser-contract";
-import type { ActResult, BrowserAction, Screenshot, Snapshot } from "../actions";
+import type { ActResult, BrowserAction, BrowserSession, Screenshot, Snapshot } from "../actions";
 import { openCapabilitySession } from "../capability-session";
 import { describeBrowserAction, keepsNothing, mayCommit, renderActResult, squeeze } from "../page";
 import { answerValues, type FinishVerdict, type PageChecks } from "../page-checks";
@@ -304,6 +304,30 @@ export class PageSession {
     return session ? { tab: session.tab(), url: this.latest?.url } : undefined;
   }
 
+  /**
+   * The element an action works on: its ref's, or for a click at a point of the screenshot the
+   * one there, so the check of the click reads what it lands on and not only its coordinates.
+   */
+  private async targetOf(
+    session: { elementAt: BrowserSession["elementAt"] },
+    page: Snapshot,
+    action: BrowserAction,
+  ): Promise<AriaElement | undefined> {
+    const elements = () => ariaElements(page.text);
+    if ("ref" in action && action.ref)
+      return elements().find((candidate) => candidate.ref === action.ref);
+    if (action.type !== "click_at") return undefined;
+    const found = await session.elementAt(action.x, action.y).catch(() => undefined);
+    if (!found) return undefined;
+    return (
+      elements().find((candidate) => candidate.ref === found.ref) ?? {
+        ...found,
+        states: [],
+        options: [],
+      }
+    );
+  }
+
   /** Runs one action, checking first whether the site keeps it and stopping it if so. */
   async perform(stepId: string, action: BrowserAction, signal: AbortSignal): Promise<ActResult> {
     const start = this.context.start;
@@ -317,10 +341,7 @@ export class PageSession {
       );
     let pending: { finish(): void } | undefined;
     const page = this.latest;
-    const target =
-      page && "ref" in action && action.ref
-        ? ariaElements(page.text).find((candidate) => candidate.ref === action.ref)
-        : undefined;
+    const target = page ? await this.targetOf(session, page, action) : undefined;
     // Opening a page by URL, going back, or following a link opens a page, so the owner's rules
     // are checked. A link click is still a click: when the page check finds the site would keep
     // it, its one approval is the full review, which reads those rules too.

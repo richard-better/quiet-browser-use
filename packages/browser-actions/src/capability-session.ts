@@ -280,6 +280,11 @@ export async function openCapabilitySession(options: {
       screenshot = image.id;
       return image;
     },
+    async elementAt(x, y) {
+      if (!screenshot) return undefined;
+      const result = await call("browser_observe", { tab, at: { screenshot, x, y } });
+      return result.status === "succeeded" ? result.observation?.elements[0] : undefined;
+    },
     // The tab belongs to the conversation's browser; the main model may carry on in it.
     async close() {},
   };

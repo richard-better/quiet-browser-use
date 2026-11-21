@@ -99,5 +99,10 @@ export type BrowserSession = {
   find(text: string): Promise<{ text: string; url?: string }>;
   /** An image of the tab now; a later `click_at` points into the newest one. */
   screenshot(): Promise<Screenshot>;
+  /**
+   * The element a `click_at` at this point of the newest screenshot would land on, by its ref in
+   * the newest snapshot; none when nothing there has one or the screenshot is stale.
+   */
+  elementAt(x: number, y: number): Promise<{ ref: string; role: string; name: string } | undefined>;
   close(): Promise<void>;
 };
