@@ -306,7 +306,8 @@ export class PageSession {
 
   /**
    * The element an action works on: its ref's, or for a click at a point of the screenshot the
-   * one there, so the check of the click reads what it lands on and not only its coordinates.
+   * one there in the latest snapshot, so the check of the click reads what it lands on and not
+   * only its coordinates.
    */
   private async targetOf(
     session: { elementAt: BrowserSession["elementAt"] },
@@ -317,15 +318,10 @@ export class PageSession {
     if ("ref" in action && action.ref)
       return elements().find((candidate) => candidate.ref === action.ref);
     if (action.type !== "click_at") return undefined;
+    // It only names the click for the check, which every click at a point still gets: the page
+    // may change between this reading and the click.
     const found = await session.elementAt(action.x, action.y).catch(() => undefined);
-    if (!found) return undefined;
-    return (
-      elements().find((candidate) => candidate.ref === found.ref) ?? {
-        ...found,
-        states: [],
-        options: [],
-      }
-    );
+    return found && elements().find((candidate) => candidate.ref === found.ref);
   }
 
   /** Runs one action, checking first whether the site keeps it and stopping it if so. */

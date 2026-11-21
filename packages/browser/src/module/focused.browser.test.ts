@@ -166,7 +166,7 @@ test("a point of the screenshot names the element a click there lands on, and le
   // A check of the click needs to know what is there (benchmark runs 018 and 053 on the cart
   // fixture, where "click at (64, 682)" on an "Add to cart" button was refused unseen).
   const s = await setup(
-    "<style>body{margin:0}button{position:absolute;left:20px;top:20px;width:160px;height:40px}iframe{position:absolute;left:300px;top:0;width:300px;height:200px;border:4px solid #000}</style><button onclick=\"this.textContent='Added'\"><span>Add to cart</span></button><iframe srcdoc=\"<style>body{margin:0}</style><button style='margin:40px;width:120px;height:40px'>Inside</button>\"></iframe>",
+    "<style>body{margin:0}button{position:absolute;left:20px;top:20px;width:160px;height:40px}iframe{position:absolute;left:300px;top:0;width:300px;height:200px;border:4px solid #000}</style><button onclick=\"this.textContent='Added'\"><span>Add to cart</span></button><a href='/next' style='position:absolute;left:20px;top:100px;display:block;width:200px;height:40px'>Next <span onclick='event.preventDefault()' style='display:inline-block;width:60px;height:30px'>Buy</span></a><iframe srcdoc=\"<style>body{margin:0}</style><button style='margin:40px;width:120px;height:40px'>Inside</button>\"></iframe>",
   );
   try {
     await s.page.frameLocator("iframe").locator("button").waitFor();
@@ -187,6 +187,11 @@ test("a point of the screenshot names the element a click there lands on, and le
         name: "Add to cart",
       },
     ]);
+    // A control inside a link answers for itself; the point on it is not called the link.
+    assert.equal((await at(30, 120)).observation!.elements[0]?.role, "link");
+    const nested = await at(70, 115);
+    assert.equal(nested.status, "succeeded", nested.message);
+    assert.notEqual(nested.observation!.elements[0]?.role, "link");
     const inside = await at(304 + 80, 4 + 60);
     assert.equal(inside.observation!.elements[0]?.name, "Inside");
     assert.equal(

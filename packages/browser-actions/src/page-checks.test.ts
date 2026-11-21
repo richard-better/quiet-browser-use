@@ -119,13 +119,10 @@ test("filling fields, searching, following links and plain buttons keep nothing;
   assert.equal(keepsNothing({ type: "click", ref: "e1" }, element("button", "Kosárba")), false);
   assert.equal(keepsNothing({ type: "click", ref: "e1" }, element("button", "Sign in")), false);
   assert.equal(keepsNothing({ type: "click", ref: "e1" }, element("button", "")), false);
-  // A point's element is judged as a click on it, except that a container's name, such as a
-  // canvas's, does not say what is drawn at the point.
+  // A click at a point is always checked: what lies under it is read apart from the click, and
+  // the page may change in between.
   const point = { type: "click_at", x: 10, y: 10 } as const;
-  assert.equal(keepsNothing(point, element("link", "Next")), true);
-  assert.equal(keepsNothing(point, element("button", "Show more")), true);
-  assert.equal(keepsNothing(point, element("button", "Add to cart")), false);
-  assert.equal(keepsNothing(point, element("generic", "Puzzle board")), false);
+  assert.equal(keepsNothing(point, element("link", "Next")), false);
   assert.equal(keepsNothing(point), false);
   for (const [role, name] of [
     ["checkbox", "I'm not a robot"],

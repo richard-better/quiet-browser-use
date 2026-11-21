@@ -71,7 +71,9 @@ async function frameAt(frame: Frame, point: { x: number; y: number }) {
 
 /**
  * Runs in the page: the nearest element under the point the snapshot gave a ref, across shadow
- * roots, or `{ frame: true }` when the point is on a frame, whose own page answers.
+ * roots, or `{ frame: true }` when the point is on a frame, whose own page answers. None when a
+ * control the snapshot left out lies between, since the click is that control's and not the
+ * named element's: a button with no ref inside a link "Next" must not be called the link.
  */
 function shownElementAt(point: { x: number; y: number }) {
   let hit: Element | null = document.elementFromPoint(point.x, point.y);
@@ -83,6 +85,10 @@ function shownElementAt(point: { x: number; y: number }) {
   }
   if (!hit) return null;
   if (hit instanceof HTMLIFrameElement || hit instanceof HTMLFrameElement) return { frame: true };
+  const control = (element: Element) =>
+    element.matches(
+      'a[href],button,input,select,textarea,summary,label,[onclick],[onmousedown],[onpointerdown],[role],[tabindex],[contenteditable]:not([contenteditable="false"])',
+    );
   let current: Node | null = hit;
   while (current) {
     if (current instanceof Element) {
@@ -91,6 +97,7 @@ function shownElementAt(point: { x: number; y: number }) {
       const aria = (current as Element & { _ariaRef?: { role: string; name: string; ref: string } })
         ._ariaRef;
       if (aria) return { ref: aria.ref, role: aria.role, name: aria.name };
+      if (control(current)) return null;
     }
     current = current instanceof ShadowRoot ? current.host : current.parentNode;
   }

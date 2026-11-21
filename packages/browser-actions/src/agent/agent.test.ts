@@ -464,13 +464,9 @@ test("a click at a point of the screenshot is checked by the element there", asy
     'click at (120, 40) on the screenshot, on button "Submit order"',
   ]);
   assert.equal(button.acts.length, 0);
-  // A link keeps nothing, so a public helper follows it unasked, as it would by its ref.
+  // Even a link is checked: the page may change between reading the point and clicking it.
   const link = await clickAt({ x: 120, y: 80 });
-  assert.deepEqual(link.asked, []);
-  assert.equal(
-    (link.acts.at(-1)?.input.action as { type: string } | undefined)?.type,
-    "visual_click",
-  );
+  assert.deepEqual(link.asked, ['click at (120, 80) on the screenshot, on link "Blue kettle"']);
   // A point on nothing the snapshot shows, such as a canvas, is checked by its coordinates.
   const canvas = await clickAt({ x: 120, y: 300 });
   assert.deepEqual(canvas.asked, ["click at (120, 300) on the screenshot"]);
