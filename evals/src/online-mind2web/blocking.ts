@@ -34,6 +34,7 @@ const CHALLENGE_TITLES = [
   "verify you are human",
   "access to this page has been denied",
   "you have been blocked",
+  "client challenge",
 ];
 
 /** URLs a challenge page is served at (Cloudflare, DataDome, Google, Radware, Imperva, PerimeterX). */
@@ -68,6 +69,7 @@ const CHALLENGE_PHRASES = [
   "you don't have permission to access",
   "protected by anubis",
   "making sure you're not a bot",
+  "download audio captcha",
 ];
 
 /** HTTP statuses a site refuses a client with: unauthorized, forbidden, too many requests. */

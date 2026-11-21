@@ -21,6 +21,13 @@ describe("challengeOf", () => {
     page(SITE, "Example", "Please enable JS and disable any ad blocker"),
     page(SITE, "Oh noes!", "Access Denied: error code 4d1d. Protected by Anubis From Techaro."),
     { ...page(SITE, "example.co.uk", ""), status: 403 },
+    // Bandcamp's, seen in every arm's runs of b962927d on 2026-11-15 and 16.
+    page(SITE, "Client Challenge", "example.co.uk is verifying your browser..."),
+    page(
+      SITE,
+      "Example",
+      "Enter the characters seen in the image below:\n\nDownload audio CAPTCHA",
+    ),
   ])("names the wall on %p", (look) => {
     expect(challengeOf(look)).toBeString();
   });
