@@ -95,12 +95,11 @@ as they are one at a time: the arms of one task run side by side rather than one
 Everything a run uses is its own: its temporary directory, profile and home, its proxy token, its
 Chromium wrapper and launch log (`runs/<run>/chromium-launches.tsv`), so the observer looks only at
 its own browser, its Track-A fixture on a port of its own, and the leftover-process sweep of its own
-directory. One preflight per task and repetition is shared by the arms that start together. The
+directory. One preflight per task and repetition is shared by the arms that start together.
 A run's grading is no part of its slot: once its arm is done, its browser is closed and the next
 run starts while WebJudge reads its screenshots, at most `--judge-concurrency` gradings at once.
 A run that waited a second or more to start for the load average says so on stderr and in its
-`run.json` (`loadWaitMs`). The
-spend cap stays exact: the proxy holds every call at its bound until it settles, so calls of
+`run.json` (`loadWaitMs`). The spend cap stays exact: the proxy holds every call at its bound until it settles, so calls of
 parallel runs wait for each other rather than together crossing the cap (`proxy.test.ts`).
 
 Before starting each run the runner reads the 1-minute load average and waits while it is above
