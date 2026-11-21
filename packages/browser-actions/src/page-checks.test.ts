@@ -27,6 +27,28 @@ test("model page checks ask Jev's questions and read the JSON verdict", async ()
   assert.equal(JSON.parse(prompts[1]!.user).answer, "Bought.");
 });
 
+test("a public helper's step check asks whether the step reaches past its own session", async () => {
+  const systems: string[] = [];
+  const checks = modelPageChecks("provider/model", async (prompt) => {
+    systems.push(prompt.system);
+    return '{"keeps": false}';
+  });
+  const cart = {
+    goal: "Add headphones to the cart",
+    action: 'click button "Add to cart"',
+    page,
+    signal,
+  };
+  assert.equal(await checks.commit({ ...cart, access: "public" }), 0);
+  await checks.commit({ ...cart, access: "owner" });
+  await checks.commit(cart);
+  assert.match(systems[0]!, /reach past\nthis browsing session/);
+  assert.match(systems[0]!, /adding to or changing a cart/);
+  // An owner's helper, and one that does not say, are asked the original question.
+  for (const system of systems.slice(1))
+    assert.match(system, /keeps or sends on the user's behalf/);
+});
+
 test("the finish check reads the whole page part and says what is missing", async () => {
   const prompts: { system: string; user: string }[] = [];
   const checks = modelPageChecks("provider/model", async (prompt) => {

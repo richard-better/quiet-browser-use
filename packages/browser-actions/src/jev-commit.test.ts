@@ -92,3 +92,13 @@ test("Jev's commit check fails on a malformed answer instead of guessing", async
       label,
     );
 });
+
+test("Jev asks a public helper's step whether it reaches past the helper's own session", async () => {
+  const { sent } = await withFetch(
+    () => Response.json({ answers: { commit: { noul: 0.1 } } }),
+    () => jevPageChecks("key").commit({ ...input, access: "public" }),
+  );
+  const instructions = JSON.parse(String(sent[0]!.init?.body)).questions.commit.instructions;
+  assert.match(instructions, /reach past\nthis browsing session/);
+  assert.notEqual(instructions, approvalQuestion);
+});

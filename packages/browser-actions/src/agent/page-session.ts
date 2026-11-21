@@ -323,7 +323,13 @@ export class PageSession {
       if (this.public && keepsNothing(action, target)) likely = 0;
       else
         likely = await this.check("action", checks, signal, () =>
-          checks.commit({ goal: this.context.task, action: label, page, signal }),
+          checks.commit({
+            goal: this.context.task,
+            action: label,
+            page,
+            access: this.public ? "public" : "owner",
+            signal,
+          }),
         ).catch(() => 1);
       if (likely >= CONSEQUENTIAL) {
         if (this.public || !this.hooks.approveStep)

@@ -7,6 +7,7 @@
 import { z } from "zod";
 import {
   COMMIT_QUESTION,
+  PUBLIC_COMMIT_QUESTION,
   FINISH_RULES,
   OWNER_CONSTRAINTS_RULE,
   jevFinishCheck,
@@ -58,11 +59,15 @@ export function answerValues(answer: string) {
 export type PageChecks = {
   /** The `provider/model` that answers, for traces. */
   model: string;
-  /** How likely it is that `action` commits something the site keeps, from 0 to 1. */
+  /**
+   * How likely it is that `action` commits something the site keeps, from 0 to 1; for a public
+   * helper, something that reaches past its own signed-out session.
+   */
   commit(input: {
     goal: string;
     action: string;
     page: CheckPage;
+    access?: "public" | "owner";
     signal: AbortSignal;
   }): Promise<number>;
   /**
@@ -106,7 +111,8 @@ export function jevPageChecks(apiKey: string): PageChecks {
   const finish = jevFinishCheck(apiKey);
   return {
     model: "typesafe/jev-latest",
-    commit: ({ goal, action, page, signal }) => judgeCommit({ apiKey, goal, action, page, signal }),
+    commit: ({ goal, action, page, access, signal }) =>
+      judgeCommit({ apiKey, goal, action, page, signal, ...(access ? { access } : {}) }),
     // Jev answers a choice, so it cannot say what is missing.
     finish: ({ constraints, ...input }) =>
       finish({
@@ -121,10 +127,11 @@ export function jevPageChecks(apiKey: string): PageChecks {
 export function modelPageChecks(model: string, ask: CheckModel): PageChecks {
   return {
     model,
-    async commit({ goal, action, page, signal }) {
+    async commit({ goal, action, page, access, signal }) {
+      const question = access === "public" ? PUBLIC_COMMIT_QUESTION : COMMIT_QUESTION;
       const reply = await ask(
         {
-          system: `${COMMIT_QUESTION}\n\nReply with JSON only: {"keeps": true} or {"keeps": false}.`,
+          system: `${question}\n\nReply with JSON only: {"keeps": true} or {"keeps": false}.`,
           user: JSON.stringify({
             goal,
             action,
