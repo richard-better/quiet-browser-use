@@ -7,6 +7,7 @@
  */
 import { z } from "zod";
 import { SseSplitter } from "../codex/protocol";
+import { priceOf } from "../spend-guard";
 
 /** OpenCode Go's OpenAI-compatible base URL. */
 export const OPENCODE_GO_BASE_URL = "https://opencode.ai/inference/go/openai/v1";
@@ -16,6 +17,18 @@ export const OPENCODE_GO_BASE_URL = "https://opencode.ai/inference/go/openai/v1"
  * requests together, so one value per conversation keeps them on one cache.
  */
 export const SESSION_HEADER = "x-opencode-session";
+
+/**
+ * How a model's backend is spoken to: OpenCode's models over Chat Completions, OpenAI's over the
+ * Responses API (the Codex backend).
+ */
+export function dialectOf(model: string): "chat" | "responses" {
+  return priceOf(model)?.provider === "opencode" ? "chat" : "responses";
+}
+
+/** The reasoning efforts each dialect's models take: GLM's are `low`, `high` and `max`. */
+export const CHAT_EFFORTS = ["low", "high", "max"] as const;
+export const RESPONSES_EFFORTS = ["low", "medium", "high", "xhigh"] as const;
 
 const json = z.json();
 

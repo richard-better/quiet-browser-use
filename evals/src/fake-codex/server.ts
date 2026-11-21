@@ -9,8 +9,12 @@
  * (`fixtures/codex-recorded-responses.json`): the same event types in the same order, the same
  * fields on each, the moderation sideband event and the usage block. What the model says comes from
  * a scripted policy (`policy.ts`).
+ *
+ * It also serves OpenCode Go's Chat Completions route, `POST /v1/chat/completions`, for the
+ * open models: the key, the session header OpenCode requires, and tool results whose images
+ * arrive as image parts rather than as JSON text, which a client sends unless told otherwise.
  */
-import { createServer, type IncomingMessage } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
@@ -142,6 +146,76 @@ function viewOf(body: CodexRequest): RequestView {
 
 const tokens = (text: string) => Math.ceil(text.length / 4);
 
+/** Models the fake serves over Chat Completions. */
+const CHAT_MODELS = new Set(["glm-5.3-flash"]);
+
+const chatMessage = z.object({ role: z.string(), content: json.optional() }).catchall(json);
+const chatTool = z
+  .object({
+    type: z.literal("function"),
+    function: z.object({ name: z.string(), parameters: json.optional() }).catchall(json),
+  })
+  .catchall(json);
+const chatRequest = z
+  .object({
+    model: z.string(),
+    messages: z.array(chatMessage).min(1),
+    tools: z.array(chatTool).optional(),
+    stream: z.boolean().nullish(),
+  })
+  .catchall(json);
+export type ChatRequest = z.infer<typeof chatRequest>;
+
+const chatImagePart = z.object({
+  type: z.literal("image_url"),
+  image_url: z.object({ url: z.string() }).loose(),
+});
+
+/** The JPEG images among a message's content parts, base64 encoded. */
+function chatImagesOf(content: unknown): string[] {
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((part) => {
+    const url = chatImagePart.safeParse(part).data?.image_url.url;
+    return url?.startsWith("data:image/jpeg;base64,")
+      ? [url.slice("data:image/jpeg;base64,".length)]
+      : [];
+  });
+}
+
+/** What a policy needs from a Chat Completions request, as `viewOf` reads a Codex one. */
+function chatViewOf(body: ChatRequest): RequestView {
+  const system: string[] = [];
+  const user: string[] = [];
+  const outputs: string[] = [];
+  const images: string[] = [];
+  let userImages = 0;
+  for (const message of body.messages) {
+    if (message.role === "system" || message.role === "developer")
+      system.push(textOf(message.content));
+    else if (message.role === "user") {
+      user.push(textOf(message.content));
+      if (Array.isArray(message.content))
+        userImages += message.content.filter(
+          (part) => chatImagePart.safeParse(part).success,
+        ).length;
+    } else if (message.role === "tool") {
+      outputs.push(textOf(message.content));
+      images.push(...chatImagesOf(message.content));
+    }
+  }
+  const manage = body.tools?.find((tool) => tool.function.name === "browser_manage");
+  return {
+    tools: (body.tools ?? []).map((tool) => tool.function.name),
+    identities:
+      identityOptions.safeParse(manage?.function.parameters).data?.properties.identity.enum ?? [],
+    instructions: system.join("\n"),
+    userText: user.join("\n"),
+    outputs,
+    images,
+    userImages,
+  };
+}
+
 export async function startFakeCodex(options: {
   credential: { access: string; accountId: string };
   policy: Policy;
@@ -152,6 +226,7 @@ export async function startFakeCodex(options: {
   completedOutput?: "full" | "empty";
 }) {
   const requests: RecordedRequest[] = [];
+  const chatRequests: { authorization?: string; session: string; body: ChatRequest }[] = [];
   const secret = randomBytes(32);
   const sign = (id: string) => createHmac("sha256", secret).update(id).digest("base64url");
   const issued = (id: string, content: string) => content === `fake-encrypted:${id}:${sign(id)}`;
@@ -186,6 +261,112 @@ export async function startFakeCodex(options: {
       }
     }
     return { ok: true, body: parsed.data };
+  }
+
+  type CheckedChat =
+    | { ok: true; body: ChatRequest }
+    | { ok: false; status: number; detail: string };
+
+  function checkChat(headers: IncomingMessage["headers"], raw: unknown): CheckedChat {
+    if (headers.authorization !== `Bearer ${options.credential.access}`)
+      return { ok: false, status: 401, detail: "Invalid API key." };
+    if (typeof headers["x-opencode-session"] !== "string" || !headers["x-opencode-session"])
+      return {
+        ok: false,
+        status: 400,
+        detail: "Request is missing x-opencode-session and cannot be routed efficiently.",
+      };
+    const parsed = chatRequest.safeParse(raw);
+    if (!parsed.success)
+      return { ok: false, status: 400, detail: `Invalid request: ${parsed.error.message}` };
+    if (!CHAT_MODELS.has(parsed.data.model))
+      return { ok: false, status: 400, detail: `Model ${parsed.data.model} is not supported.` };
+    for (const message of parsed.data.messages)
+      if (
+        message.role === "tool" &&
+        typeof message.content === "string" &&
+        /"mediaType":"image\//u.test(message.content)
+      )
+        return {
+          ok: false,
+          status: 400,
+          detail:
+            "A tool result carries an image as JSON text; send it as an image_url part (supportsMultiPartToolContent).",
+        };
+    return { ok: true, body: parsed.data };
+  }
+
+  /** The Chat Completions reply for one turn: one JSON body, or SSE chunks when streamed. */
+  function chatReply(body: ChatRequest, turn: FakeTurn) {
+    responses += 1;
+    const id = `chatcmpl-fake-${responses}`;
+    const created = Math.floor(Date.now() / 1000);
+    const callId = `call_${randomUUID().replaceAll("-", "").slice(0, 24)}`;
+    const args = turn.call ? JSON.stringify(turn.call.arguments) : "";
+    const message = turn.call
+      ? {
+          role: "assistant",
+          content: null,
+          reasoning_content: turn.reasoning ?? "Scripted step.",
+          tool_calls: [
+            { id: callId, type: "function", function: { name: turn.call.name, arguments: args } },
+          ],
+        }
+      : {
+          role: "assistant",
+          content: turn.message ?? "",
+          reasoning_content: turn.reasoning ?? "Scripted step.",
+        };
+    const finish = turn.call ? "tool_calls" : "stop";
+    const promptTokens = tokens(JSON.stringify(body.messages) + JSON.stringify(body.tools ?? []));
+    const completionTokens = tokens(JSON.stringify(message)) + 16;
+    const usage = {
+      prompt_tokens: promptTokens,
+      completion_tokens: completionTokens,
+      total_tokens: promptTokens + completionTokens,
+      prompt_tokens_details: { cached_tokens: 0 },
+      completion_tokens_details: { reasoning_tokens: 16 },
+    };
+    const envelope = { id, created, model: body.model };
+    if (!body.stream)
+      return {
+        streamed: false as const,
+        body: JSON.stringify({
+          ...envelope,
+          object: "chat.completion",
+          choices: [{ index: 0, finish_reason: finish, message }],
+          usage,
+        }),
+      };
+    const chunk = (delta: unknown, finishReason: string | null = null) =>
+      `data: ${JSON.stringify({
+        ...envelope,
+        object: "chat.completion.chunk",
+        choices: [{ index: 0, delta, finish_reason: finishReason }],
+      })}\n\n`;
+    const frames = [chunk({ role: "assistant", reasoning_content: message.reasoning_content })];
+    if (turn.call) {
+      const half = Math.ceil(args.length / 2);
+      frames.push(
+        chunk({
+          tool_calls: [
+            {
+              index: 0,
+              id: callId,
+              type: "function",
+              function: { name: turn.call.name, arguments: args.slice(0, half) },
+            },
+          ],
+        }),
+        chunk({ tool_calls: [{ index: 0, function: { arguments: args.slice(half) } }] }),
+      );
+    } else frames.push(chunk({ content: message.content }));
+    frames.push(chunk({}, finish));
+    frames.push(
+      `data: ${JSON.stringify({ ...envelope, object: "chat.completion.chunk", choices: [], usage })}\n\n`,
+      "data: [DONE]\n\n",
+    );
+    return { streamed: true as const, frames };
   }
 
   /** The SSE reply for one turn, in the recorded envelope. */
@@ -332,8 +513,51 @@ export async function startFakeCodex(options: {
     );
   }
 
+  const policyTurn = (view: RequestView): FakeTurn => {
+    try {
+      return options.policy(view);
+    } catch (error) {
+      return { message: `The scripted policy failed: ${String(error)}` };
+    }
+  };
+
+  async function serveChat(request: IncomingMessage, response: ServerResponse) {
+    let raw: unknown;
+    try {
+      raw = await readJson(request);
+    } catch {
+      response.writeHead(400, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: { message: "Expected a JSON body." } }));
+      return;
+    }
+    const checked = checkChat(request.headers, raw);
+    if (!checked.ok) {
+      response.writeHead(checked.status, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: { message: checked.detail } }));
+      return;
+    }
+    chatRequests.push({
+      authorization: request.headers.authorization,
+      session: z.string().parse(request.headers["x-opencode-session"]),
+      body: checked.body,
+    });
+    const reply = chatReply(checked.body, policyTurn(chatViewOf(checked.body)));
+    if (!reply.streamed) {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(reply.body);
+      return;
+    }
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    for (const frame of reply.frames) response.write(frame);
+    response.end();
+  }
+
   const server = createServer((request, response) => {
     void (async () => {
+      if (request.method === "POST" && request.url === "/v1/chat/completions") {
+        await serveChat(request, response);
+        return;
+      }
       if (request.method !== "POST" || request.url !== "/backend-api/codex/responses") {
         response.writeHead(404, { "content-type": "application/json" });
         response.end(JSON.stringify({ detail: "Not Found" }));
@@ -360,12 +584,7 @@ export async function startFakeCodex(options: {
         originator: z.string().optional().parse(request.headers.originator),
         body,
       });
-      let turn: FakeTurn;
-      try {
-        turn = options.policy(viewOf(body));
-      } catch (error) {
-        turn = { message: `The scripted policy failed: ${String(error)}` };
-      }
+      const turn = policyTurn(viewOf(body));
       response.writeHead(200, { "content-type": "text/event-stream" });
       for (const frame of reply(body, turn)) response.write(frame);
       response.end();
@@ -377,7 +596,10 @@ export async function startFakeCodex(options: {
   const { port } = z.object({ port: z.number() }).parse(server.address());
   return {
     url: `http://127.0.0.1:${port}/backend-api/codex`,
+    /** OpenCode Go's `/v1` base, for Chat Completions. */
+    chatUrl: `http://127.0.0.1:${port}/v1`,
     requests,
+    chatRequests,
     async stop() {
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) =>

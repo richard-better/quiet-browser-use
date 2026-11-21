@@ -13,7 +13,11 @@ export type ArmRun = {
   maxSteps: number;
   /** The agent's own time limit; the runner stops it a little after. */
   timeoutMs: number;
-  endpoint: { responsesUrl: string; codexBaseUrl: string; token: string };
+  /**
+   * The run's proxy scope: `apiUrl` is its `/v1` base for a Responses or Chat Completions client,
+   * `codexBaseUrl` the base a Codex client appends `/codex/responses` to.
+   */
+  endpoint: { apiUrl: string; codexBaseUrl: string; token: string };
   chromium: { executablePath: string; headless: boolean };
   /** An empty directory for this run alone: browser profile, workspace, home. */
   directory: string;

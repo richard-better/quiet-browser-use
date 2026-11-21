@@ -76,7 +76,7 @@ export const quietAgentArm: Arm = {
       const browser = service.capability("benchmark");
       const promptCacheKey = randomUUID();
       const endpoint = {
-        responsesUrl: run.endpoint.responsesUrl,
+        apiUrl: run.endpoint.apiUrl,
         token: run.endpoint.token,
         model: run.model,
       };

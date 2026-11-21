@@ -22,6 +22,7 @@ import type { JourneyTrace } from "./journey/prompt";
 import { SCREENSHOT_QUALITY } from "../../packages/browser/src/module/observation/visual";
 import { runToolJourney } from "./journey/tool-journey";
 import { quietModel } from "./arms/quiet";
+import { dialectOf } from "./chat/protocol";
 import { ResponseStream, responsesRequest, SseSplitter, toCodexRequest } from "./codex/protocol";
 import type { LedgerEntry } from "./proxy/proxy";
 
@@ -179,9 +180,13 @@ export async function replayQuietRun(
   const manifest = JSON.parse(
     await readFile(join(run, "..", "..", "manifest.json"), "utf8").catch(() => "{}"),
   ) as { model?: string; effort?: string };
+  if (manifest.model && dialectOf(manifest.model) !== "responses")
+    throw new Error(
+      `${run} ran ${manifest.model} over Chat Completions; replay reads Responses recordings only.`,
+    );
   await runToolJourney({
     model: quietModel({
-      responsesUrl: "http://replay.invalid/v1",
+      apiUrl: "http://replay.invalid/v1",
       token: "replay",
       model: manifest.model ?? "gpt-6.1-sol",
       reasoningEffort: manifest.effort ?? "medium",

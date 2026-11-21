@@ -24,7 +24,7 @@ async def main(config: dict) -> dict:
 	profile = {**(openai_model_profile(config['model']) or {}), 'openai_responses_requires_store_false': True}
 	llm = OpenAIResponsesModel(
 		config['model'],
-		provider=OpenAIProvider(base_url=config['endpoint']['responsesUrl'], api_key=config['endpoint']['token']),
+		provider=OpenAIProvider(base_url=config['endpoint']['apiUrl'], api_key=config['endpoint']['token']),
 		profile=profile,
 	)
 	agent = Agent(

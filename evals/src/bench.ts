@@ -520,7 +520,7 @@ async function runOne(planned: PlannedRun) {
       maxSteps,
       timeoutMs: maxSecondsOf(planned.scenario, planned.repetition) * 1000,
       endpoint: {
-        responsesUrl: scope.responsesUrl,
+        apiUrl: scope.responsesUrl,
         codexBaseUrl: scope.codexBaseUrl,
         token: scope.token,
       },

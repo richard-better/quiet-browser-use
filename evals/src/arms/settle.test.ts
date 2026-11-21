@@ -77,7 +77,7 @@ await settle({
         reasoningEffort: "medium",
         maxSteps: 5,
         timeoutMs: 30_000,
-        endpoint: { responsesUrl: "", codexBaseUrl: "", token: "" },
+        endpoint: { apiUrl: "", codexBaseUrl: "", token: "" },
         chromium: { executablePath: "", headless: true },
         directory,
         traceDirectory: directory,
