@@ -162,6 +162,51 @@ test("observation preserves portal, shadow, table and image context", async () =
   }
 });
 
+test("a point of the screenshot names the element a click there lands on, and leaves the screenshot good for it", async () => {
+  // A check of the click needs to know what is there (benchmark runs 018 and 053 on the cart
+  // fixture, where "click at (64, 682)" on an "Add to cart" button was refused unseen).
+  const s = await setup(
+    "<style>body{margin:0}button{position:absolute;left:20px;top:20px;width:160px;height:40px}iframe{position:absolute;left:300px;top:0;width:300px;height:200px;border:4px solid #000}</style><button onclick=\"this.textContent='Added'\"><span>Add to cart</span></button><iframe srcdoc=\"<style>body{margin:0}</style><button style='margin:40px;width:120px;height:40px'>Inside</button>\"></iframe>",
+  );
+  try {
+    await s.page.frameLocator("iframe").locator("button").waitFor();
+    const observed = await s.capability.execute("browser_observe", {
+      tab: s.tab,
+      screenshot: true,
+    });
+    const screenshot = observed.observation!.screenshot!.id;
+    const at = (x: number, y: number, id = screenshot) =>
+      s.capability.execute("browser_observe", { tab: s.tab, at: { screenshot: id, x, y } });
+
+    const button = await at(60, 40);
+    assert.equal(button.status, "succeeded", button.message);
+    assert.deepEqual(button.observation!.elements, [
+      {
+        ref: refAt(observed.observation!.text, /button "Add to cart"/),
+        role: "button",
+        name: "Add to cart",
+      },
+    ]);
+    const inside = await at(304 + 80, 4 + 60);
+    assert.equal(inside.observation!.elements[0]?.name, "Inside");
+    assert.equal(
+      inside.observation!.elements[0]?.ref,
+      refAt(observed.observation!.text, /button "Inside"/),
+    );
+
+    const clicked = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "visual_click", screenshot, x: 60, y: 40 },
+    });
+    assert.equal(clicked.status, "succeeded", clicked.message);
+    assert.equal(await s.page.locator("button").textContent(), "Added");
+    // The click used the screenshot up, as every action does.
+    assert.equal((await at(60, 40)).status, "failed");
+  } finally {
+    await s.close();
+  }
+});
+
 test("an animation elsewhere leaves a screenshot good for a click; a change under the point does not", async () => {
   // A canvas board beside an ad that never stops moving, as on chess.com (benchmark run 020).
   const s = await setup(

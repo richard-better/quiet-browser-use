@@ -49,6 +49,7 @@ import {
   interceptorActsForTarget,
   linkOf,
 } from "./actionability";
+import { elementAtPoint } from "./observation/point";
 import { captureVisual, validateVisual } from "./observation/visual";
 import { failedRequestLines, recordNetworkError, recordResponse } from "./failed-requests";
 import { defaultScrubber, type Scrubber } from "../scrubber";
@@ -1223,6 +1224,45 @@ export class BrowserModule {
       control: tab.control,
       active: task.activeTab === tab.id,
       opener: tab.opener,
+    };
+  }
+
+  /**
+   * What a visual click at a point of the current screenshot would land on, read without
+   * observing the page again, so the screenshot stays good for that click.
+   */
+  private async pointAt(
+    task: Task,
+    tab: Tab,
+    at: { screenshot: string; x: number; y: number },
+  ): Promise<BrowserResult> {
+    const visual = tab.visual;
+    if (!visual || visual.screenshot.id !== at.screenshot)
+      throw new BrowserFailure("Screenshot is stale. Observe again.");
+    if (at.x >= visual.screenshot.width || at.y >= visual.screenshot.height)
+      throw new BrowserFailure("The point is outside the screenshot.");
+    const found = tab.tag ? await elementAtPoint(tab.page, at.x, at.y) : undefined;
+    const elements = found
+      ? [
+          {
+            ref: `${tab.tag}:${found.ref}`,
+            role: found.role,
+            name: this.redact(task, found.name),
+          },
+        ]
+      : [];
+    return {
+      status: "succeeded",
+      tab: tab.id,
+      observation: this.captured(task, {
+        id: randomBytes(12).toString("base64url"),
+        url: this.redact(task, tab.page.url()),
+        title: this.redact(task, tab.title),
+        text: elements.length
+          ? `- ${elements[0]!.role} "${elements[0]!.name}" [ref=${elements[0]!.ref}]`
+          : "No element the snapshot shows is under the point.",
+        elements,
+      }),
     };
   }
 
@@ -2697,6 +2737,7 @@ export class BrowserModule {
         switch (name) {
           case "browser_observe": {
             const options = browserTools.browser_observe.schema.parse(input);
+            if (options.at) return await this.pointAt(task, tab, options.at);
             const observation = await this.observe(task, tab, options);
             tab.recovery.observed();
             return { status: "succeeded", tab: id, observation };

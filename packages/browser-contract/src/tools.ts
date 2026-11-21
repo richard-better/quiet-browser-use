@@ -78,7 +78,7 @@ export const browserTools = {
   },
   browser_observe: {
     description:
-      "Read the page as an accessibility snapshot: roles, names, values and text, with refs such as [ref=e12] (or f3e12 inside a frame) that browser_act and browser_batch target. The snapshot covers the whole page, frames included; a long one continues on nextPage. It is in document order and leaves out empty elements, so an element laid out in a column that reading order would misplace, such as times under a day with an empty day before it, carries [column=3/7 \"Wed\"]: its column and that column's header. search returns the lines containing some text, target reads one element's subtree, full:true recovers text suppressed as unchanged, baseline requests an explicit change summary or resyncRequired, and screenshot:true returns the exact task viewport for grounded visual actions. A ref works in its tab until the page loads a new document or a handoff; several refs of one snapshot can be used in turn. Inspect effects before retrying writes, stop on authoritative completion, and report persistent blocks after at most two recovery attempts.",
+      "Read the page as an accessibility snapshot: roles, names, values and text, with refs such as [ref=e12] (or f3e12 inside a frame) that browser_act and browser_batch target. The snapshot covers the whole page, frames included; a long one continues on nextPage. It is in document order and leaves out empty elements, so an element laid out in a column that reading order would misplace, such as times under a day with an empty day before it, carries [column=3/7 \"Wed\"]: its column and that column's header. search returns the lines containing some text, target reads one element's subtree, full:true recovers text suppressed as unchanged, baseline requests an explicit change summary or resyncRequired, screenshot:true returns the exact task viewport for grounded visual actions, and at names the element a visual_click at a point of the current screenshot would land on, as elements[0], instead of reading the page. A ref works in its tab until the page loads a new document or a handoff; several refs of one snapshot can be used in turn. Inspect effects before retrying writes, stop on authoritative completion, and report persistent blocks after at most two recovery attempts.",
     schema: z
       .object({
         tab: handle,
@@ -88,6 +88,10 @@ export const browserTools = {
         search: z.string().trim().min(1).max(1000).optional(),
         baseline: handle.optional(),
         screenshot: z.boolean().default(false),
+        at: z
+          .object({ screenshot: handle, x: point.shape.x, y: point.shape.y })
+          .strict()
+          .optional(),
       })
       .strict(),
   },
