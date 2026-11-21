@@ -42,6 +42,7 @@ import { limiter, runPool, waitForLoad } from "./pool";
 import { controls, failedAndPassed, parseTasksFrom } from "./tasks";
 import { startProxy } from "./proxy/proxy";
 import type { RunRecord } from "./record";
+import { alignTables } from "./ledger-table";
 import { batchReport } from "./report";
 import { datasetBytes, DEFAULT_SCENARIOS, SCENARIOS, startScenario, taskFor } from "./scenarios";
 import type { Preflight } from "./online-mind2web/blocking";
@@ -879,5 +880,6 @@ async function recordSpend(path: string, spent: number) {
     ? ` (stopped by ${stoppedBecause}, ${runs.length - records.length} not run)`
     : "";
   const line = `| ${new Date().toISOString().slice(0, 16).replace("T", " ")} | \`${batch.slice(ROOT.length)}\`${stopped} | ${records.length} | $${spent.toFixed(4)} | $${(previous + spent).toFixed(4)} |\n`;
-  await appendFile(path, line);
+  // Rewritten whole, so the table stays as the formatter writes it (`ledger-table.ts`).
+  await writeFile(path, alignTables(text.replace(/\n*$/u, "\n") + line));
 }
