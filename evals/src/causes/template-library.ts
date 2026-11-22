@@ -1,12 +1,11 @@
 /**
- * `template-library`: the meme editor with a library of 121 templates, shown a screenful at a
- * time as it scrolls, and a search behind a button with no name.
+ * `template-library`: a picture library of 121 templates, shown a screenful at a time as it
+ * scrolls, and a search behind a button with no name.
  *
- * Imgur (live comparison 2026-11-21T20-05-59.929Z, runs 001, 020, 037): with the editor's own
- * traps fixed, every run still hit the 40-step limit scrolling the template library one
- * screenshot at a time, looking for the frog; run 020 took 20 steps that way. The library's
- * search, an icon button `page_find "search"` turned up without a name, would have taken two.
- * Here scrolling to the frog takes about ten screens; the search takes one query.
+ * Taken from how the agent worked on imgur (live comparison 2026-11-21T20-05-59.929Z, run 020): it
+ * spent 20 of its 40 steps scrolling a picture library a screenshot at a time. Imgur's own library
+ * turned out to hold no frog (`meme-editor` has the way through there), so this is not imgur: it
+ * measures finding a picture by sight in a long library, where a search one icon away is cheaper.
  */
 import { page, serveSite, type SiteRequest } from "./fixture";
 import type { Cause } from "./index";

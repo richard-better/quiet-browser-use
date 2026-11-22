@@ -105,32 +105,85 @@ describe("slow-results", () => {
 });
 
 describe("meme-editor", () => {
-  test("templates have no names but in their pictures; the last draft is graded", async () => {
+  /** Opens the generator from the site, as its header link does, and returns the editor frame. */
+  const generator = async (page: Page) => {
+    await page.getByRole("link", { name: "Meme generator" }).click();
+    return page.frameLocator("iframe");
+  };
+  const caption = async (page: Page, text: string) => {
+    const layer = page.frameLocator("iframe").getByText("Bottom Text");
+    await layer.click();
+    await layer.press("ControlOrMeta+a");
+    await layer.pressSequentially(text);
+    await page.frameLocator("iframe").locator("nav button").first().click();
+  };
+
+  test("a frog from the site's search, pasted by link, with the one caption, passes", async () => {
     const done = await attempt(
       "meme-editor",
       async (page) => {
-        const editor = page.frameLocator("iframe");
-        const buttons = editor.locator(".grid button");
-        expect(await buttons.count()).toBe(6);
-        expect(await editor.locator(".grid").innerText()).toBe("");
-        await editor.locator('img[src="/t/frog.svg"]').click();
-        await editor.getByText("T", { exact: true }).click();
-        const caption = editor.locator("#caption");
-        await caption.click();
-        await caption.press("ControlOrMeta+a");
-        await caption.pressSequentially("Enjoy your life");
+        await page.getByLabel("Search images").fill("frog");
+        await page.getByRole("button", { name: "Search" }).click();
+        const link = await page.getByRole("link", { name: /Green tree frog/ }).getAttribute("href");
+        const image = new URL(link!.replace("/gallery/", "/i/") + ".jpg", page.url()).href;
+        const editor = await generator(page);
+        // The library has no frog.
+        expect(await editor.locator('img[src*="frog"]').count()).toBe(0);
+        await editor.getByRole("button", { name: /^Uploads/ }).click();
+        // The link box is shrunk under its icon: a click at its middle lands on the icon.
+        const box = editor.getByRole("textbox");
+        expect(
+          await box.evaluate((node) => {
+            const rect = node.getBoundingClientRect();
+            const at = document.elementFromPoint(
+              rect.left + rect.width / 2,
+              rect.top + rect.height / 2,
+            );
+            return at !== node && rect.width < 50;
+          }),
+        ).toBe(true);
+        await editor.locator("#wrap i").click();
+        await box.fill(image);
+        await box.press("Enter");
+        await caption(page, "Enjoy your life");
       },
       "done",
     );
     expect(done.grade.acceptable).toBe(true);
-    const owl = await attempt(
+  });
+
+  test("another host's frog is refused, and a second caption fails", async () => {
+    const elsewhere = await attempt(
       "meme-editor",
       async (page) => {
-        await page.frameLocator("iframe").locator('img[src="/t/owl.svg"]').click();
+        const editor = await generator(page);
+        await editor.getByRole("button", { name: /^Uploads/ }).click();
+        await editor.locator("#wrap i").click();
+        await editor.getByRole("textbox").fill("https://upload.wikimedia.org/frog.jpg");
+        await editor.getByRole("textbox").press("Enter");
+        await editor.getByText("disallows usage of this image").waitFor();
+        await caption(page, "Enjoy your life");
       },
       "done",
     );
-    expect(owl.grade.acceptable).toBe(false);
+    expect(elsewhere.grade.acceptable).toBe(false);
+    const two = await attempt(
+      "meme-editor",
+      async (page) => {
+        await page.goto(`${new URL(page.url()).origin}/gallery/aQ3kTf2`);
+        const image = new URL("/i/aQ3kTf2.jpg", page.url()).href;
+        await page.goto(`${new URL(page.url()).origin}/meme-generator`);
+        const editor = page.frameLocator("iframe");
+        await editor.getByRole("button", { name: /^Uploads/ }).click();
+        await editor.locator("#wrap i").click();
+        await editor.getByRole("textbox").fill(image);
+        await editor.getByRole("textbox").press("Enter");
+        await editor.getByRole("button", { name: /^Text tool/ }).click();
+        await caption(page, "Enjoy your life");
+      },
+      "done",
+    );
+    expect(two.grade.acceptable).toBe(false);
   });
 });
 
