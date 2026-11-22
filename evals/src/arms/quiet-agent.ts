@@ -23,8 +23,13 @@ import { quietModel } from "./quiet";
 /** The owner's authorization a Track-A task carries; nothing else in a task authorizes a step. */
 export const FIXTURE_AUTHORIZATION = "Local fixture form submissions are authorized.";
 
-/** The checks' effort: Quiet answers its page checks at low effort (`clampThinkingLevel`). */
-const CHECK_EFFORT = "low";
+/**
+ * The checks' effort. Quiet answers its page checks at low effort (`clampThinkingLevel`); at low
+ * effort GLM-5.3-Flash passed every SmartAsset-style answer computed on the wrong income, and at
+ * high effort it caught one and the agent fixed it (failure-cause batch
+ * 2026-11-22T17-23-38.674Z: city-combobox 3/6 against 0/6). A check is one short call a run.
+ */
+const CHECK_EFFORT = "high";
 
 /**
  * The origin whose kept steps the task authorizes: the fixture it starts at, when the task says
