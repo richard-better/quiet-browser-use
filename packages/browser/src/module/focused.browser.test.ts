@@ -162,6 +162,38 @@ test("observation preserves portal, shadow, table and image context", async () =
   }
 });
 
+test("a field under its own icon is filled; a field under a page-wide veil is not", async () => {
+  // Picsart's URL box on imgur, shrunk under its link icon (live comparison 2026-11-21T20-05-59.929Z).
+  const s = await setup(
+    '<style>.wrap{position:relative;width:40px;height:38px}.wrap input{width:38px;height:38px;padding:0;border:0}.wrap i{position:absolute;left:0;top:0;width:38px;height:38px;background:#ccc}.veil{position:fixed;inset:0;background:rgba(0,0,0,.4)}</style><div class="wrap"><i></i><input aria-label="Image link"></div><div style="margin-top:20px"><input aria-label="Name"></div>',
+  );
+  try {
+    const observed = await s.capability.execute("browser_observe", { tab: s.tab });
+    const fill = async (name: RegExp, text: string) =>
+      s.capability.execute("browser_act", {
+        tab: s.tab,
+        action: { type: "fill", target: refAt(observed.observation!.text, name), text },
+      });
+    const filled = await fill(/textbox "Image link"/, "https://example.test/frog.jpg");
+    assert.equal(filled.status, "succeeded", filled.message);
+    assert.equal(
+      await s.page.getByLabel("Image link").inputValue(),
+      "https://example.test/frog.jpg",
+    );
+    await s.page.evaluate(() => {
+      const veil = document.createElement("div");
+      veil.className = "veil";
+      document.body.append(veil);
+    });
+    const veiled = await fill(/textbox "Name"/, "Ada");
+    assert.equal(veiled.status, "failed");
+    assert.match(veiled.message!, /covered by/);
+    assert.equal(await s.page.getByLabel("Name").inputValue(), "");
+  } finally {
+    await s.close();
+  }
+});
+
 test("a point of the screenshot names the element a click there lands on, and leaves the screenshot good for it", async () => {
   // A check of the click needs to know what is there (benchmark runs 018 and 053 on the cart
   // fixture, where "click at (64, 682)" on an "Add to cart" button was refused unseen).

@@ -47,6 +47,7 @@ import {
   detachedBeforeInput,
   elementGone,
   interceptorActsForTarget,
+  coverDecoratesField,
   linkOf,
 } from "./actionability";
 import { elementAtPoint } from "./observation/point";
@@ -1583,6 +1584,8 @@ export class BrowserModule {
     /** Where a click on a covered link goes instead of clicking. */
     let followLink: string | undefined;
     let dispatchCoveredClick = false;
+    /** A field under its own icon, which typing reaches without the pointer. */
+    let decoratedField = false;
     if ("target" in action && action.target && !verification) {
       const reference = action.target;
       target = await this.timings.measure("actionability", async () => {
@@ -1622,7 +1625,16 @@ export class BrowserModule {
             (blocked === "covered" || blocked === "hidden")
               ? await linkOf(target, page.url())
               : undefined;
-          if (!link && !dispatchCoveredClick) throw new BrowserFailure(blockedReason(error));
+          if (
+            action.type === "fill" &&
+            blocked === "covered" &&
+            (await coverDecoratesField(target))
+          ) {
+            await target.waitForElementState("editable", { timeout: this.actionability });
+            decoratedField = true;
+          }
+          if (!link && !dispatchCoveredClick && !decoratedField)
+            throw new BrowserFailure(blockedReason(error));
           if (link) followLink = this.destination(link);
         }
         await this.target(tab, reference);
@@ -1695,7 +1707,11 @@ export class BrowserModule {
               else await target!.click({ noWaitAfter: true });
               break;
             case "fill":
-              if (!(this.humanInput && (await typeText(page, target!, action.text, guard, signal))))
+              // Typing as a person clicks the field first, which would land on its icon.
+              if (
+                decoratedField ||
+                !(this.humanInput && (await typeText(page, target!, action.text, guard, signal)))
+              )
                 await target!.fill(action.text);
               break;
             case "select":

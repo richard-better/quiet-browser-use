@@ -56,6 +56,39 @@ export async function interceptorActsForTarget(element: ElementHandle) {
   });
 }
 
+/**
+ * Whether what covers a text field is the field's own decoration: an element with no behaviour of
+ * its own, such as an icon, inside a wrapper about the field's size. Typing reaches the field
+ * without a pointer, so the icon is no reason to refuse; a dialog or banner over the field is
+ * never inside such a wrapper. Picsart's URL box on imgur sits shrunk under its link icon until
+ * that icon is clicked (live comparison 2026-11-21T20-05-59.929Z, run 020).
+ */
+export async function coverDecoratesField(element: ElementHandle) {
+  return await element.evaluate((node) => {
+    if (!(node instanceof HTMLElement)) return false;
+    const rect = node.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    const x = Math.max(0, Math.min(innerWidth - 1, rect.left + rect.width / 2));
+    const y = Math.max(0, Math.min(innerHeight - 1, rect.top + rect.height / 2));
+    const cover = node.ownerDocument.elementFromPoint(x, y);
+    if (cover === null || cover === node || node.contains(cover)) return false;
+    // A wrapper of the field's own: its parent or grandparent, at most twice its size each way.
+    let wrapper: Element | null = node.parentElement;
+    for (let depth = 0; wrapper && depth < 2 && !wrapper.contains(cover); depth++)
+      wrapper = wrapper.parentElement;
+    if (!wrapper?.contains(cover)) return false;
+    const box = wrapper.getBoundingClientRect();
+    if (box.width > rect.width * 2 + 16 || box.height > rect.height * 2 + 16) return false;
+    // The cover and what holds it up to the wrapper do nothing themselves. (No named helper
+    // here: esbuild's keepNames would wrap it in `__name`, which the page does not define.)
+    const acting =
+      'a[href],button,input,select,textarea,label,[onclick],[role="button"],[role="link"],[role="dialog"],[tabindex]';
+    for (let at: Element | null = cover; at && at !== wrapper; at = at.parentElement)
+      if (at.matches(acting)) return false;
+    return true;
+  });
+}
+
 /** The element Playwright's call log says receives the pointer events instead, as a short tag. */
 function coveringElement(error: Error) {
   const line = error.message.split("\n").find((text) => text.includes("intercepts pointer events"));
