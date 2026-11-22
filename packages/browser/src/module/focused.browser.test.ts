@@ -162,6 +162,38 @@ test("observation preserves portal, shadow, table and image context", async () =
   }
 });
 
+test("a page of twenty thousand elements is observed and acted on in seconds", async () => {
+  // Public Storage's results page held about 19,000 elements, where Playwright's select-all locator
+  // did not answer in 30 seconds and the observation held the tab (live comparison
+  // 2026-11-22T12-43-35.908Z). What made that page slow did not reproduce offline; this keeps a
+  // page of that size fast.
+  const s = await setup(
+    `<button onclick="this.textContent='Pressed'">Find storage</button><div id="map"></div>`,
+    10_000,
+  );
+  try {
+    await s.page.evaluate(() => {
+      const map = document.getElementById("map")!;
+      for (let index = 0; index < 4_000; index++) {
+        const marker = document.createElement("div");
+        marker.innerHTML = "<span><i></i><b></b><em></em></span>";
+        map.append(marker);
+      }
+    });
+    const started = Date.now();
+    const observed = await s.capability.execute("browser_observe", { tab: s.tab });
+    assert.equal(observed.status, "succeeded", observed.message);
+    const clicked = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "click", target: refAt(observed.observation!.text, /button "Find storage"/) },
+    });
+    assert.equal(clicked.status, "succeeded", clicked.message);
+    assert.ok(Date.now() - started < 15_000, `took ${Date.now() - started} ms`);
+  } finally {
+    await s.close();
+  }
+});
+
 test("a picture's address is in the snapshot; an icon's is not", async () => {
   const picture = `${fixture.origin}/frog.svg`;
   const s = await setup(

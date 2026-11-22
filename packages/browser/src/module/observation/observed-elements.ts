@@ -26,17 +26,35 @@ export async function keepObservedElements(page: Page) {
   await Promise.all(page.frames().map((frame) => keepInFrame(frame).catch(() => {})));
 }
 
+/**
+ * Walks the frame's elements, open shadow roots included, in one script call. Playwright's `*`
+ * locator did not answer in 30 seconds on Public Storage's 19,000-element results page, so the
+ * observation never finished and held the tab: every later call on it timed out (live comparison
+ * 2026-11-22T12-43-35.908Z, task 2fc51dd3). Sent as source: esbuild's keepNames wraps named
+ * functions in `__name`, which the page does not define.
+ */
 function keepInFrame(frame: Frame) {
-  return frame.locator("*").evaluateAll((elements) => {
-    const store: Store = (globalThis.__quietObservedElements ??= new Map());
-    for (const [ref, element] of store) if (!element.isConnected) store.delete(ref);
-    for (const element of elements) {
+  const program = `(() => { const __name = (f) => f; return (${recordRefs})(); })()`;
+  // Playwright keeps each element's snapshot ref on the element in its isolated world, where
+  // patchright evaluates when asked to: the main world cannot see them.
+  return frame.evaluate(program, undefined, undefined, true);
+}
+
+/** Runs in the page: records every element carrying a snapshot ref, across open shadow roots. */
+function recordRefs() {
+  const store: Store = (globalThis.__quietObservedElements ??= new Map());
+  for (const [ref, element] of store) if (!element.isConnected) store.delete(ref);
+  const roots: (Document | ShadowRoot)[] = [document];
+  while (roots.length) {
+    const root = roots.pop()!;
+    for (const element of root.querySelectorAll("*")) {
       // SAFETY: Playwright's injected script stores `_ariaRef` on every element it names; an
       // element without one is not recorded.
       const ref = (element as { _ariaRef?: { ref?: string } })._ariaRef?.ref;
       if (ref) store.set(ref, element);
+      if (element.shadowRoot) roots.push(element.shadowRoot);
     }
-  });
+  }
 }
 
 /** The element an observation gave the ref, or null when it is not recorded or has left the page. */
