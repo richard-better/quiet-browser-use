@@ -11,6 +11,7 @@
 import { ariaElements, parseAriaLine } from "@quietlabs/browser-contract";
 import type { Page } from "patchright";
 import { z } from "zod";
+import { evaluateIsolated } from "./isolated";
 
 /** The least width and height, in CSS pixels, of an image shown as content rather than an icon. */
 const CONTENT_SIZE = 100;
@@ -27,11 +28,12 @@ export async function annotateImages(page: Page, snapshot: string): Promise<stri
   const frames = await Promise.all(
     page.frames().map(async (frame) => {
       try {
-        // evaluateAll runs in the isolated world that holds the snapshot refs.
         return sourcesSchema.parse(
-          await frame
-            .locator("img")
-            .evaluateAll(imageSources, { refs, size: CONTENT_SIZE, limit: MAX_IMAGES }),
+          await evaluateIsolated(frame, imageSources, {
+            refs,
+            size: CONTENT_SIZE,
+            limit: MAX_IMAGES,
+          }),
         );
       } catch {
         return {};
@@ -53,13 +55,22 @@ export async function annotateImages(page: Page, snapshot: string): Promise<stri
     .join("\n");
 }
 
-function imageSources(elements: Element[], input: { refs: string[]; size: number; limit: number }) {
+/** Runs in the page: the addresses of the content images given `refs`, across open shadow roots. */
+function imageSources(input: { refs: string[]; size: number; limit: number }) {
   const shown = new Set(input.refs);
   const sources: Record<string, string> = {};
   let count = 0;
-  for (const element of elements) {
+  const images: HTMLImageElement[] = [];
+  const roots: (Document | ShadowRoot)[] = [document];
+  while (roots.length) {
+    const root = roots.pop()!;
+    for (const element of root.querySelectorAll("*")) {
+      if (element.shadowRoot) roots.push(element.shadowRoot);
+      if (element instanceof HTMLImageElement) images.push(element);
+    }
+  }
+  for (const element of images) {
     if (count >= input.limit) break;
-    if (!(element instanceof HTMLImageElement)) continue;
     // SAFETY: Playwright assigns this ref while taking the snapshot in its isolated world.
     const ref = (element as Element & { _ariaRef?: { ref: string } })._ariaRef?.ref;
     if (ref === undefined || !shown.has(ref)) continue;

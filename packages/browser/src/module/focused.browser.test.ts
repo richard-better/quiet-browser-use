@@ -215,6 +215,25 @@ test("a page of twenty thousand elements is observed and acted on in seconds", a
   }
 });
 
+test("a picture's and a button-role link's addresses are read inside shadow roots too", async () => {
+  // The addresses are read by one walk of each frame, which must enter open shadow roots as
+  // Playwright's locators did. The locators took 4 to 10 seconds per observation on Samsung's TV
+  // listing (live comparison 2026-11-22T17-45-51.896Z), which did not reproduce offline.
+  const s = await setup(`<div id="host"></div>`);
+  try {
+    await s.page.evaluate((origin) => {
+      document.getElementById("host")!.attachShadow({ mode: "open" }).innerHTML =
+        `<a href="/tv/55" role="button">Compare</a><img alt="TV 55" width="120" height="120" src="${origin}/tv.svg">`;
+    }, fixture.origin);
+    const observed = await s.capability.execute("browser_observe", { tab: s.tab });
+    const text = observed.observation!.text;
+    assert.match(text, /button "Compare"[^\n]*:\n\s*- \/url: "\/tv\/55"/u);
+    assert.match(text, /img "TV 55"[^\n]*:\n\s*- \/src: "[^"]*\/tv\.svg"/u);
+  } finally {
+    await s.close();
+  }
+});
+
 test("a picture's address is in the snapshot; an icon's is not", async () => {
   const picture = `${fixture.origin}/frog.svg`;
   const s = await setup(

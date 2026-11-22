@@ -1,5 +1,6 @@
 import type { Frame, Page } from "patchright";
 import { z } from "zod";
+import { evaluateIsolated } from "./isolated";
 
 /** The element under a point, as the page's last snapshot named it. */
 export type PointElement = { ref: string; role: string; name: string };
@@ -21,14 +22,9 @@ export async function elementAtPoint(
   let point = { x, y };
   // A frame inside a frame inside a page is as deep as a click target goes in practice.
   for (let depth = 0; depth < 4; depth++) {
-    // Sent as source: esbuild's keepNames, which tsx uses, wraps named functions in `__name`,
-    // which the page does not define.
-    const program = `(() => { const __name = (f) => f; return (${shownElementAt})(${JSON.stringify(point)}); })()`;
     let answer: z.infer<typeof answerSchema>;
     try {
-      // Playwright keeps each element's snapshot ref on the element in its isolated world, where
-      // patchright evaluates when asked to: the main world cannot see them.
-      answer = answerSchema.parse(await frame.evaluate(program, undefined, undefined, true));
+      answer = answerSchema.parse(await evaluateIsolated(frame, shownElementAt, point));
     } catch {
       return undefined;
     }

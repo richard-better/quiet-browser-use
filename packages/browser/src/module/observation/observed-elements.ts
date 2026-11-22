@@ -9,6 +9,7 @@
  * fetched with another, so a use costs the same on a page of thousands of refs as on a page of ten.
  */
 import type { ElementHandle, Frame, Page } from "patchright";
+import { evaluateIsolated } from "./isolated";
 
 type Store = Map<string, Element>;
 
@@ -27,17 +28,12 @@ export async function keepObservedElements(page: Page) {
 }
 
 /**
- * Walks the frame's elements, open shadow roots included, in one script call. Playwright's `*`
- * locator did not answer in 30 seconds on Public Storage's 19,000-element results page, so the
- * observation never finished and held the tab: every later call on it timed out (live comparison
- * 2026-11-22T12-43-35.908Z, task 2fc51dd3). Sent as source: esbuild's keepNames wraps named
- * functions in `__name`, which the page does not define.
+ * Walks the frame's elements, open shadow roots included, in one script call. Through
+ * Playwright's `*` locator the observation never finished on Public Storage's results page and
+ * held the tab: every later call on it timed out (task 2fc51dd3).
  */
 function keepInFrame(frame: Frame) {
-  const program = `(() => { const __name = (f) => f; return (${recordRefs})(); })()`;
-  // Playwright keeps each element's snapshot ref on the element in its isolated world, where
-  // patchright evaluates when asked to: the main world cannot see them.
-  return frame.evaluate(program, undefined, undefined, true);
+  return evaluateIsolated(frame, recordRefs, undefined);
 }
 
 /** Runs in the page: records every element carrying a snapshot ref, across open shadow roots. */

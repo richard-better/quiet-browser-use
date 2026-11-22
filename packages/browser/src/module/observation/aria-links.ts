@@ -1,6 +1,7 @@
 import { ariaElements, parseAriaLine } from "@quietlabs/browser-contract";
 import type { Page } from "patchright";
 import { z } from "zod";
+import { evaluateIsolated } from "./isolated";
 
 const destinationsSchema = z.record(z.string(), z.string());
 
@@ -10,14 +11,11 @@ export async function annotateLinks(page: Page, snapshot: string): Promise<strin
     .filter((element) => element.role !== "link")
     .map((element) => element.ref);
   if (!refs.length) return snapshot;
-  // evaluateAll runs in the same isolated world that stores the snapshot refs, and its
-  // selector includes open shadow roots. Batch each frame rather than resolving each ref.
+  // One walk of each frame rather than resolving each ref.
   const frames = await Promise.all(
     page.frames().map(async (frame) => {
       try {
-        return destinationsSchema.parse(
-          await frame.locator("a[href],area[href]").evaluateAll(anchorDestinations, refs),
-        );
+        return destinationsSchema.parse(await evaluateIsolated(frame, anchorDestinations, refs));
       } catch {
         return {};
       }
@@ -38,14 +36,21 @@ export async function annotateLinks(page: Page, snapshot: string): Promise<strin
     .join("\n");
 }
 
-function anchorDestinations(elements: Element[], refs: string[]) {
+/** Runs in the page: the destinations of the anchors given `refs`, across open shadow roots. */
+function anchorDestinations(refs: string[]) {
   const shown = new Set(refs);
   const destinations: Record<string, string> = {};
-  for (const element of elements) {
-    // SAFETY: Playwright assigns this ref while taking the snapshot in its isolated world.
-    const ref = (element as Element & { _ariaRef?: { ref: string } })._ariaRef?.ref;
-    const href = element.getAttribute("href");
-    if (ref !== undefined && shown.has(ref) && href !== null) destinations[ref] = href;
+  const roots: (Document | ShadowRoot)[] = [document];
+  while (roots.length) {
+    const root = roots.pop()!;
+    for (const element of root.querySelectorAll("*")) {
+      if (element.shadowRoot) roots.push(element.shadowRoot);
+      if (!element.matches("a[href],area[href]")) continue;
+      // SAFETY: Playwright assigns this ref while taking the snapshot in its isolated world.
+      const ref = (element as Element & { _ariaRef?: { ref: string } })._ariaRef?.ref;
+      const href = element.getAttribute("href");
+      if (ref !== undefined && shown.has(ref) && href !== null) destinations[ref] = href;
+    }
   }
   return destinations;
 }
