@@ -35,6 +35,13 @@ import { ChatReply, chatEnvironmentText, chatRequest, SESSION_HEADER } from "../
 
 type Route = "responses" | "codex" | "chat";
 
+/**
+ * A 429 that says a plan's usage allowance is spent rather than that calls came too fast: OpenCode
+ * Go's "usage limit reached (5-hour, resets in 56m)", which failed all 144 runs of batch
+ * 2026-11-22T14-14-49.696Z within seconds while the judge still graded every one.
+ */
+const QUOTA_SPENT = /usage limit|quota|billing/iu;
+
 /** Who a run is, for the ledger. */
 export type RunIdentity = { run: string; arm: string; scenario: string; repetition: number };
 
@@ -212,6 +219,8 @@ export async function startProxy(options: {
   let sequence = 0;
   let capReached = false;
   let upstreamAuthFailed = false;
+  /** The provider's message when it said the plan's usage is spent, which no retry clears. */
+  let quotaSpent: string | undefined;
 
   const ledger = (
     scope: Scope,
@@ -467,6 +476,8 @@ export async function startProxy(options: {
     if (!upstream.ok || !upstream.body) {
       const failure = await upstream.text();
       if (upstream.status === 401 || upstream.status === 403) upstreamAuthFailed = true;
+      if (upstream.status === 429 && QUOTA_SPENT.test(failure))
+        quotaSpent ??= failure.slice(0, 300);
       writeFileSync(join(model, `${call.number}-response.txt`), failure, { mode: 0o600 });
       settle("upstream-error", upstream.status, undefined, failure.slice(0, 2_000));
       response.writeHead(upstream.status, {
@@ -578,6 +589,8 @@ export async function startProxy(options: {
     if (!upstream.ok || !upstream.body) {
       const failure = await upstream.text();
       if (upstream.status === 401 || upstream.status === 403) upstreamAuthFailed = true;
+      if (upstream.status === 429 && QUOTA_SPENT.test(failure))
+        quotaSpent ??= failure.slice(0, 300);
       writeFileSync(join(model, `${number}-response.txt`), failure, { mode: 0o600 });
       settle("upstream-error", upstream.status, undefined, failure.slice(0, 2_000));
       response.writeHead(upstream.status, {
@@ -663,6 +676,10 @@ export async function startProxy(options: {
       return capReached;
     },
     /** True once the backend refused the access token; every later call would fail too. */
+    /** What the provider said when it refused for a spent usage allowance, if it has. */
+    get quotaSpent() {
+      return quotaSpent;
+    },
     get upstreamAuthFailed() {
       return upstreamAuthFailed;
     },

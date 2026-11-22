@@ -27,6 +27,8 @@ async function upstream(
   options: {
     usage?: Record<string, unknown>;
     status?: number;
+    /** The error body sent with `status`. */
+    error?: string;
     events?: typeof RECORDED_SSE_EVENTS;
     holdOpen?: boolean;
   } = {},
@@ -42,7 +44,9 @@ async function upstream(
     });
     if (options.status) {
       response.writeHead(options.status, { "content-type": "application/json" });
-      response.end(JSON.stringify({ detail: "Could not validate your credentials." }));
+      response.end(
+        options.error ?? JSON.stringify({ detail: "Could not validate your credentials." }),
+      );
       return;
     }
     response.writeHead(200, { "content-type": "text/event-stream" });
@@ -309,6 +313,26 @@ test("a refused access token is reported, so the runner stops", async () => {
   expect(response.status).toBe(401);
   expect(proxy.upstreamAuthFailed).toBe(true);
   expect(await ledger()).toMatchObject([{ outcome: "upstream-error", status: 401 }]);
+});
+
+test("a spent usage allowance is reported, so the runner stops; a plain rate limit is not", async () => {
+  const spent = await upstream({
+    status: 429,
+    error: JSON.stringify({
+      type: "error",
+      error: {
+        type: "GoUsageLimitError",
+        message: "OpenCode Go usage limit reached (5-hour, resets in 56m).",
+      },
+    }),
+  });
+  const quota = await proxyFor(spent.url, 5);
+  await ask(quota.scope.responsesUrl, quota.scope.token, { model: "gpt-6.1-sol", input: "x" });
+  expect(quota.proxy.quotaSpent).toMatch(/usage limit reached/);
+  const busy = await upstream({ status: 429, error: '{"error":"Too many requests"}' });
+  const rate = await proxyFor(busy.url, 5);
+  await ask(rate.scope.responsesUrl, rate.scope.token, { model: "gpt-6.1-sol", input: "x" });
+  expect(rate.proxy.quotaSpent).toBeUndefined();
 });
 
 test("a Codex client's zstd body is forwarded as it was written", async () => {

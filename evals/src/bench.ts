@@ -542,7 +542,9 @@ const stopReason = () =>
     ? "the spend cap"
     : proxy.upstreamAuthFailed
       ? "the Codex backend refusing the access token"
-      : stoppedBecause);
+      : proxy.quotaSpent
+        ? `the model provider's usage limit (${proxy.quotaSpent})`
+        : stoppedBecause);
 const runName = (planned: PlannedRun) =>
   `${String(planned.index).padStart(3, "0")}-${planned.scenario}-${planned.arm}-r${planned.repetition}`;
 

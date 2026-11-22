@@ -104,6 +104,9 @@ run starts while WebJudge reads its screenshots, at most `--judge-concurrency` g
 A run that waited a second or more to start for the load average says so on stderr and in its
 `run.json` (`loadWaitMs`). The spend cap stays exact: the proxy holds every call at its bound until it settles, so calls of
 parallel runs wait for each other rather than together crossing the cap (`proxy.test.ts`).
+A batch also stops starting runs when the model provider says the plan's usage is spent, as
+OpenCode Go's 5-hour limit does (a 429 naming a usage limit or quota): no run could succeed
+until it resets, and each would still be judged.
 
 Before starting each run the runner reads the 1-minute load average and waits while it is above
 `--max-load` (default 30), so a batch never piles onto a machine other agents share. At four runs
