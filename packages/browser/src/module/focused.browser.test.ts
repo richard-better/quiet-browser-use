@@ -200,6 +200,21 @@ test("a field under its own icon is filled; a field under a page-wide veil is no
       await s.page.getByLabel("Image link").inputValue(),
       "https://example.test/frog.jpg",
     );
+    await s.page.getByLabel("Image link").evaluate((node) =>
+      node.addEventListener("keydown", (event) => {
+        if ((event as KeyboardEvent).key === "Enter") document.title = "Submitted";
+      }),
+    );
+    const pressed = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: {
+        type: "press",
+        target: refAt(observed.observation!.text, /textbox "Image link"/),
+        key: "Enter",
+      },
+    });
+    assert.equal(pressed.status, "succeeded", pressed.message);
+    assert.equal(await s.page.title(), "Submitted");
     await s.page.evaluate(() => {
       const veil = document.createElement("div");
       veil.className = "veil";

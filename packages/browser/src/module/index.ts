@@ -1625,12 +1625,14 @@ export class BrowserModule {
             (blocked === "covered" || blocked === "hidden")
               ? await linkOf(target, page.url())
               : undefined;
+          // Typing and pressing a key reach the field without the pointer.
           if (
-            action.type === "fill" &&
+            (action.type === "fill" || action.type === "press") &&
             blocked === "covered" &&
             (await coverDecoratesField(target))
           ) {
-            await target.waitForElementState("editable", { timeout: this.actionability });
+            if (action.type === "fill")
+              await target.waitForElementState("editable", { timeout: this.actionability });
             decoratedField = true;
           }
           if (!link && !dispatchCoveredClick && !decoratedField)
