@@ -162,6 +162,26 @@ test("observation preserves portal, shadow, table and image context", async () =
   }
 });
 
+test("a picture's address is in the snapshot; an icon's is not", async () => {
+  const picture = `${fixture.origin}/frog.svg`;
+  const s = await setup(
+    `<img alt="Green tree frog" width="300" height="200" src="${picture}"><img alt="Share" width="16" height="16" src="${fixture.origin}/share.svg">`,
+  );
+  try {
+    const observed = await s.capability.execute("browser_observe", { tab: s.tab });
+    const text = observed.observation!.text;
+    assert.match(
+      text,
+      new RegExp(
+        `img "Green tree frog" \\[ref=[^\\]]+\\]:\\n\\s+- /src: "${picture.replace(/[.]/g, "\\.")}"`,
+      ),
+    );
+    assert.doesNotMatch(text, /share\.svg/);
+  } finally {
+    await s.close();
+  }
+});
+
 test("a field under its own icon is filled; a field under a page-wide veil is not", async () => {
   // Picsart's URL box on imgur, shrunk under its link icon (live comparison 2026-11-21T20-05-59.929Z).
   const s = await setup(

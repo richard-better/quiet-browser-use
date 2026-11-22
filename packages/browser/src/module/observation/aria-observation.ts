@@ -13,6 +13,7 @@ import {
 } from "@quietlabs/browser-contract";
 import type { Page } from "patchright";
 import { annotateColumns } from "./aria-columns";
+import { annotateImages } from "./aria-images";
 import { annotateLinks } from "./aria-links";
 import { annotateOffscreen } from "./aria-offscreen";
 import { detectVerification, EMPTY_VERIFICATION, type VerificationElement } from "./verification";
@@ -68,9 +69,12 @@ export async function ariaObservation(
   root: string | undefined,
   redact: (value: string) => string,
 ): Promise<AriaObservation> {
-  const read = await annotateLinks(
+  const read = await annotateImages(
     page,
-    await annotateOffscreen(page, await annotateColumns(page, await pageSnapshot(page))),
+    await annotateLinks(
+      page,
+      await annotateOffscreen(page, await annotateColumns(page, await pageSnapshot(page))),
+    ),
   );
   // A subtree read is of one element; a verification widget belongs to the page.
   const verification = root === undefined ? await detectVerification(page) : EMPTY_VERIFICATION;
