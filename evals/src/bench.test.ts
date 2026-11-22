@@ -320,8 +320,8 @@ test("GLM-5.3-Flash runs both Quiet arms over Chat Completions on the fake backe
   const ledger = await lines(join(run.batch!, "ledger.jsonl"));
   expect(new Set(ledger.map((entry) => entry.route))).toEqual(new Set(["chat"]));
   expect(new Set(ledger.map((entry) => entry.model))).toEqual(new Set(["glm-5.3-flash"]));
-  // The agent asks at the batch's effort, and its checks at low effort.
-  expect(new Set(ledger.map((entry) => entry.effort))).toEqual(new Set(["high", "low"]));
+  // The agent asks at the batch's effort, and its checks at high effort (`CHECK_EFFORT`).
+  expect(new Set(ledger.map((entry) => entry.effort))).toEqual(new Set(["high"]));
   for (const entry of ledger) expect(entry).toMatchObject({ outcome: "ok", usageReported: true });
   const manifest = JSON.parse(await readFile(join(run.batch!, "manifest.json"), "utf8"));
   expect(manifest).toMatchObject({ upstream: "fake", model: "glm-5.3-flash" });
