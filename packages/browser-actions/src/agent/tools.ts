@@ -281,7 +281,7 @@ export function agentTools(options: {
         pixels: z.number().int().min(1).max(5000).optional(),
         screenshot: z.boolean().optional(),
       }),
-      ({ screenshot: _, ...input }) => ({ type: "scroll", ...input }),
+      ({ direction, ref, pixels }) => ({ type: "scroll", direction, ref, pixels }),
       (input) => input.screenshot === true,
     ),
     page_wait: act(
