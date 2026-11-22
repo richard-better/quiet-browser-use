@@ -22,9 +22,7 @@ export const ANSWER_FORMAT_RULE =
  * Doing what the task asks through the site rather than around it. On live sites gpt-6.1-sol
  * applied part of a task's filters and answered from page text it sorted itself, stopped short of
  * the task's last step, and reported a control as broken after one or two tries (benchmark round
- * 4, which moved the tool loop from 10/27 to 16/27 on Online-Mind2Web). Reading what a field asks
- * for comes from SmartAsset (GLM baseline 2026-11-21T11-07-18.882Z, run 061), where a taxable
- * income went into a household-income field that took the deduction off again.
+ * 4, which moved the tool loop from 10/27 to 16/27 on Online-Mind2Web).
  */
 const COMPLETION = `How to work:
 
@@ -37,7 +35,7 @@ const COMPLETION = `How to work:
 - After a failed or uncertain action, inspect the returned page before retrying. If it already shows the requested result, report it; do not submit again. Before trying a write again (a submission, an add to cart), check whether the first one took effect. Stop after an authoritative receipt; never repeat a completed write.
 - Wait only when the page shows work still loading; prefer page_wait with the expected text over a fixed number of seconds.
 - A long page comes in parts. To read on, call page_read with the next part; to look for something specific anywhere on the page, use page_find.
-- Fill a form in one page_batch: its fields, then its submit button. Read each field's label and the text beside it first: when a field asks for something other than the figure the task gives (gross rather than net, before rather than after a deduction it states, a monthly rather than a yearly amount), convert the task's figure to what the field asks for.
+- Fill a form in one page_batch: its fields, then its submit button.
 - A page drawn on a canvas or in an image has no elements to act on: take a screenshot with page_screenshot and click the point you see with page_click_at, in the screenshot's CSS pixels. Each click returns the page's next screenshot, and page_scroll with screenshot:true shows where it scrolled to, so you need no page_screenshot between them.
 - A native dialog (alert, confirm, prompt) holds the page until it is answered: answer it with page_dialog.
 - When the site itself refuses access (an access-denied page, a bot check that does not clear), make at most two recovery attempts and report the blocker.
