@@ -113,7 +113,13 @@ function shop() {
     calls,
     submissions,
     capability,
-    acts: () => calls.filter((call) => call.name === "browser_act"),
+    // A reveal only scrolls; the acts are what the agent did to the page.
+    acts: () =>
+      calls.filter(
+        (call) =>
+          call.name === "browser_act" &&
+          (call.input.action as { type?: string } | undefined)?.type !== "reveal",
+      ),
   };
 }
 
@@ -447,6 +453,30 @@ test("a screenshot reaches the model as an image, and a point of it is clicked b
     tab: "k1",
     action: { type: "visual_click", screenshot: "shot-1", x: 120, y: 40 },
   });
+});
+
+test("a done report scrolls its first cited line into view before it is checked", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [report("The kettle is linked.", ["[ref=k1:e1]"])] }),
+  ]);
+  const order: string[] = [];
+  const verdicts = checks();
+  const finish = verdicts.checks.finish;
+  verdicts.checks.finish = (input) => {
+    order.push("finish");
+    return finish(input);
+  };
+  const capability: BrowserCapability = {
+    execute: (name, input, signal) => {
+      const action = (input as { action?: { type: string; target?: string } }).action;
+      if (action?.type === "reveal") order.push(`reveal ${action.target}`);
+      return site.capability.execute(name, input, signal);
+    },
+  };
+  await agent({ model, browser: capability, checks: verdicts.checks }).run().result;
+  assert.deepEqual(order.slice(0, 2), ["reveal k1:e1", "finish"]);
 });
 
 test("an unnamed control is checked with what sits beside it", async () => {

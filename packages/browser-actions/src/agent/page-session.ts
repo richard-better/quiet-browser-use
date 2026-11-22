@@ -550,6 +550,26 @@ export class PageSession {
     return matches;
   }
 
+  /**
+   * Scrolls the first cited line of the page in the tab into view, so the screen shows what the
+   * answer rests on: to the finish check's screenshot, to the person watching, and to a judge that
+   * reads only screenshots. WebJudge failed every Recreation.gov run of live check
+   * 2026-11-22T17-31-09.745Z for horseback riding "not visible" on screen, where the agent had read
+   * it from the page's text below the fold.
+   */
+  private async revealEvidence(evidence: readonly string[]) {
+    const page = this.latest;
+    if (!page || !this.session) return;
+    const ref = evidence
+      .map((line) => refOfMark(line))
+      .find((candidate) => candidate !== undefined && page.full.includes(`[ref=${candidate}]`));
+    if (!ref) return;
+    const session = await this.session.catch(() => undefined);
+    await session?.reveal(ref).catch(() => {});
+    const latest = session?.latest();
+    if (latest && latest !== page) this.saw(latest);
+  }
+
   /** The quoted lines of `evidence` that no page this agent read shows; refs are not quotes. */
   unshownQuotes(evidence: readonly string[]) {
     return evidence.filter(
@@ -592,6 +612,7 @@ export class PageSession {
       };
     }
     if (report.status === "done") {
+      await this.revealEvidence(report.evidence ?? []);
       const page = this.current;
       let met: boolean | undefined;
       let verdict: FinishVerdict | undefined;

@@ -280,6 +280,10 @@ export async function openCapabilitySession(options: {
       screenshot = image.id;
       return image;
     },
+    async reveal(ref) {
+      const result = await call("browser_act", { tab, action: { type: "reveal", target: ref } });
+      if (result.observation) await toSnapshot(result.observation);
+    },
     async elementAt(x, y) {
       if (!screenshot) return undefined;
       const result = await call("browser_observe", { tab, at: { screenshot, x, y } });

@@ -104,5 +104,7 @@ export type BrowserSession = {
    * the newest snapshot; none when nothing there has one or the screenshot is stale.
    */
   elementAt(x: number, y: number): Promise<{ ref: string; role: string; name: string } | undefined>;
+  /** Scrolls the element of a ref of the newest snapshot into view, and does nothing else. */
+  reveal(ref: string): Promise<void>;
   close(): Promise<void>;
 };
