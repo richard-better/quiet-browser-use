@@ -32,6 +32,7 @@ function shop() {
       : [
           '- link "Blue kettle" [ref=k1:e1]',
           `- textbox "Reference" [ref=k1:e2]${reference ? `: ${reference}` : ""}`,
+          "- generic [ref=k1:e6]",
           '- button "Submit order" [ref=k1:e3]',
           '- button "Confirm order" [ref=k1:e4]',
           ...(receipt ? [`- status [ref=k1:e5]: Receipt: ${receipt}`] : []),
@@ -446,6 +447,21 @@ test("a screenshot reaches the model as an image, and a point of it is clicked b
     tab: "k1",
     action: { type: "visual_click", screenshot: "shot-1", x: 120, y: 40 },
   });
+});
+
+test("an unnamed control is checked with what sits beside it", async () => {
+  const site = shop();
+  const verdicts = checks();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_click", { ref: "k1:e6" })] }),
+    () => ({ calls: [report("Needs the owner.", [], "needs_owner")] }),
+  ]);
+  await agent({ model, browser: site.capability, checks: verdicts.checks }).run().result;
+  assert.match(
+    verdicts.asked.commit[0]!,
+    /^click generic "" \(beside: .*textbox "Reference".*button "Submit order"/u,
+  );
 });
 
 test("a click at a point, and a scroll that asks, return the next screenshot with the page", async () => {

@@ -109,6 +109,22 @@ const READ_LINE_CHARACTERS = 400;
  * The page a step opens, when it opens one: a navigate's URL, the page before for a back, or
  * the page a link sits on for a click on a link (its target is only known once it opens).
  */
+/**
+ * A control with no name says nothing of what it does; the lines around it in the snapshot do,
+ * such as the link box an unnamed upload arrow sits beside. Without them the step check refused
+ * imgur's editor's arrow as "click generic """ (live comparison 2026-11-22T12-30-30.278Z, run 001).
+ */
+function besideUnnamed(label: string, target: AriaElement | undefined, page: Snapshot) {
+  if (!target || target.name.trim()) return label;
+  const lines = page.full.split("\n");
+  const at = lines.findIndex((line) => line.includes(`[ref=${target.ref}]`));
+  if (at < 0) return label;
+  const beside = [...lines.slice(Math.max(0, at - 3), at), ...lines.slice(at + 1, at + 4)]
+    .map((line) => squeeze(line).slice(0, 200))
+    .filter(Boolean);
+  return beside.length ? `${label} (beside: ${beside.join(" | ")})` : label;
+}
+
 function openedUrl(
   action: BrowserAction,
   element: { role: string; name: string } | undefined,
@@ -348,7 +364,7 @@ export class PageSession {
     const refused = opening && this.refused.get(opening.url);
     if (refused) throw new Error(refused);
     if (page && mayCommit(action)) {
-      const label = describeBrowserAction(action, target, page.dialog);
+      const label = besideUnnamed(describeBrowserAction(action, target, page.dialog), target, page);
       const checks = this.hooks.checks();
       // A public agent holds nothing of the owner's, so a step that plainly keeps nothing needs
       // no check there.
