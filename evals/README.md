@@ -382,16 +382,19 @@ it, with repetitions, before a live batch; the live suite then says whether the 
 Each fixture's header names the runs it was taken from and what happened in them. From the
 GLM-5.3-Flash baseline (`2026-11-21T11-07-18.882Z`), 12 of whose 21 failures they are taken from:
 
-| Fixture          | Cause                                                                    | Runs lost |
-| ---------------- | ------------------------------------------------------------------------ | --------- |
-| `slow-results`   | A results page that never finishes loading; a checkbox under its label.  | 3         |
-| `meme-editor`    | A cross-origin iframe editor: pictures without names, a canvas caption.  | 3         |
-| `cart`           | The agent's own check refusing "Add to cart"; a location popup.          | 2         |
-| `animated-board` | A canvas board's clicks refused, and failed as an ad changed the screen. | 1         |
-| `sticky-filters` | A filter panel left open over the paging, closed only from inside.       | 1         |
-| `city-combobox`  | Suggestions hidden from the snapshot; an income field asking for more.   | 2         |
+| Fixture            | Cause                                                                    | Runs lost |
+| ------------------ | ------------------------------------------------------------------------ | --------- |
+| `slow-results`     | A results page that never finishes loading; a checkbox under its label.  | 3         |
+| `meme-editor`      | A cross-origin iframe editor: pictures without names, a canvas caption.  | 3         |
+| `cart`             | The agent's own check refusing "Add to cart"; a location popup.          | 2         |
+| `animated-board`   | A canvas board's clicks refused, and failed as an ad changed the screen. | 1         |
+| `sticky-filters`   | A filter panel left open over the paging, closed only from inside.       | 1         |
+| `city-combobox`    | Suggestions hidden from the snapshot; an income field asking for more.   | 2         |
+| `template-library` | The frog ten screens down a picture library, its search an unnamed icon. | 3 (later) |
 
-The other nine are not here: 9GAG's Cloudflare wall (3 runs), which no change of ours passes;
+`template-library` comes from the live comparison `2026-11-21T20-05-59.929Z`: with the
+editor's traps fixed, every imgur run spent its 40 steps scrolling the library a screenshot at a
+time. The other nine baseline failures are not here: 9GAG's Cloudflare wall (3 runs), which no change of ours passes;
 Samsung's pages at about 30 s a step (2) and chess.com's missing "trending" section and a misplayed
 move (2), which are the sites' and the model's; and two right answers the judge failed (2), which
 are the judge's to fix. Every fixture runs in public access, as the live suite does, except where its

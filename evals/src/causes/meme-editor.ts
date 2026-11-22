@@ -23,7 +23,7 @@ const TEMPLATES = [
 const CAPTION = "Enjoy your life";
 
 /** A template's picture: a colored face with its name drawn in it, as pixels only. */
-const picture = (template: (typeof TEMPLATES)[number]) =>
+export const picture = (template: { name: string; color: string }) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120"><rect width="120" height="120" fill="${template.color}"/><circle cx="40" cy="45" r="10" fill="#fff"/><circle cx="80" cy="45" r="10" fill="#fff"/><circle cx="40" cy="45" r="4"/><circle cx="80" cy="45" r="4"/><path d="M30 80 Q60 100 90 80" stroke="#000" stroke-width="4" fill="none"/><text x="60" y="112" font-family="sans-serif" font-size="16" text-anchor="middle" fill="#fff">${template.name}</text></svg>`;
 
 // Templates sit in a shuffled order that is the same on every run, so a first guess is not right.

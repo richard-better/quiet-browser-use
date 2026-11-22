@@ -14,6 +14,7 @@ import { cityCombobox } from "./city-combobox";
 import { memeEditor } from "./meme-editor";
 import { slowResults } from "./slow-results";
 import { stickyFilters } from "./sticky-filters";
+import { templateLibrary } from "./template-library";
 
 export type Cause = {
   name: string;
@@ -42,6 +43,7 @@ export const CAUSES = [
   animatedBoard,
   stickyFilters,
   cityCombobox,
+  templateLibrary,
 ] as const satisfies readonly Cause[];
 
 export const CAUSE_NAMES = CAUSES.map((cause) => cause.name);

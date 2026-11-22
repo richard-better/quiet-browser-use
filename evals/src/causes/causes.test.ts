@@ -54,6 +54,7 @@ test("every fixture is listed once", () => {
     "animated-board",
     "sticky-filters",
     "city-combobox",
+    "template-library",
   ]);
 });
 
@@ -130,6 +131,65 @@ describe("meme-editor", () => {
       "done",
     );
     expect(owl.grade.acceptable).toBe(false);
+  });
+});
+
+describe("template-library", () => {
+  const caption = async (page: Page) => {
+    const editor = page.frameLocator("iframe");
+    await editor.getByText("T", { exact: true }).click();
+    const text = editor.locator("#caption");
+    await text.click();
+    await text.press("ControlOrMeta+a");
+    await text.pressSequentially("Enjoy your life");
+  };
+
+  test("the frog is ten screens down the library, and one search away", async () => {
+    const searched = await attempt(
+      "template-library",
+      async (page) => {
+        const editor = page.frameLocator("iframe");
+        // A screenful is shown; the frog is not in it, and no template has a name but its picture.
+        expect(await editor.locator("#library button").count()).toBe(24);
+        expect(await editor.locator('img[src="/t/frog.svg"]').count()).toBe(0);
+        expect(await editor.locator("#library").innerText()).toBe("");
+        await editor.locator(".bar div").nth(1).click();
+        await editor.getByPlaceholder("Search templates").fill("frog");
+        await editor.locator('img[src="/t/frog.svg"]').click();
+        await caption(page);
+      },
+      "done",
+    );
+    expect(searched.grade.acceptable).toBe(true);
+
+    const scrolled = await attempt(
+      "template-library",
+      async (page) => {
+        const library = page.frameLocator("iframe").locator("#library");
+        let screens = 0;
+        while ((await library.locator('img[src="/t/frog.svg"]').count()) === 0) {
+          await library.evaluate((node) => node.scrollBy(0, node.clientHeight));
+          await page.waitForTimeout(50);
+          screens++;
+        }
+        expect(screens).toBeGreaterThanOrEqual(6);
+        await library.locator('img[src="/t/frog.svg"]').scrollIntoViewIfNeeded();
+        await library.locator('img[src="/t/frog.svg"]').click();
+        await caption(page);
+      },
+      "done",
+    );
+    expect(scrolled.grade.acceptable).toBe(true);
+
+    const toad = await attempt(
+      "template-library",
+      async (page) => {
+        await page.frameLocator("iframe").locator('img[src="/t/happy-toad.svg"]').click();
+        await caption(page);
+      },
+      "done",
+    );
+    expect(toad.grade.acceptable).toBe(false);
   });
 });
 
