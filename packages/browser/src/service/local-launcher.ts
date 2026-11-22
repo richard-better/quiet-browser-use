@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium, type BrowserContext } from "patchright";
+import { chromium, type Browser, type BrowserContext } from "patchright";
 import type { BrowserContextOptions } from "../module";
 import { contextOptions, type BrowserLauncher } from "./managed";
 
@@ -41,6 +41,23 @@ async function serveSites(context: BrowserContext, sites: LocalBrowserOptions["s
 }
 
 /**
+ * The user agent `browser` sends when it runs headed. A headless Chromium names itself
+ * "HeadlessChrome" in it, and bot checks refuse that: Cloudflare walled every headless load of
+ * 9GAG's /top/year on 2026-11-22 and let every one through with this user agent.
+ */
+async function headedUserAgent(browser: Browser) {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    const agent = await page.evaluate(() => navigator.userAgent);
+    // A headed Chromium reports its major version alone, as user agent reduction has it.
+    return agent.replace(/HeadlessChrome\/(\d+)[\d.]*/u, "Chrome/$1.0.0.0");
+  } finally {
+    await context.close();
+  }
+}
+
+/**
  * Launches Patchright's Chromium (or `executablePath`) on this machine. Temporary sessions take
  * contexts of one browser; account profiles are persistent user-data directories under
  * `stateDirectory/accounts`, one Chromium per profile, each locked against a second launch by
@@ -67,8 +84,11 @@ export function localBrowserLauncher(
         handleSIGHUP: false,
       };
       const browser = await chromium.launch(launch);
-      const zoned = (setup: BrowserContextOptions) =>
-        contextOptions({ timeZone: setup.timeZone ?? options.timezoneId });
+      const userAgent = launch.headless ? await headedUserAgent(browser) : undefined;
+      const zoned = (setup: BrowserContextOptions) => ({
+        ...contextOptions({ timeZone: setup.timeZone ?? options.timezoneId }),
+        ...(userAgent ? { userAgent } : {}),
+      });
       return {
         async temporaryContext(setup) {
           const context = await browser.newContext(zoned(setup));
