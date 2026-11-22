@@ -79,7 +79,10 @@ function shop() {
           return {
             status: "succeeded",
             tab: "k1",
-            observation: { ...observation(), text: `- paragraph: found ${String(given.search)}` },
+            observation: {
+              ...observation(),
+              text: `- paragraph [ref=k1:e2]: found ${String(given.search)}`,
+            },
           };
         const result = { status: "succeeded" as const, tab: "k1", observation: observation() };
         if (given.screenshot)
@@ -453,6 +456,23 @@ test("a screenshot reaches the model as an image, and a point of it is clicked b
     tab: "k1",
     action: { type: "visual_click", screenshot: "shot-1", x: 120, y: 40 },
   });
+});
+
+test("finding text on the page brings its first match on screen", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_find", { text: "Kettle" })] }),
+    () => ({ calls: [report("Not here.", [], "blocked")] }),
+  ]);
+  await agent({ model, browser: site.capability }).run().result;
+  const reveals = site.calls.filter(
+    (entry) => (entry.input.action as { type?: string } | undefined)?.type === "reveal",
+  );
+  assert.deepEqual(
+    reveals.map((entry) => entry.input.action),
+    [{ type: "reveal", target: "k1:e2" }],
+  );
 });
 
 test("a done report scrolls its first cited line into view before it is checked", async () => {
