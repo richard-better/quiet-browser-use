@@ -36,7 +36,7 @@ const COMPLETION = `How to work:
 - Wait only when the page shows work still loading; prefer page_wait with the expected text over a fixed number of seconds.
 - A long page comes in parts. To read on, call page_read with the next part; to look for something specific anywhere on the page, use page_find.
 - Fill a form in one page_batch: its fields, then its submit button.
-- A page drawn on a canvas or in an image has no elements to act on: take a screenshot with page_screenshot and click the point you see with page_click_at, in the screenshot's CSS pixels.
+- A page drawn on a canvas or in an image has no elements to act on: take a screenshot with page_screenshot and click the point you see with page_click_at, in the screenshot's CSS pixels. Each click returns the page's next screenshot, and page_scroll with screenshot:true shows where it scrolled to, so you need no page_screenshot between them.
 - A native dialog (alert, confirm, prompt) holds the page until it is answered: answer it with page_dialog.
 - When the site itself refuses access (an access-denied page, a bot check that does not clear), make at most two recovery attempts and report the blocker.
 - A captcha or "verify you are human" check is yours to solve, as a person would. Wait 10-15 seconds for the widget on a verification page and do not reload, which restarts the check. Click the checkbox the snapshot shows once by ref, wait a few seconds, and read the page again. After 2 or 3 honest attempts at one challenge, hand your tab to the owner with page_handoff, with a reason that says exactly what the page in your latest snapshot shows. Never hand over a page you have not read.

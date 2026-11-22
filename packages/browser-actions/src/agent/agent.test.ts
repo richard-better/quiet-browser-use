@@ -445,6 +445,37 @@ test("a screenshot reaches the model as an image, and a point of it is clicked b
   });
 });
 
+test("a click at a point, and a scroll that asks, return the next screenshot with the page", async () => {
+  const site = shop();
+  const { model, prompts } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_screenshot")] }),
+    () => ({ calls: [call("page_click_at", { x: 120, y: 300 })] }),
+    () => ({ calls: [call("page_scroll", { direction: "down", screenshot: true })] }),
+    () => ({ calls: [call("page_scroll", { direction: "down" })] }),
+    () => ({ calls: [report("Looked.", [], "blocked")] }),
+  ]);
+  await agent({
+    model,
+    browser: site.capability,
+    access: "owner",
+    approveStep: async () => {},
+  }).run().result;
+  // The click's result and the asking scroll's carry an image; the plain scroll's does not.
+  assert.match(prompts[3]!, /"mediaType":"image\/jpeg"/u);
+  const shots = site.calls.filter(
+    (entry) => entry.name === "browser_observe" && entry.input.screenshot,
+  );
+  assert.equal(shots.length, 3);
+  assert.match(prompts[5]!, /"toolName":"page_scroll","output":\{"type":"text"/u);
+  assert.deepEqual(
+    site.acts().map((entry) => (entry.input.action as { type: string }).type),
+    ["visual_click", "scroll", "scroll"],
+  );
+  // The scroll goes to the browser as the plain action.
+  assert.equal("screenshot" in (site.acts()[1]!.input.action as object), false);
+});
+
 test("a click at a point of the screenshot is checked by the element there", async () => {
   const clickAt = async (point: { x: number; y: number }) => {
     const site = shop();

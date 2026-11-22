@@ -180,6 +180,12 @@ export function agentTools(options: {
     description: string,
     schema: Input,
     toAction: (input: z.infer<Input>) => z.input<typeof browserAction>,
+    /**
+     * Whether the result also shows the page as an image, for work on what only a screenshot
+     * shows: each click or scroll there would otherwise take a page_screenshot call of its own
+     * (benchmark batch 2026-11-21T20-05-59.929Z, run 020, where those took half of 40 steps).
+     */
+    sees: (input: z.infer<Input>) => boolean = () => false,
   ) => ({
     description,
     inputSchema: schema,
@@ -191,7 +197,21 @@ export function agentTools(options: {
       step(name, input, abortSignal, async (signal) => {
         const action: BrowserAction = browserAction.parse(toAction(input));
         const before = (await page.binding())?.url;
-        return acted(await page.perform(toolCallId, action, signal), before, action.type === "tab");
+        const outcome = acted(
+          await page.perform(toolCallId, action, signal),
+          before,
+          action.type === "tab",
+        );
+        if (!outcome.ok || !sees(input)) return outcome;
+        // The page is still shown as text; an image the page cannot give leaves just that.
+        const seen = await page.screenshot(signal).catch(() => undefined);
+        return seen
+          ? {
+              ...outcome,
+              text: `${outcome.text}\n\n${seen.page}`,
+              image: { mediaType: seen.image.mimeType, data: seen.image.data },
+            }
+          : outcome;
       }),
   });
 
@@ -254,13 +274,15 @@ export function agentTools(options: {
     ),
     page_scroll: act(
       "page_scroll",
-      "Scroll the page to load more results; with ref, scroll inside that element, such as a list that scrolls within the page. pixels sets how far (800 by default).",
+      "Scroll the page to load more results; with ref, scroll inside that element, such as a list that scrolls within the page. pixels sets how far (800 by default). screenshot:true also returns a screenshot of where it scrolled to, for what only a screenshot shows, which page_click_at can then click.",
       z.object({
         direction: z.enum(["down", "up"]),
         ref: snapshotRef.optional(),
         pixels: z.number().int().min(1).max(5000).optional(),
+        screenshot: z.boolean().optional(),
       }),
-      (input) => ({ type: "scroll", ...input }),
+      ({ screenshot: _, ...input }) => ({ type: "scroll", ...input }),
+      (input) => input.screenshot === true,
     ),
     page_wait: act(
       "page_wait",
@@ -282,9 +304,10 @@ export function agentTools(options: {
     ),
     page_click_at: act(
       "page_click_at",
-      "Click a point of your newest page_screenshot, in its CSS pixels, for what has no ref: a canvas, an image map, a control the snapshot does not show.",
+      "Click a point of your newest screenshot, in its CSS pixels, for what has no ref: a canvas, an image map, a control the snapshot does not show. It returns a new screenshot of the page after the click, which the next page_click_at points into.",
       z.object({ x: z.number().nonnegative(), y: z.number().nonnegative() }),
       (input) => ({ type: "click_at", ...input }),
+      () => true,
     ),
     page_dialog: act(
       "page_dialog",
