@@ -44,6 +44,33 @@ test("a large snapshot leaves the request once a later one supersedes it; a smal
   assert.deepEqual(requestHistory(history), requestHistory(history));
 });
 
+test("another part of the same page stays; the same part again, or another page, supersedes it", () => {
+  const part = (url: string, number: number) =>
+    `Done.\nPage: Standings <${url}>${SNAPSHOT_MARKER}${number ? `[Part ${number} of the page]\n` : ""}${"row ".repeat(KEPT_SNAPSHOT / 2)}`;
+  const standings = "https://example.test/standings";
+  const reading = texts(
+    requestHistory([
+      { role: "user", content: "Task" },
+      result("1", part(standings, 0)),
+      result("2", part(standings, 1)),
+    ]),
+  );
+  // Both halves of the page the agent is reading stay.
+  assert.equal(reading[1], part(standings, 0));
+  assert.equal(reading[2], part(standings, 1));
+  const reread = texts(
+    requestHistory([
+      { role: "user", content: "Task" },
+      result("1", part(standings, 0)),
+      result("2", part(standings, 1)),
+      result("3", part(standings, 0)),
+      result("4", part("https://example.test/other", 0)),
+    ]),
+  );
+  assert.ok(reread.slice(1, 4).every((text) => text.endsWith(SUPERSEDED)));
+  assert.equal(reread[4], part("https://example.test/other", 0));
+});
+
 test("the start page in the first message is superseded like any other snapshot", () => {
   const opening = `Task\n\nThe browser is open:\n${page("S", KEPT_SNAPSHOT + 10)}`;
   const sent = texts(

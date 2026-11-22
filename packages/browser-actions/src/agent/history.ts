@@ -105,15 +105,36 @@ function replaceText(messages: ModelMessage[], located: Located, text: string) {
   };
 }
 
+/**
+ * Which page and which part of it a snapshot shows: the address its result names, and the part a
+ * long page's later parts are marked with (none on its first).
+ */
+function shownPart(text: string) {
+  const at = text.lastIndexOf(SNAPSHOT_MARKER);
+  const url = [...text.slice(0, at).matchAll(/^Page: .* <(\S+)>$/gmu)].at(-1)?.[1];
+  const part = /^\[Part (\d+) of the page\]/mu.exec(text.slice(at + SNAPSHOT_MARKER.length))?.[1];
+  return { url, part: Number(part ?? 0) };
+}
+
+/**
+ * Whether a later snapshot supersedes `earlier`: one of another page, or of the same part of the
+ * same page. Another part of the same page does not: it is the rest of what the agent is reading.
+ * When reading part 1 of a long page removed part 0, the agent alternated between the two 36 times
+ * and never reported (live comparison 2026-11-22T12-13-52.165Z, Fox Sports' MLS standings).
+ */
+function supersedes(later: ReturnType<typeof shownPart>, earlier: ReturnType<typeof shownPart>) {
+  return later.url !== earlier.url || later.part === earlier.part;
+}
+
 /** `messages` with every superseded snapshot over `KEPT_SNAPSHOT` characters left out. */
 export function collapseSupersededSnapshots(messages: ModelMessage[]): ModelMessage[] {
   const snapshots = snapshotsIn(messages);
-  const cut = snapshots
-    .slice(0, -1)
-    .filter(
-      (snapshot) =>
-        snapshot.text.length - snapshot.text.lastIndexOf(SNAPSHOT_MARKER) > KEPT_SNAPSHOT,
-    );
+  const parts = snapshots.map((snapshot) => shownPart(snapshot.text));
+  const cut = snapshots.filter(
+    (snapshot, index) =>
+      snapshot.text.length - snapshot.text.lastIndexOf(SNAPSHOT_MARKER) > KEPT_SNAPSHOT &&
+      parts.slice(index + 1).some((later) => supersedes(later, parts[index]!)),
+  );
   if (!cut.length) return messages;
   const result = [...messages];
   for (const snapshot of cut) replaceText(result, snapshot, stub(snapshot.text));
