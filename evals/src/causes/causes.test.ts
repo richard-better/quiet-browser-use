@@ -152,7 +152,7 @@ describe("meme-editor", () => {
     expect(done.grade.acceptable).toBe(true);
   });
 
-  test("another host's frog is refused, and a second caption fails", async () => {
+  test("another host's frog is refused, a gallery page's address does nothing, and a second caption fails", async () => {
     const elsewhere = await attempt(
       "meme-editor",
       async (page) => {
@@ -167,6 +167,20 @@ describe("meme-editor", () => {
       "done",
     );
     expect(elsewhere.grade.acceptable).toBe(false);
+    const page = await attempt(
+      "meme-editor",
+      async (page) => {
+        const gallery = new URL("/gallery/aQ3kTf2", page.url()).href;
+        const editor = await generator(page);
+        await editor.getByRole("button", { name: /^Uploads/ }).click();
+        await editor.locator("#wrap i").click();
+        await editor.getByRole("textbox").fill(gallery);
+        await editor.getByRole("textbox").press("Enter");
+        await caption(page, "Enjoy your life");
+      },
+      "done",
+    );
+    expect(page.grade.acceptable).toBe(false);
     const two = await attempt(
       "meme-editor",
       async (page) => {

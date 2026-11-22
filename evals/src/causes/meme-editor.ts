@@ -8,7 +8,8 @@
  * the live page found. The way through is the Uploads panel's link button: its URL box sits shrunk
  * under the link icon until the icon is clicked, and an image from another host, such as
  * Wikimedia's, is refused ("The hosting website disallows usage of this image"), so the frog comes
- * from the site's own search. A "Bottom Text" caption is already on the canvas. Live, the agent
+ * from the site's own search, by the image's own address: the editor does nothing with a gallery
+ * page's. A "Bottom Text" caption is already on the canvas. Live, the agent
  * typed into the shrunk box, was told it was covered, and spent its steps on other sites' frogs.
  * The editor saves its state as it changes, as editors do; the grade reads the last state.
  */
@@ -70,6 +71,8 @@ function take() {
   let url;
   try { url = new URL(value); } catch { warning.textContent = 'Please enter a valid link.'; return; }
   if (url.origin !== SITE) { warning.textContent = 'The hosting website disallows usage of this image. Please, try to save it manually to your device and use the Upload button here.'; return; }
+  // A page's address, such as a gallery's, is no image: the live editor does nothing with it.
+  if (!/^\\/i\\/[^/]+\\.jpg$/.test(url.pathname)) return;
   warning.textContent = '';
   background = url.href;
   const thumb = document.createElement('img'); thumb.src = url.href; thumb.alt = ''; thumb.width = 120;
