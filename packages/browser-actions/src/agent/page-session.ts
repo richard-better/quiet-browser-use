@@ -147,6 +147,8 @@ export class PageSession {
   /** Whether any step may have set a filter, sort or choice, which only the finish check verifies. */
   private applied = false;
   private latest?: Snapshot;
+  /** The address of the page the newest screenshot showed. */
+  private screenshotted?: string;
   /** The page it read last, in the browser or extracted, which the finish check reads. */
   private current?: Snapshot;
   private selections?: string;
@@ -428,6 +430,7 @@ export class PageSession {
     const image = await session.screenshot();
     const page = session.latest();
     this.steps.push("screenshot");
+    if (page) this.screenshotted = page.url;
     return {
       image,
       page: page
@@ -611,6 +614,17 @@ export class PageSession {
                 signal,
               )
             : [];
+        // A helper that worked from screenshots on this page may have done what only pixels
+        // show, as choosing a picture (failure-cause batch 2026-11-22T10-10-17.106Z, where the
+        // check refused six memes for "no evidence the background is a frog"). The check sees the
+        // page now, not a screenshot the helper chose.
+        const screenshot =
+          page === this.latest && this.screenshotted === page.url
+            ? await this.open(signal)
+                .then((session) => session.screenshot())
+                .then((image) => ({ mediaType: image.mimeType, data: image.data }))
+                .catch(() => undefined)
+            : undefined;
         verdict = await this.check(
           "finish",
           checks,
@@ -624,6 +638,7 @@ export class PageSession {
               matches,
               evidence: [...quoted, ...read],
               history: this.steps,
+              ...(screenshot ? { screenshot } : {}),
               signal,
             }),
           decision && !decision.skip ? decision.reason : undefined,

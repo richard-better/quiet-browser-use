@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AriaElement } from "@quietlabs/browser-contract";
 import { keepsNothing } from "./page";
-import { answerValues, modelPageChecks } from "./page-checks";
+import { answerValues, modelPageChecks, type CheckModel } from "./page-checks";
 
 const page = { url: "https://shop.example/", title: "Shop", text: '- button "Buy" [ref=e1]' };
 const signal = new AbortController().signal;
@@ -52,6 +52,22 @@ test("a public helper's step check asks whether the step reaches past its own se
   // An owner's helper, and one that does not say, are asked the original question.
   for (const system of systems.slice(1))
     assert.match(system, /keeps or sends on the user's behalf/);
+});
+
+test("the finish check is shown a screenshot when it has one, and told what it is", async () => {
+  const prompts: Parameters<CheckModel>[0][] = [];
+  const checks = modelPageChecks("provider/model", async (prompt) => {
+    prompts.push(prompt);
+    return '{"supported": true, "complete": true}';
+  });
+  const input = { goal: "Make a frog meme", answer: "done", page, history: [], signal };
+  const image = { mediaType: "image/jpeg", data: "/9j/AA==" };
+  await checks.finish({ ...input, screenshot: image });
+  await checks.finish(input);
+  assert.deepEqual(prompts[0]!.image, image);
+  assert.match(prompts[0]!.system, /screenshot of the current page taken now/);
+  assert.equal(prompts[1]!.image, undefined);
+  assert.doesNotMatch(prompts[1]!.system, /screenshot/);
 });
 
 test("the finish check reads the whole page part and says what is missing", async () => {

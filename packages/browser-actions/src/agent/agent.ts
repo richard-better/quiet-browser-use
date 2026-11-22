@@ -118,7 +118,23 @@ export function languageModelChecks(model: LanguageModel): PageChecks {
     const { text } = await generateText({
       model,
       system: prompt.system,
-      prompt: prompt.user,
+      ...(prompt.image
+        ? {
+            messages: [
+              {
+                role: "user" as const,
+                content: [
+                  { type: "text" as const, text: prompt.user },
+                  {
+                    type: "file" as const,
+                    mediaType: prompt.image.mediaType,
+                    data: prompt.image.data,
+                  },
+                ],
+              },
+            ],
+          }
+        : { prompt: prompt.user }),
       abortSignal: signal,
     });
     return text;

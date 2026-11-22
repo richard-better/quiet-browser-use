@@ -168,6 +168,8 @@ function checks(verdicts: { keeps?: number; complete?: boolean[] } = {}) {
     commit: [] as string[],
     access: [] as (string | undefined)[],
     finish: [] as string[],
+    /** Whether each finish check was shown a screenshot. */
+    shown: [] as boolean[],
   };
   const complete = [...(verdicts.complete ?? [])];
   const result: PageChecks = {
@@ -177,8 +179,9 @@ function checks(verdicts: { keeps?: number; complete?: boolean[] } = {}) {
       asked.access.push(access);
       return verdicts.keeps ?? 1;
     },
-    async finish({ answer }) {
+    async finish({ answer, screenshot }) {
       asked.finish.push(answer);
+      asked.shown.push(screenshot !== undefined);
       const done = complete.length ? complete.shift()! : true;
       return done
         ? { supported: true, complete: true }
@@ -474,6 +477,28 @@ test("a click at a point, and a scroll that asks, return the next screenshot wit
   );
   // The scroll goes to the browser as the plain action.
   assert.equal("screenshot" in (site.acts()[1]!.input.action as object), false);
+});
+
+test("the finish check sees the page now when the agent worked from screenshots there", async () => {
+  const finished = async (before: Call[]) => {
+    const site = shop();
+    const verdicts = checks();
+    const { model } = scripted([
+      ...before.map((step) => () => ({ calls: [step] })),
+      () => ({ calls: [report("The kettle picture is shown.")] }),
+    ]);
+    await agent({ model, browser: site.capability, checks: verdicts.checks }).run().result;
+    return {
+      shown: verdicts.asked.shown,
+      shots: site.calls.filter(
+        (entry) => entry.name === "browser_observe" && entry.input.screenshot,
+      ).length,
+    };
+  };
+  // One screenshot for the agent, and a new one for the check.
+  assert.deepEqual(await finished([open, call("page_screenshot")]), { shown: [true], shots: 2 });
+  // A task done from the page's text costs no screenshot.
+  assert.deepEqual(await finished([open, call("page_read")]), { shown: [false], shots: 0 });
 });
 
 test("a click at a point of the screenshot is checked by the element there", async () => {
