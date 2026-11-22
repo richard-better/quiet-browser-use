@@ -162,6 +162,27 @@ test("observation preserves portal, shadow, table and image context", async () =
   }
 });
 
+test("revealing an element scrolls it into view and does nothing else", async () => {
+  const s = await setup(
+    `<div style="height:3000px">Top</div><button onclick="this.textContent='Clicked'">Horseback riding</button>`,
+  );
+  try {
+    const observed = await s.capability.execute("browser_observe", { tab: s.tab });
+    const revealed = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: {
+        type: "reveal",
+        target: refAt(observed.observation!.text, /button "Horseback riding"/),
+      },
+    });
+    assert.equal(revealed.status, "succeeded", revealed.message);
+    assert.ok(await s.page.evaluate(() => window.scrollY > 2000));
+    assert.equal(await s.page.locator("button").textContent(), "Horseback riding");
+  } finally {
+    await s.close();
+  }
+});
+
 test("a page of twenty thousand elements is observed and acted on in seconds", async () => {
   // Public Storage's results page held about 19,000 elements, where Playwright's select-all locator
   // did not answer in 30 seconds and the observation held the tab (live comparison

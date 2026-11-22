@@ -1596,7 +1596,7 @@ export class BrowserModule {
           );
         try {
           // Trial performs visibility, enabled, stability and hit-target checks without input.
-          if (action.type !== "upload" && action.type !== "scroll")
+          if (action.type !== "upload" && action.type !== "scroll" && action.type !== "reveal")
             await target.click({ trial: true, timeout: this.actionability });
           if (action.type === "fill")
             await target.waitForElementState("editable", { timeout: this.actionability });
@@ -1722,6 +1722,9 @@ export class BrowserModule {
             case "hover":
               if (this.humanInput) await hoverElement(page, target!, guard, signal);
               else await target!.hover();
+              break;
+            case "reveal":
+              await target!.scrollIntoViewIfNeeded();
               break;
             case "press":
               // Like a click, the key's effect is checked afterwards; waiting here for a page it

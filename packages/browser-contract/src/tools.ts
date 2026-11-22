@@ -17,6 +17,8 @@ export const browserBatchActionSchema = z.discriminatedUnion("type", [
     .object({ type: z.literal("select"), target: handle, values: z.array(text).min(1).max(100) })
     .strict(),
   z.object({ type: z.literal("hover"), target: handle }).strict(),
+  // Scrolls the element into view and does nothing else: no pointer, no key, no focus.
+  z.object({ type: z.literal("reveal"), target: handle }).strict(),
   // Without a target the key goes to whatever has focus.
   z
     .object({ type: z.literal("press"), target: handle.optional(), key: z.string().min(1).max(80) })
@@ -97,7 +99,7 @@ export const browserTools = {
   },
   browser_act: {
     description:
-      "Perform one grounded action and return fresh state. Action types: navigate, back, forward, reload, click(target), fill(target,text), select(target,values), hover(target), press(key) to the focused element or press(target,key), upload(target,artifact), scroll, wait(text), visual_click(screenshot,x,y), visual_drag(screenshot,from,to), dialog(dialog,accept,promptText). An element not usable within 2 s fails with what blocked it. Visual coordinates require the current screenshot id and CSS viewport pixels. Use scroll target for a nested scrolling element; dialog requires its observed id. Never retry an uncertain mutation without checking its effects; a succeeded action is not proof that the whole task is complete. Support every material task constraint with observed evidence, distinguish written reviews from ratings, and report unresolved source conflicts as partial.",
+      "Perform one grounded action and return fresh state. Action types: navigate, back, forward, reload, click(target), fill(target,text), select(target,values), hover(target), reveal(target) to scroll an element into view and nothing else, press(key) to the focused element or press(target,key), upload(target,artifact), scroll, wait(text), visual_click(screenshot,x,y), visual_drag(screenshot,from,to), dialog(dialog,accept,promptText). An element not usable within 2 s fails with what blocked it. Visual coordinates require the current screenshot id and CSS viewport pixels. Use scroll target for a nested scrolling element; dialog requires its observed id. Never retry an uncertain mutation without checking its effects; a succeeded action is not proof that the whole task is complete. Support every material task constraint with observed evidence, distinguish written reviews from ratings, and report unresolved source conflicts as partial.",
     schema: z.object({ tab: handle, action: browserActionSchema }).strict(),
   },
   browser_batch: {
