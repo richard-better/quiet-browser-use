@@ -58,7 +58,9 @@ function show(which) {
       document.getElementById('library').appendChild(button);
     }
   } else {
-    panel.innerHTML = '<p>Your uploaded images will appear here</p><div id="uploaded"></div><div class="link"><div class="wrap" id="wrap"><i role="presentation" onclick="openLink()"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1" stroke="#555" stroke-width="2" fill="none"/></svg></i><input type="text" data-testid="input" onkeydown="if(event.key===\\'Enter\\')take()"></div><button class="go" onclick="take()"><svg width="20" height="20" viewBox="0 0 20 20"><path d="M10 15V5M5 9l5-5 5 5" stroke="#000" stroke-width="2" fill="none"/></svg></button></div><p id="warning"></p>';
+    panel.innerHTML = '<p>Your uploaded images will appear here</p><div id="uploaded"></div><div class="link"><div class="wrap" id="wrap"><i role="presentation"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1" stroke="#555" stroke-width="2" fill="none"/></svg></i><input type="text" data-testid="input" onkeydown="if(event.key===\\'Enter\\')take()"></div><button class="go" onclick="take()"><svg width="20" height="20" viewBox="0 0 20 20"><path d="M10 15V5M5 9l5-5 5 5" stroke="#000" stroke-width="2" fill="none"/></svg></button></div><p id="warning"></p>';
+    // The icon's handler is attached by script, as Picsart's React handlers are: no attribute.
+    document.querySelector('#wrap i').addEventListener('click', openLink);
   }
 }
 function openLink() { document.getElementById('wrap').classList.add('open'); document.querySelector('#wrap input').focus(); }
