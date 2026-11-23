@@ -30,6 +30,7 @@ export type {
   BrowserEvidenceKind,
   BrowserHandoff,
   BrowserMilestone,
+  BrowserEffect,
   BrowserObservation,
   BrowserResult,
   BrowserTab,

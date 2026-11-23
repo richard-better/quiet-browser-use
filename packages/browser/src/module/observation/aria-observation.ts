@@ -35,6 +35,10 @@ export type AriaObservation = Pick<
   refs: { ref: string; role: string; name: string }[];
   /** Verification widgets the snapshot cannot show, added to the text with synthetic refs. */
   verification: VerificationElement[];
+  /** The whole page's redacted snapshot, every part together, which an action's effect is read from. */
+  whole: string;
+  /** The part shown. */
+  page: number;
 };
 
 /**
@@ -68,6 +72,11 @@ export async function ariaObservation(
   /** The aria ref of an element to read only the subtree of. */
   root: string | undefined,
   redact: (value: string) => string,
+  /**
+   * Which part to show instead of `options.page`, given the whole snapshot and its parts' first
+   * line numbers: an action's result shows the part where it changed the page.
+   */
+  choose?: (whole: string, starts: number[]) => number,
 ): Promise<AriaObservation> {
   const read = await annotateImages(
     page,
@@ -86,7 +95,9 @@ export async function ariaObservation(
   if (scoped === undefined) throw new Error("The target is no longer on the page.");
   const text = options.search ? search(scoped, options.search) : scoped;
   const pages = paginate(text);
-  const index = Math.min(options.page, pages.length - 1);
+  const searched = Boolean(options.search) || root !== undefined;
+  const wanted = choose && !searched ? choose(snapshot, starts(pages)) : options.page;
+  const index = Math.min(Math.max(0, wanted), pages.length - 1);
   const shown = pages[index] ?? "";
   const refs = new Set(ariaElements(shown).map((element) => element.ref));
   return {
@@ -109,7 +120,28 @@ export async function ariaObservation(
         : undefined,
     refs: rawRefs.map(({ ref, role, name }) => ({ ref, role, name })),
     verification: verification.elements,
+    // A search reads the whole page too, so the next action's effect is read against it.
+    whole: root === undefined ? snapshot : "",
+    page: index,
   };
+}
+
+/** The line number each part starts at. */
+function starts(pages: string[]) {
+  const first: number[] = [];
+  let line = 0;
+  for (const page of pages) {
+    first.push(line);
+    line += page.split("\n").length;
+  }
+  return first;
+}
+
+/** The part a line of the whole snapshot is in. */
+export function partOf(starts: number[], line: number) {
+  let part = 0;
+  while (part + 1 < starts.length && starts[part + 1]! <= line) part++;
+  return part;
 }
 
 const CONTROLS = new Set([

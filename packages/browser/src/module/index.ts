@@ -38,7 +38,8 @@ import { OwnerControls } from "./live/owner-controls";
 import type { LiveFramePreview, OwnerInput } from "@quietlabs/browser-contract";
 import { targetFingerprint } from "./target";
 import { currentObservedIdentity, sameObservedIdentity } from "./target-identity";
-import { ariaObservation } from "./observation/aria-observation";
+import { ariaEffect } from "./observation/aria-changes";
+import { ariaObservation, partOf } from "./observation/aria-observation";
 import { keepObservedElements, observedElement } from "./observation/observed-elements";
 import { clickVerification } from "./observation/verification";
 import {
@@ -1117,6 +1118,7 @@ export class BrowserModule {
     if (!task.secrets.add(value, kind)) return;
     for (const tab of task.tabs.values()) {
       tab.previousText = undefined;
+      tab.previousWhole = undefined;
       tab.visual = undefined;
       tab.title = this.redact(task, tab.title);
     }
@@ -1271,6 +1273,8 @@ export class BrowserModule {
     task: Task,
     tab: Tab,
     options = browserTools.browser_observe.schema.parse({ tab: tab.id }),
+    /** Set when the observation is an action's result: the aria ref of the element it acted on. */
+    after?: { target?: string },
   ): Promise<BrowserObservation> {
     this.checkControl(task, tab);
     // A target narrows the snapshot to one element's subtree; it must be a current ref.
@@ -1286,7 +1290,7 @@ export class BrowserModule {
           await this.timings.measure("settle", () => this.settle(tab));
         }
         const observation = await this.timings.measure("observation", () =>
-          this.captureObservation(task, tab, options, root),
+          this.captureObservation(task, tab, options, root, after),
         );
         if (this.observationPolicies.get(observation) !== task.secrets.revision)
           throw new BrowserFailure("Credential policy changed while observing. Observe again.");
@@ -1354,6 +1358,7 @@ export class BrowserModule {
     options: BrowserObserveOptions,
     /** The aria ref of an element to read only the subtree of. */
     root?: string,
+    after?: { target?: string },
   ): Promise<BrowserObservation> {
     const id = randomBytes(12).toString("base64url");
     if (tab.dialog)
@@ -1378,12 +1383,33 @@ export class BrowserModule {
     if (fresh) this.invalidate(tab);
     const revision = tab.revision;
     const credentialRevision = task.secrets.revision;
-    const { refs, verification, ...captured } = await ariaObservation(
-      tab.page,
-      options,
-      root,
-      (value) => this.redact(task, value),
-    );
+    const before = tab.previousWhole;
+    let effect: BrowserObservation["effect"];
+    // An action's result reads what it changed against the whole page before it, and shows the
+    // part where the change is, or else the part with the element it acted on.
+    const choose = after
+      ? (whole: string, starts: number[]) => {
+          if (!before || document === undefined || before.document !== document) {
+            if (before) effect = { kind: "navigated" };
+            return 0;
+          }
+          const { first, ...read } = ariaEffect(before.text, whole);
+          effect = read;
+          if (first !== undefined) return partOf(starts, first);
+          const at = after.target
+            ? whole.split("\n").findIndex((line) => line.includes(`[ref=${after.target}]`))
+            : -1;
+          return at === -1 ? 0 : partOf(starts, at);
+        }
+      : undefined;
+    const {
+      refs,
+      verification,
+      whole,
+      page: shownPage,
+      ...captured
+    } = await ariaObservation(tab.page, options, root, (value) => this.redact(task, value), choose);
+    if (whole) tab.previousWhole = { document, text: whole };
     await keepObservedElements(tab.page);
     const url = this.redact(task, tab.page.url());
     const title = this.redact(task, await tab.page.title());
@@ -1459,6 +1485,16 @@ export class BrowserModule {
         ? failedRequestLines(tab.network.failed).map((line) => this.redact(task, line))
         : undefined,
       text: tagged(captured.text),
+      ...(effect
+        ? {
+            effect: {
+              ...effect,
+              ...(effect.changed ? { changed: tagged(effect.changed) } : {}),
+              ...(effect.removed ? { removed: effect.removed.map(tagged) } : {}),
+            },
+          }
+        : {}),
+      ...(shownPage ? { page: shownPage } : {}),
       textUnchangedFrom,
       changes: changes && {
         ...changes,
@@ -1647,6 +1683,9 @@ export class BrowserModule {
     // the action holds stays usable until the action is done with it.
     const dispatching = { element: target, released: false };
     tab.dispatching = dispatching;
+    /** The element acted on, which the result shows when the action changed nothing else. */
+    const acted =
+      "target" in action && action.target ? tab.targets.get(action.target)?.aria : undefined;
     try {
       this.checkControl(task, tab, signal);
       let artifact: Artifact | undefined;
@@ -1816,7 +1855,9 @@ export class BrowserModule {
         }
         await this.drainDownloads(task, tab, signal);
         if (observeAfter) await this.timings.measure("settle", () => this.settle(tab, signal));
-        const observation = observeAfter ? await this.observe(task, tab) : undefined;
+        const observation = observeAfter
+          ? await this.observe(task, tab, undefined, { target: acted })
+          : undefined;
         await this.drainDownloads(task, tab, signal);
         const downloadError = task.downloadErrors.splice(0).join(" ");
         return {
@@ -1920,7 +1961,11 @@ export class BrowserModule {
       this.checkControl(task, tab, batchSignal);
       await this.timings.measure("settle", () => this.settle(tab, batchSignal));
       this.checkControl(task, tab, batchSignal);
-      observation = await this.observe(task, tab);
+      const last = actions.at(-1);
+      observation = await this.observe(task, tab, undefined, {
+        target:
+          last && "target" in last && last.target ? tab.targets.get(last.target)?.aria : undefined,
+      });
       await this.drainDownloads(task, tab, batchSignal);
     } catch {
       if (status === "succeeded") {

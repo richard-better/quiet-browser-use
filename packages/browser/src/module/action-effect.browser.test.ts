@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium, type Browser } from "patchright";
+import { BrowserModule } from "./index";
+import { createBrowserFixture } from "../testing/fixture";
+import { testSessions } from "../testing/sessions";
+
+let browser: Browser;
+let fixture: Awaited<ReturnType<typeof createBrowserFixture>>;
+let directory: string;
+before(async () => {
+  browser = await chromium.launch({
+    channel: "chromium",
+    headless: process.env.QUIET_TEST_HEADED !== "1",
+    executablePath: process.env.QUIET_TEST_CHROME,
+  });
+  fixture = await createBrowserFixture();
+  directory = await mkdtemp(join(tmpdir(), "quiet-effect-"));
+});
+after(async () => {
+  await browser?.close();
+  await fixture?.close();
+  if (directory) await rm(directory, { recursive: true, force: true });
+});
+async function setup(html: string, timeoutMs = 1500) {
+  const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
+  const module = new BrowserModule({
+    sessions: testSessions({
+      contexts: { owner: context },
+      temporaryContext: () => browser.newContext(),
+    }),
+    credentials: fixture.credentials,
+    artifactDirectory: directory,
+    timeoutMs,
+    onHandoff: async () => {},
+  });
+  const task = crypto.randomUUID();
+  const capability = module.bind(task, ["owner"]);
+  const opened = await capability.execute("browser_open", {
+    url: fixture.origin,
+    identity: "owner",
+  });
+  assert.equal(opened.status, "succeeded");
+  const page = context.pages()[0]!;
+  await page.setContent(html);
+  return {
+    capability,
+    page,
+    tab: opened.tab!,
+    task,
+    module,
+    close: async () => {
+      await module.close();
+      await context.close();
+    },
+  };
+}
+
+/** The ref on the first snapshot line matching `line`. */
+function refAt(text: string, line: RegExp) {
+  const ref = /\[ref=([^\]]+)\]/.exec(text.split("\n").find((item) => line.test(item)) ?? "")?.[1];
+  assert.ok(ref, `No ref on a line matching ${line} in:\n${text}`);
+  return ref;
+}
+
+const LONG = "<p>An unrelated paragraph about the shop and its history.</p>".repeat(1200);
+
+test("an action's result says what changed and shows the part of the page it changed", async () => {
+  const s = await setup(
+    `<main>${LONG}<section aria-label="Reviews"><button onclick="this.textContent='Sort Most helpful'">Sort Relevance</button><p>Great TV</p></section></main>`,
+  );
+  try {
+    const found = await s.capability.execute("browser_observe", { tab: s.tab, search: "Sort" });
+    const sort = refAt(found.observation!.text, /Sort Relevance/);
+    const clicked = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "click", target: sort },
+    });
+    assert.equal(clicked.status, "succeeded");
+    const observation = clicked.observation!;
+    assert.equal(observation.effect?.kind, "changed");
+    assert.match(observation.effect!.changed!, /region "Reviews"[\s\S]*button "Sort Most helpful"/);
+    assert.deepEqual(
+      observation.effect!.removed?.map((line) => line.replace(/ \[ref=[^\]]+\]/, "")),
+      ['- button "Sort Relevance"'],
+    );
+    assert.ok(observation.page && observation.page > 0, "the result shows a later part");
+    assert.match(observation.text, /Sort Most helpful/);
+    assert.doesNotMatch(observation.effect!.changed!, /unrelated paragraph/);
+  } finally {
+    await s.close();
+  }
+});
+
+test("an action that changes nothing says so, and shows the part with its element", async () => {
+  const s = await setup(`<main>${LONG}<button>Does nothing</button></main>`);
+  try {
+    const found = await s.capability.execute("browser_observe", {
+      tab: s.tab,
+      search: "Does nothing",
+    });
+    const button = refAt(found.observation!.text, /Does nothing/);
+    await s.capability.execute("browser_observe", { tab: s.tab });
+    const clicked = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "click", target: button },
+    });
+    assert.equal(clicked.observation?.effect?.kind, "unchanged");
+    assert.ok(clicked.observation!.page && clicked.observation!.page > 0);
+    assert.match(clicked.observation!.text, /Does nothing/);
+  } finally {
+    await s.close();
+  }
+});
+
+test("an action that loads a new document says it navigated", async () => {
+  const s = await setup(`<a href="${"/"}">Home</a>`);
+  try {
+    const observed = await s.capability.execute("browser_observe", { tab: s.tab });
+    const link = refAt(observed.observation!.text, /link "Home"/);
+    const clicked = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "click", target: link },
+    });
+    assert.equal(clicked.status, "succeeded");
+    assert.equal(clicked.observation?.effect?.kind, "navigated");
+  } finally {
+    await s.close();
+  }
+});

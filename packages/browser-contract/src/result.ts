@@ -133,6 +133,18 @@ const dialogSchema = z.object({
   message: z.string(),
   defaultValue: z.string(),
 });
+const browserEffectSchema = z.object({
+  kind: z.enum(["navigated", "changed", "unchanged"]),
+  changed: z.string().optional(),
+  removed: z.array(z.string()).optional(),
+  more: z.number().int().nonnegative().optional(),
+});
+/**
+ * What an action did to the page. `changed` holds the added or altered snapshot lines under
+ * their ancestors, `removed` the lines that went away, and `more` how many changed lines did not
+ * fit.
+ */
+export type BrowserEffect = z.infer<typeof browserEffectSchema>;
 export type BrowserObservation = {
   id: string;
   url: string;
@@ -147,6 +159,14 @@ export type BrowserObservation = {
   elements: { ref: string; role: string; name: string; options?: string[] }[];
   omitted?: { pages: number; recovery: string };
   changes?: { baseline: string; added: string[]; removed: string[] };
+  /**
+   * After an action: whether it loaded a new document, changed the page or left it as it was,
+   * with the changed lines and their ancestors, so the model sees the effect without reading the
+   * page again.
+   */
+  effect?: BrowserEffect;
+  /** The part of a long snapshot shown, when an action's result shows a later one. */
+  page?: number;
   resyncRequired?: boolean;
   screenshot?: z.infer<typeof screenshotSchema>;
   dialog?: z.infer<typeof dialogSchema>;
@@ -233,6 +253,8 @@ export const browserResultSchema: z.ZodType<BrowserResult> = z.object({
       changes: z
         .object({ baseline: z.string(), added: z.array(z.string()), removed: z.array(z.string()) })
         .optional(),
+      effect: browserEffectSchema.optional(),
+      page: z.number().int().nonnegative().optional(),
       resyncRequired: z.boolean().optional(),
       screenshot: screenshotSchema.optional(),
       dialog: dialogSchema.optional(),
