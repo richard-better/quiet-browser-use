@@ -137,13 +137,6 @@ function starts(pages: string[]) {
   return first;
 }
 
-/** The part a line of the whole snapshot is in. */
-export function partOf(starts: number[], line: number) {
-  let part = 0;
-  while (part + 1 < starts.length && starts[part + 1]! <= line) part++;
-  return part;
-}
-
 const CONTROLS = new Set([
   "button",
   "checkbox",

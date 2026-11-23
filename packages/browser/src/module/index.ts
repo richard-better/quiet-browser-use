@@ -46,8 +46,8 @@ import { OwnerControls } from "./live/owner-controls";
 import type { LiveFramePreview, OwnerInput } from "@quietlabs/browser-contract";
 import { targetFingerprint } from "./target";
 import { currentObservedIdentity, sameObservedIdentity } from "./target-identity";
-import { ariaEffect } from "./observation/aria-changes";
-import { ariaObservation, partOf } from "./observation/aria-observation";
+import { ariaEffect, partToShow } from "./observation/aria-changes";
+import { ariaObservation } from "./observation/aria-observation";
 import { keepObservedElements, observedElement } from "./observation/observed-elements";
 import { clickVerification } from "./observation/verification";
 import {
@@ -1398,17 +1398,20 @@ export class BrowserModule {
     // part where the change is, or else the part with the element it acted on.
     const choose = after
       ? (whole: string, starts: number[]) => {
-          if (!before || document === undefined || before.document !== document) {
+          // A document id that cannot be read is no sign of a new page; the diff tells.
+          if (!before || (document !== undefined && before.document !== document)) {
             if (before) effect = { kind: "navigated" };
             return 0;
           }
-          const { first, ...read } = ariaEffect(before.text, whole);
+          const { added, ...read } = ariaEffect(before.text, whole);
           effect = read;
-          if (first !== undefined) return partOf(starts, first);
-          const at = after.target
-            ? whole.split("\n").findIndex((line) => line.includes(`[ref=${after.target}]`))
-            : -1;
-          return at === -1 ? 0 : partOf(starts, at);
+          return partToShow({
+            lines: whole.split("\n"),
+            starts,
+            added,
+            target: after.target,
+            last: tab.shownPage ?? 0,
+          });
         }
       : undefined;
     const {
@@ -1419,6 +1422,7 @@ export class BrowserModule {
       ...captured
     } = await ariaObservation(tab.page, options, root, (value) => this.redact(task, value), choose);
     if (whole) tab.previousWhole = { document, text: whole };
+    if (whole && !options.search) tab.shownPage = shownPage;
     await keepObservedElements(tab.page);
     const url = this.redact(task, tab.page.url());
     const title = this.redact(task, await tab.page.title());

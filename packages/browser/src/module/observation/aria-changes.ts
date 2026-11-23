@@ -91,31 +91,49 @@ function backtrack(trace: Int32Array[], offset: number, n: number, m: number) {
 }
 
 const indentOf = (line: string) => line.search(/\S/);
-const unfocused = (line: string) => line.replace(" [active]", "");
+/**
+ * What a line says, without what a re-render alone changes: its indentation, its ref, and focus.
+ * A wrapper element added around a list re-indents every line under it, and a component that
+ * mounts afresh renumbers its refs; neither is a change the model needs to read.
+ */
+const sense = (line: string) =>
+  line
+    .replace(/ \[ref=[^\]]+\]/gu, "")
+    .replace(" [active]", "")
+    .trim();
+/** A bare wrapper, which says nothing about where on the page a line is. */
+const BARE_WRAPPER = /^- (generic|group|none|presentation)( \[[^\]]*\])*:?$/u;
 
 /**
  * The effect of an action on a page that kept its document: `unchanged`, or `changed` with the
- * added and altered lines shown under their ancestors, as the snapshot nests them.
+ * added and altered lines shown under their named ancestors, as the snapshot nests them, and
+ * `added`, the changed lines' numbers, for the caller to show the part where most changed.
  */
-export function ariaEffect(before: string, after: string): BrowserEffect & { first?: number } {
+export function ariaEffect(before: string, after: string): BrowserEffect & { added?: number[] } {
   if (before === after) return { kind: "unchanged" };
   const lines = after.split("\n");
   const old = before.split("\n");
-  // Focus moving to the element acted on is no change of the page.
-  const changes = lineChanges(old.map(unfocused), lines.map(unfocused));
+  const changes = lineChanges(old.map(sense), lines.map(sense));
   if (!changes) return { kind: "changed" };
   const { added, removed } = changes;
   // A line that only moved, as when a list is reordered, did not go away.
-  const remaining = new Set(lines.map((line) => unfocused(line).trim()));
+  const remaining = new Set(lines.map(sense));
   const gone = removed
-    .map((index) => unfocused(old[index]!).trim())
+    .map((index) => sense(old[index]!))
     .filter((line) => line && !remaining.has(line));
-  if (!added.length && !gone.length) return { kind: "unchanged" };
+  // New lines come first, then lines that only moved, as a sorted list's rows do; a bare wrapper
+  // that appeared around content says nothing new.
+  const previous = new Set(old.map(sense));
+  const meaningful = added.filter(
+    (index) => sense(lines[index]!) && !BARE_WRAPPER.test(sense(lines[index]!)),
+  );
+  const fresh = meaningful.filter((index) => !previous.has(sense(lines[index]!)));
+  const moved = meaningful.filter((index) => previous.has(sense(lines[index]!)));
+  if (!meaningful.length && !gone.length) return { kind: "unchanged" };
   const shown = new Set<number>();
-  const block: string[] = [];
   let size = 0;
   let more = 0;
-  for (const index of added) {
+  for (const index of [...fresh, ...moved]) {
     if (shown.has(index)) continue;
     // The line's ancestors say where on the page it is: in which dialog, list or form.
     const context: number[] = [];
@@ -123,7 +141,7 @@ export function ariaEffect(before: string, after: string): BrowserEffect & { fir
     for (let at = index - 1; at >= 0 && indent > 0; at--) {
       const own = indentOf(lines[at]!);
       if (own < indent) {
-        if (!shown.has(at)) context.unshift(at);
+        if (!shown.has(at) && !BARE_WRAPPER.test(lines[at]!.trim())) context.unshift(at);
         indent = own;
       }
     }
@@ -136,12 +154,44 @@ export function ariaEffect(before: string, after: string): BrowserEffect & { fir
     for (const at of piece) shown.add(at);
     size += length;
   }
-  for (const index of [...shown].sort((x, y) => x - y)) block.push(lines[index]!);
+  const block = [...shown].sort((x, y) => x - y).map((index) => lines[index]!);
   return {
     kind: "changed",
     ...(block.length ? { changed: block.join("\n") } : {}),
     ...(gone.length ? { removed: gone.slice(0, REMOVED_LINES) } : {}),
     ...(more ? { more } : {}),
-    ...(added.length ? { first: added[0] } : {}),
+    ...(meaningful.length ? { added: fresh.length ? fresh : moved } : {}),
   };
+}
+
+/**
+ * The part an action's result shows: the one where the most changed text is, then the one with
+ * the element acted on, then the one the model last read.
+ */
+export function partToShow(options: {
+  lines: string[];
+  starts: number[];
+  added?: number[];
+  target?: string;
+  last: number;
+}) {
+  const { lines, starts, added, target, last } = options;
+  const partOf = (line: number) => {
+    let part = 0;
+    while (part + 1 < starts.length && starts[part + 1]! <= line) part++;
+    return part;
+  };
+  const at = target ? lines.findIndex((line) => line.includes(`[ref=${target}]`)) : -1;
+  const near = at === -1 ? undefined : partOf(at);
+  if (added?.length) {
+    const weight = new Map<number, number>();
+    for (const index of added) {
+      const part = partOf(index);
+      weight.set(part, (weight.get(part) ?? 0) + lines[index]!.length);
+    }
+    const best = Math.max(...weight.values());
+    const heaviest = [...weight].filter(([, value]) => value === best).map(([part]) => part);
+    return near !== undefined && heaviest.includes(near) ? near : heaviest[0]!;
+  }
+  return near ?? Math.min(last, starts.length - 1);
 }

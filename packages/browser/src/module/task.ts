@@ -58,6 +58,8 @@ export type Tab = {
   previousText?: { id: string; url: string; scope: string; text: string };
   /** The whole page's last snapshot and its document, which an action's effect is read against. */
   previousWhole?: { document: number | undefined; text: string };
+  /** The part of a long page last shown, which a result that changed nothing shows again. */
+  shownPage?: number;
   /**
    * The tag on the refs of the tab's document. Aria refs name one element for as long as its
    * document lives, and a new document numbers its elements afresh, so a ref only acts in the tab

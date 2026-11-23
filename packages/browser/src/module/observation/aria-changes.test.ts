@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ariaEffect, lineChanges } from "./aria-changes";
+import { ariaEffect, lineChanges, partToShow } from "./aria-changes";
 
 const page = (...lines: string[]) => lines.join("\n");
 
@@ -28,8 +28,8 @@ describe("ariaEffect", () => {
         '    - button "Sort Most helpful" [ref=e4]',
       ),
     );
-    expect(effect.removed).toEqual(['- button "Sort Relevance" [ref=e4]']);
-    expect(effect.first).toBe(3);
+    expect(effect.removed).toEqual(['- button "Sort Relevance"']);
+    expect(effect.added).toEqual([3]);
   });
 
   test("an opened listbox shows its options without the untouched page", () => {
@@ -83,6 +83,54 @@ describe("ariaEffect", () => {
     const effect = ariaEffect(before, after);
     expect(effect.changed!.length).toBeLessThanOrEqual(3_000);
     expect(effect.more).toBeGreaterThan(0);
+  });
+});
+
+describe("re-renders", () => {
+  test("a wrapper that re-indents a list, with refs renumbered, is no change", () => {
+    const before = page(
+      "- list [ref=e1]:",
+      '  - listitem [ref=e2]: "A"',
+      '  - listitem [ref=e3]: "B"',
+    );
+    const after = page(
+      "- generic [ref=e9]:",
+      "  - list [ref=e10]:",
+      '    - listitem [ref=e11]: "A"',
+      '    - listitem [ref=e12]: "B"',
+    );
+    expect(ariaEffect(before, after)).toEqual({ kind: "unchanged" });
+  });
+
+  test("bare wrappers are left out of a change's ancestors", () => {
+    const before = page(
+      '- dialog "Filters" [ref=e1]:',
+      "  - generic [ref=e2]:",
+      "    - generic [ref=e3]:",
+    );
+    const after = page(
+      '- dialog "Filters" [ref=e1]:',
+      "  - generic [ref=e2]:",
+      "    - generic [ref=e3]:",
+      '      - checkbox "Climate Controlled" [checked] [ref=e4]',
+    );
+    expect(ariaEffect(before, after).changed).toBe(
+      page(
+        '- dialog "Filters" [ref=e1]:',
+        '      - checkbox "Climate Controlled" [checked] [ref=e4]',
+      ),
+    );
+  });
+});
+
+describe("partToShow", () => {
+  const lines = ["a", "b [ref=e2]", "c", "a much longer changed line", "e"];
+  test("shows the part where the most changed text is", () => {
+    expect(partToShow({ lines, starts: [0, 2], added: [0, 3], target: "e2", last: 0 })).toBe(1);
+  });
+  test("with no change, the part with the element acted on, else the last part read", () => {
+    expect(partToShow({ lines, starts: [0, 2], target: "e2", last: 1 })).toBe(0);
+    expect(partToShow({ lines, starts: [0, 2], last: 1 })).toBe(1);
   });
 });
 
