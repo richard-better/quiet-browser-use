@@ -267,3 +267,22 @@ for (const cover of [
     }
   });
 }
+
+test("third covered click reports its recipient when the covering button navigates", async () => {
+  const s = await setup(
+    `<button>Continue</button><button aria-label="Accept cookies" style="position:fixed;inset:0" onclick="location.href='/help'">Accept cookies</button>`,
+    250,
+  );
+  try {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const refused = await act(s, "Continue", { type: "click" });
+      assert.equal(refused.status, "failed", refused.message);
+    }
+    const result = await act(s, "Continue", { type: "click" });
+    assert.equal(result.status, "succeeded", result.message);
+    assert.match(result.message!, /button "Accept cookies"/);
+    assert.match(result.observation!.url, /help/);
+  } finally {
+    await s.close();
+  }
+});

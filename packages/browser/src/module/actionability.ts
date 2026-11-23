@@ -180,28 +180,35 @@ export async function clickCoveredCentre(page: Page, target: ElementHandle, guar
   const receipt = await target.evaluateHandle((node) => {
     if (!(node instanceof Element)) throw new Error("The click target is not an element.");
     const document = node.ownerDocument;
+    let finish: ((recipient: string) => void) | undefined;
+    const received = new Promise<string>((resolve) => {
+      finish = resolve;
+    });
     const state = {
-      recipient: "",
+      received,
       capture(event: Event) {
         const hit = event.composedPath()[0];
         if (!(hit instanceof Element)) return;
         const tag = hit.tagName.toLowerCase();
         const name = hit.getAttribute("aria-label");
-        state.recipient = name ? `${tag} ${JSON.stringify(name)}` : tag;
+        finish?.(name ? `${tag} ${JSON.stringify(name)}` : tag);
       },
       cleanup() {
         document.removeEventListener("click", state.capture, true);
+        finish?.("no element (no click event)");
       },
     };
     document.addEventListener("click", state.capture, { capture: true, once: true });
     return state;
   });
+  // Receive the click during capture, before its handler can navigate away from this document.
+  const received = receipt.evaluate((state) => state.received).catch(() => undefined);
   try {
     guard();
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-    return await receipt.evaluate((state) => state.recipient || "no element (no click event)");
   } finally {
     await receipt.evaluate((state) => state.cleanup()).catch(() => {});
     await receipt.dispose().catch(() => {});
   }
+  return (await received) ?? "an element whose document navigated before its click could be read";
 }
