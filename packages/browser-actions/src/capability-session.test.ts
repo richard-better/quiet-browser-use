@@ -374,3 +374,55 @@ test("an action's result leads with what it changed and shows the part it change
   const again = await session.act({ type: "tab", index: 5 });
   assert.equal(again.snapshot.effect, undefined);
 });
+
+test("editing shortcuts use the platform modifier while other Control chords stay literal", async () => {
+  const page = { id: "o1", url: "https://example.test/", title: "Form", text: "", elements: [] };
+  const keys: string[] = [];
+  const session = await openCapabilitySession({
+    start: { url: page.url },
+    capability: {
+      async execute(name, input) {
+        if (name === "browser_tabs") return { status: "succeeded", tabs: [] };
+        if (name === "browser_act") keys.push((input as { action: { key: string } }).action.key);
+        return { status: "succeeded", tab: "k1", observation: page };
+      },
+    },
+  });
+  for (const key of [
+    "Control+a",
+    "Control+c",
+    "Control+v",
+    "Control+x",
+    "Control+z",
+    "Control+Shift+Z",
+    "Control+y",
+    "Shift+Control+a",
+    "Control+ArrowLeft",
+    "Alt+Control+a",
+    "Meta+a",
+    "Enter",
+  ])
+    await session.act({ type: "press", key });
+  assert.deepEqual(keys, [
+    "ControlOrMeta+a",
+    "ControlOrMeta+c",
+    "ControlOrMeta+v",
+    "ControlOrMeta+x",
+    "ControlOrMeta+z",
+    "ControlOrMeta+Shift+Z",
+    "ControlOrMeta+y",
+    "Shift+ControlOrMeta+a",
+    "Control+ArrowLeft",
+    "Alt+Control+a",
+    "Meta+a",
+    "Enter",
+  ]);
+});
+
+test("a requested ten-second wait lasts ten seconds", { timeout: 15_000 }, async () => {
+  const session = await sessionWith({ status: "succeeded" }, "browser_act");
+  const started = performance.now();
+  const result = await session.act({ type: "wait", seconds: 10 });
+  assert.ok(performance.now() - started >= 9_500);
+  assert.equal(result.ok, true);
+});

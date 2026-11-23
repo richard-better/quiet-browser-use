@@ -18,7 +18,7 @@ import { browserDetailsOf, type BrowserDetails } from "@quietlabs/browser-contra
 import type { ActResult, BrowserAction, BrowserSession, Screenshot, Snapshot } from "./actions";
 
 /** The longest plain wait, in seconds; waiting for text is bounded by the browser service. */
-const LONGEST_WAIT = 5;
+const LONGEST_WAIT = 10;
 const SCROLL_PIXELS = 800;
 
 export async function openCapabilitySession(options: {
@@ -186,8 +186,16 @@ export async function openCapabilitySession(options: {
           return { ok: true, snapshot: shown };
         return settled(await act({ type: "click", target: action.ref }));
       }
-      case "press":
-        return settled(await act({ type: "press", key: action.key }));
+      case "press": {
+        const chord = action.key.split("+");
+        const shortcut =
+          /^[acvxzy]$/iu.test(chord.at(-1) ?? "") &&
+          chord.slice(0, -1).every((key) => key === "Control" || key === "Shift");
+        const key = shortcut
+          ? chord.map((key) => (key === "Control" ? "ControlOrMeta" : key)).join("+")
+          : action.key;
+        return settled(await act({ type: "press", key }));
+      }
       case "scroll":
         return settled(
           await act({
