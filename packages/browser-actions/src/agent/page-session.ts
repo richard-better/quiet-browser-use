@@ -178,7 +178,7 @@ export class PageSession {
   private sentSelections?: string;
   private readonly unchangedFailures = new WeakSet<ActResult>();
   private failedCall?: { key: string; state: string; message: string };
-  private readonly calls: string[] = [];
+  private readonly calls: { key: string; state: string; type: BrowserAction["type"] }[] = [];
 
   /** Pages the owner's rules stopped this agent from opening, and why; they stay stopped. */
   private readonly refused = new Map<string, string>();
@@ -323,11 +323,12 @@ export class PageSession {
     this.steps.push(`extract ${url}`.slice(0, 160));
   }
 
-  /** Keep selected inputs available when old page snapshots leave the model's context. */
+  /** The observed page at tool entry, so a batch compares against all of its actions. */
   state() {
     return pageState(this.latest);
   }
 
+  /** Keep selected inputs available when old page snapshots leave the model's context. */
   render(result: ActResult, failure?: string, before?: string) {
     if (
       this.unchangedFailures.has(result) &&
@@ -373,16 +374,28 @@ export class PageSession {
   async perform(stepId: string, action: BrowserAction, signal: AbortSignal): Promise<ActResult> {
     const key = JSON.stringify(action);
     const before = this.state();
-    this.calls.push(key);
+    this.calls.push({ key, state: before, type: action.type });
     if (this.calls.length > 4) this.calls.shift();
     const [a, b, c, d] = this.calls;
-    const cycle = this.calls.length === 4 && a !== b && a === c && b === d;
+    const cycle =
+      this.calls.length === 4 &&
+      a!.key !== b!.key &&
+      a!.key === c!.key &&
+      b!.key === d!.key &&
+      b!.state === d!.state;
     const repeated = this.failedCall?.key === key && this.failedCall.state === before;
     if (this.latest && (cycle || repeated)) {
+      const reason = cycle
+        ? "Refused: A-B-A-B cycle of identical calls detected on the same page state."
+        : `Refused: this identical call already failed on the unchanged page. ${this.failedCall!.message}`;
+      const advice =
+        cycle && a!.type === "tab" && b!.type === "tab"
+          ? "Both tabs' snapshots stay in history. Read those snapshots instead of switching back and forth."
+          : `Choose a different approach: ${repeated && /covered by|covering element/iu.test(this.failedCall!.message) ? "click the covering element named in the error, " : ""}use page_press on the focused element, or take a screenshot then use page_click_at.`;
       const result: ActResult = {
         ok: false,
         snapshot: this.latest,
-        message: `${cycle ? "Refused: A-B-A-B cycle of identical calls detected." : `Refused: this identical call already failed on the unchanged page. ${this.failedCall!.message}`} Choose a different approach: click the covering element named in the error, use page_press on the focused element, or take a screenshot then use page_click_at. Do not repeat these calls.`,
+        message: `${reason} ${advice} Do not repeat these calls.`,
       };
       this.unchangedFailures.add(result);
       return result;

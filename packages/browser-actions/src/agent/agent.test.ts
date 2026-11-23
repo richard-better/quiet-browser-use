@@ -907,3 +907,76 @@ test("a batch failure retains the snapshot when an earlier action changed the pa
     assert.equal(result.failure, undefined, result.error);
   }
 });
+
+test("alternating calls keep running when the page advances", async () => {
+  const site = shop();
+  let advances = 0;
+  const browser: BrowserCapability = {
+    async execute(name, input, signal) {
+      if (name === "browser_act" && (input as { action: { type: string } }).action.type === "press")
+        advances++;
+      const result = await site.capability.execute(name, input, signal);
+      if (result.observation) result.observation.text += `\n- paragraph: Progress ${advances}`;
+      return result;
+    },
+  };
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    ...["ArrowDown", "ArrowUp", "ArrowDown", "ArrowUp"].map((key) => () => ({
+      calls: [call("page_press", { key })],
+    })),
+    ({ results }) => {
+      assert.doesNotMatch(results.at(-1)!, /Refused/u);
+      return { calls: [report("Advanced", [], "blocked")] };
+    },
+  ]);
+  const result = await agent({ model, browser }).run().result;
+  assert.equal(result.failure, undefined, result.error);
+  assert.equal(advances, 4);
+});
+
+test("a tab switch cycle explains that both snapshots remain in history", async () => {
+  const site = shop();
+  const browser: BrowserCapability = {
+    async execute(name, input, signal) {
+      const result = await site.capability.execute(name, input, signal);
+      if (name === "browser_tabs" && result.tabs)
+        result.tabs.push({ ...result.tabs[0]!, id: "k2", opener: "k1", active: false });
+      return result;
+    },
+  };
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    ...[1, 0, 1, 0].map((index) => () => ({ calls: [call("page_switch_tab", { index })] })),
+    ({ results }) => {
+      assert.match(results.at(-1)!, /A-B-A-B cycle/u);
+      assert.match(results.at(-1)!, /Both tabs' snapshots stay in history/u);
+      assert.doesNotMatch(results.at(-1)!, /covering element/u);
+      return { calls: [report("Stopped", [], "blocked")] };
+    },
+  ]);
+  const result = await agent({ model, browser }).run().result;
+  assert.equal(result.failure, undefined, result.error);
+});
+
+test("a repeated failure without a covering element does not suggest clicking one", async () => {
+  const site = shop();
+  const browser: BrowserCapability = {
+    execute: (name, input, signal) =>
+      name === "browser_act"
+        ? Promise.resolve({ status: "failed", message: "Target disappeared" })
+        : site.capability.execute(name, input, signal),
+  };
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_click", { ref: "k1:e1" })] }),
+    () => ({ calls: [call("page_click", { ref: "k1:e1" })] }),
+    ({ results }) => {
+      assert.match(results.at(-1)!, /identical call already failed/u);
+      assert.doesNotMatch(results.at(-1)!, /covering element/u);
+      return { calls: [report("Stopped", [], "blocked")] };
+    },
+  ]);
+  const result = await agent({ model, browser }).run().result;
+  assert.equal(result.failure, undefined, result.error);
+});
