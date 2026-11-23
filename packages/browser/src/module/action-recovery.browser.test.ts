@@ -238,3 +238,32 @@ test("label interception uses the DOM association after scrolling changes the hi
     await s.close();
   }
 });
+
+for (const cover of [
+  {
+    html: `<button aria-label="Accept cookies" style="position:fixed;inset:0" onclick="document.querySelector('output').textContent=event.isTrusted ? 'accepted' : 'untrusted'">Accept cookies</button>`,
+    recipient: /button "Accept cookies"/,
+  },
+  {
+    html: `<nav style="position:fixed;inset:0;background:white" onclick="document.querySelector('output').textContent=event.isTrusted ? 'accepted' : 'untrusted'"></nav>`,
+    recipient: /nav/,
+  },
+]) {
+  test(`third covered click reaches and reports the covering element: ${cover.recipient}`, async () => {
+    const s = await setup(`<button>Continue</button>${cover.html}<output></output>`, 250);
+    try {
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        const refused = await act(s, "Continue", { type: "click" });
+        assert.equal(refused.status, "failed", refused.message);
+        assert.match(refused.message!, /covered/);
+        assert.equal(await s.page.locator("output").textContent(), "");
+      }
+      const clicked = await act(s, "Continue", { type: "click" });
+      assert.equal(clicked.status, "succeeded", clicked.message);
+      assert.equal(await s.page.locator("output").textContent(), "accepted");
+      assert.match(clicked.message!, cover.recipient);
+    } finally {
+      await s.close();
+    }
+  });
+}

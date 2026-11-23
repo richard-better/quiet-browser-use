@@ -59,6 +59,7 @@ import {
   coverDecoratesField,
   linkOf,
   passiveCoverPoint,
+  clickCoveredCentre,
 } from "./actionability";
 import { elementAtPoint } from "./observation/point";
 import { captureVisual, validateVisual } from "./observation/visual";
@@ -1634,6 +1635,8 @@ export class BrowserModule {
     /** Where a click on a covered link goes instead of clicking. */
     let followLink: string | undefined;
     let dispatchCoveredClick = false;
+    let retryCoveredClick = false;
+    let coveredClickRecipient: string | undefined;
     /** A field under its own icon, which typing reaches without the pointer. */
     let decoratedField = false;
     const keyboardTarget: { element: ElementHandle | null } = { element: null };
@@ -1698,8 +1701,15 @@ export class BrowserModule {
               await target.waitForElementState("editable", { timeout: this.actionability });
             decoratedField = true;
           }
-          if (!link && !dispatchCoveredClick && !coveredPoint && !decoratedField)
-            throw new BrowserFailure(refusedInput(error) ?? blockedReason(error));
+          if (!link && !dispatchCoveredClick && !coveredPoint && !decoratedField) {
+            if (
+              action.type === "click" &&
+              blocked === "covered" &&
+              tab.recovery.retryCoveredClick(attemptKey(action))
+            )
+              retryCoveredClick = true;
+            else throw new BrowserFailure(refusedInput(error) ?? blockedReason(error));
+          }
           if (link) followLink = this.destination(link);
         }
         await this.target(tab, reference);
@@ -1771,6 +1781,8 @@ export class BrowserModule {
                 await target!.evaluate((node) => {
                   if (node instanceof HTMLElement) node.click();
                 });
+              else if (retryCoveredClick)
+                coveredClickRecipient = await clickCoveredCentre(page, target!, guard);
               else if (coveredPoint) await page.mouse.click(coveredPoint.x, coveredPoint.y);
               else if (this.humanInput) await clickElement(page, target!, guard, signal);
               else await target!.click({ noWaitAfter: true });
@@ -1959,7 +1971,15 @@ export class BrowserModule {
           observation,
           artifacts: this.artifacts(task),
           message:
-            downloadError || (resultTab !== tab ? "Opened and followed the new tab." : undefined),
+            [
+              downloadError,
+              coveredClickRecipient
+                ? `After two covered-click refusals, clicked the target's centre with the pointer. The click reached ${coveredClickRecipient}.`
+                : undefined,
+              resultTab !== tab ? "Opened and followed the new tab." : undefined,
+            ]
+              .filter(Boolean)
+              .join(" ") || undefined,
         };
       } catch (error) {
         this.invalidate(tab);

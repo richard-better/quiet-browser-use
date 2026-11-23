@@ -3,7 +3,7 @@
  * covered link would have gone. Most failures are items in a closed menu or under a banner:
  * saying so lets the model open the menu, and a link can simply be followed.
  */
-import type { ElementHandle } from "patchright";
+import type { ElementHandle, Page } from "patchright";
 
 /**
  * Whether the element went away under the call, before anything reached it: the page re-rendered
@@ -171,4 +171,37 @@ export async function passiveCoverPoint(element: ElementHandle) {
     if (!inside && !equal) return undefined;
     return { x, y };
   });
+}
+
+/** A real pointer click, recording the event target before a site's click handler removes it. */
+export async function clickCoveredCentre(page: Page, target: ElementHandle, guard: () => void) {
+  const box = await target.boundingBox();
+  if (!box) throw new Error("The covered target has no visible box.");
+  const receipt = await target.evaluateHandle((node) => {
+    if (!(node instanceof Element)) throw new Error("The click target is not an element.");
+    const document = node.ownerDocument;
+    const state = {
+      recipient: "",
+      capture(event: Event) {
+        const hit = event.composedPath()[0];
+        if (!(hit instanceof Element)) return;
+        const tag = hit.tagName.toLowerCase();
+        const name = hit.getAttribute("aria-label");
+        state.recipient = name ? `${tag} ${JSON.stringify(name)}` : tag;
+      },
+      cleanup() {
+        document.removeEventListener("click", state.capture, true);
+      },
+    };
+    document.addEventListener("click", state.capture, { capture: true, once: true });
+    return state;
+  });
+  try {
+    guard();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    return await receipt.evaluate((state) => state.recipient || "no element (no click event)");
+  } finally {
+    await receipt.evaluate((state) => state.cleanup()).catch(() => {});
+    await receipt.dispose().catch(() => {});
+  }
 }

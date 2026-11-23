@@ -24,6 +24,7 @@ export class BrowserRecovery {
   /** Attempts without visible progress, by `attemptKey`; any progress clears them all. */
   private unproductive = new Map<string, number>();
   private inspectRequired = false;
+  private coveredClicks = new Map<string, number>();
   /**
    * The dialog the uncertain action opened, if it opened one. The open dialog is that action's
    * observed effect, and the page takes no other input until it is resolved, so accepting or
@@ -63,6 +64,12 @@ export class BrowserRecovery {
     if (continuesUncertain) this.observed();
     return undefined;
   }
+  /** Two covered refusals are enough: the next click tests what actually receives the pointer. */
+  retryCoveredClick(key: string) {
+    const attempts = (this.coveredClicks.get(key) ?? 0) + 1;
+    this.coveredClicks.set(key, attempts);
+    return attempts >= 3;
+  }
   observed() {
     this.inspectRequired = false;
     this.openedDialog = undefined;
@@ -80,11 +87,14 @@ export class BrowserRecovery {
       this.inspectRequired = true;
       this.openedDialog = openedDialog;
     }
-    if (status === "succeeded" && changed) this.unproductive.clear();
-    else this.unproductive.set(key, (this.unproductive.get(key) ?? 0) + 1);
+    if (status === "succeeded" && changed) {
+      this.unproductive.clear();
+      this.coveredClicks.clear();
+    } else this.unproductive.set(key, (this.unproductive.get(key) ?? 0) + 1);
   }
   resume() {
     this.unproductive.clear();
+    this.coveredClicks.clear();
     this.inspectRequired = false;
     this.openedDialog = undefined;
   }
