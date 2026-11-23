@@ -868,3 +868,42 @@ test("report evidence reveals refs outside the last part and continues after a r
   await agent({ model, browser, checks: checks().checks }).run().result;
   assert.deepEqual(reveals, ["k2:e1", "k1:e99", "k1:e1"]);
 });
+
+test("a batch failure retains the snapshot when an earlier action changed the page", async () => {
+  for (const text of ["Updated", ""]) {
+    const site = shop();
+    const browser: BrowserCapability = {
+      execute: (name, input, signal) => {
+        if (
+          name === "browser_act" &&
+          (input as { action: { type: string } }).action.type === "click"
+        )
+          return Promise.resolve({ status: "failed", message: "Target unavailable" });
+        return site.capability.execute(name, input, signal);
+      },
+    };
+    const { model } = scripted([
+      () => ({ calls: [open] }),
+      () => ({
+        calls: [
+          call("page_batch", {
+            actions: [
+              { type: "type", ref: "k1:e2", text },
+              { type: "click", ref: "k1:e1" },
+            ],
+          }),
+        ],
+      }),
+      ({ results }) => {
+        assert.match(results.at(-1)!, /Failed at action 2 of 2/u);
+        if (text) {
+          assert.match(results.at(-1)!, /page snapshot/u);
+          assert.match(results.at(-1)!, /Updated/u);
+        } else assert.doesNotMatch(results.at(-1)!, /page snapshot/u);
+        return { calls: [report("Stopped", [], "blocked")] };
+      },
+    ]);
+    const result = await agent({ model, browser }).run().result;
+    assert.equal(result.failure, undefined, result.error);
+  }
+});

@@ -354,6 +354,7 @@ export function agentTools(options: {
         { toolCallId, abortSignal }: { toolCallId: string; abortSignal?: AbortSignal },
       ) =>
         step("page_batch", input, abortSignal, async (signal) => {
+          const beforeState = page.state();
           const before = (await page.binding())?.url;
           let result: ActResult | undefined;
           let startUrl: string | undefined;
@@ -374,7 +375,7 @@ export function agentTools(options: {
             if (status) {
               guard.stop();
               return {
-                text: page.render(result, status),
+                text: page.render(result, status, beforeState),
                 ok: false,
                 url: result.snapshot.url,
               };

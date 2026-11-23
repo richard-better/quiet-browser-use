@@ -151,6 +151,15 @@ async function approved(approval: Promise<Approved>) {
   return (await approval) ?? undefined;
 }
 
+function pageState(page: Snapshot | undefined) {
+  return JSON.stringify([
+    page?.url,
+    squeeze(page?.full ?? ""),
+    page?.dialog,
+    page?.tabs.find((tab) => tab.active)?.index,
+  ]);
+}
+
 export class PageSession {
   private session?: Promise<Session>;
   /** Every page this agent read, newest last, to check quoted evidence against. */
@@ -315,8 +324,16 @@ export class PageSession {
   }
 
   /** Keep selected inputs available when old page snapshots leave the model's context. */
-  render(result: ActResult, failure?: string) {
-    if (this.unchangedFailures.has(result)) return `Failed: ${failure ?? result.message}`;
+  state() {
+    return pageState(this.latest);
+  }
+
+  render(result: ActResult, failure?: string, before?: string) {
+    if (
+      this.unchangedFailures.has(result) &&
+      (before === undefined || before === pageState(result.snapshot))
+    )
+      return `Failed: ${failure ?? result.message}`;
     if (failure) result = { ...result, ok: false, message: failure };
     const rendered = renderActResult(result);
     const key = `${result.snapshot.url}\n${this.selections ?? ""}`;
@@ -355,9 +372,7 @@ export class PageSession {
   /** Runs one action, checking first whether the site keeps it and stopping it if so. */
   async perform(stepId: string, action: BrowserAction, signal: AbortSignal): Promise<ActResult> {
     const key = JSON.stringify(action);
-    const state = (page: Snapshot | undefined) =>
-      JSON.stringify([page?.url, squeeze(page?.full ?? ""), page?.dialog]);
-    const before = state(this.latest);
+    const before = this.state();
     this.calls.push(key);
     if (this.calls.length > 4) this.calls.shift();
     const [a, b, c, d] = this.calls;
@@ -373,7 +388,7 @@ export class PageSession {
       return result;
     }
     const result = await this.performAction(stepId, action, signal);
-    if (!result.ok && before === state(result.snapshot)) {
+    if (!result.ok && before === pageState(result.snapshot)) {
       this.unchangedFailures.add(result);
       this.failedCall = { key, state: before, message: result.message ?? "Action failed." };
     } else this.failedCall = undefined;
