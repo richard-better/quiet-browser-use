@@ -684,7 +684,7 @@ test("the last quarter counts turns and the final turn forces a report", async (
   const result = await agent({ model, browser: site.capability, maxSteps: 4 }).run().result;
   assert.equal(result.steps, 4);
   assert.equal(result.findings, "Partial findings");
-  assert.equal(result.failure, undefined);
+  assert.equal(result.failure, undefined, result.error);
 });
 
 test("unchanged failures stay concise and an identical retry is refused with alternatives", async () => {
@@ -719,7 +719,8 @@ test("unchanged failures stay concise and an identical retry is refused with alt
       return { calls: [report("Blocked", [], "blocked")] };
     },
   ]);
-  await agent({ model, browser }).run().result;
+  const result = await agent({ model, browser }).run().result;
+  assert.equal(result.failure, undefined, result.error);
   assert.equal(clicks, 1);
 });
 
@@ -735,7 +736,8 @@ test("A-B-A-B action cycles are refused", async () => {
       return { calls: [report("Stopped cycle", [], "blocked")] };
     },
   ]);
-  await agent({ model, browser: site.capability }).run().result;
+  const result = await agent({ model, browser: site.capability }).run().result;
+  assert.equal(result.failure, undefined, result.error);
   assert.equal(site.acts().length, 3);
 });
 
@@ -761,7 +763,9 @@ test("a failed coordinate click returns a fresh screenshot", async () => {
       return { calls: [report("Blocked", [], "blocked")] };
     },
   ]);
-  await agent({ model, browser, access: "owner", approveStep: async () => {} }).run().result;
+  const result = await agent({ model, browser, access: "owner", approveStep: async () => {} }).run()
+    .result;
+  assert.equal(result.failure, undefined, result.error);
   assert.equal(site.calls.filter((entry) => entry.input.screenshot).length, 2);
 });
 
@@ -772,7 +776,7 @@ test("historical selections follow the status and are sent only on change or URL
     () => ({ calls: [call("page_type", { ref: "k1:e2", text: "Chosen" })] }),
     () => ({ calls: [call("page_click", { ref: "k1:e1" })] }),
     ({ results }) => {
-      assert.match(results.at(-1)!, /Done\.\n\nHistorical form selections/u);
+      assert.match(JSON.parse(results.at(-1)!).value, /Done\.\n\nHistorical form selections/u);
       assert.match(results.at(-1)!, /Chosen/u);
       return { calls: [call("page_read")] };
     },
@@ -781,9 +785,44 @@ test("historical selections follow the status and are sent only on change or URL
       return { calls: [call("page_navigate", { url: "https://shop.test/other" })] };
     },
     ({ results }) => {
-      assert.match(results.at(-1)!, /Done\.\n\nHistorical form selections/u);
+      assert.match(JSON.parse(results.at(-1)!).value, /Done\.\n\nHistorical form selections/u);
       return { calls: [report("Partial", [], "blocked")] };
     },
   ]);
-  await agent({ model, browser: site.capability }).run().result;
+  const result = await agent({ model, browser: site.capability }).run().result;
+  assert.equal(result.failure, undefined, result.error);
+});
+
+test("a failure that changes the page shows the new snapshot and permits another attempt", async () => {
+  const site = shop();
+  let clicks = 0;
+  const browser: BrowserCapability = {
+    async execute(name, input, signal) {
+      if (
+        name === "browser_act" &&
+        (input as { action: { type: string } }).action.type === "click"
+      ) {
+        clicks++;
+        return { status: "failed", message: "Not yet ready" };
+      }
+      const result = await site.capability.execute(name, input, signal);
+      if (clicks && result.observation) result.observation.text += "\n- status: Please try again";
+      return result;
+    },
+  };
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_click", { ref: "k1:e1" })] }),
+    ({ results }) => {
+      assert.match(results.at(-1)!, /page snapshot.*Please try again/u);
+      return { calls: [call("page_click", { ref: "k1:e1" })] };
+    },
+    ({ results }) => {
+      assert.doesNotMatch(results.at(-1)!, /page snapshot/u);
+      return { calls: [report("Blocked", [], "blocked")] };
+    },
+  ]);
+  const result = await agent({ model, browser }).run().result;
+  assert.equal(result.failure, undefined, result.error);
+  assert.equal(clicks, 2);
 });
