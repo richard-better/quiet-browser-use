@@ -166,6 +166,10 @@ export class PageSession {
   /** The page it read last, in the browser or extracted, which the finish check reads. */
   private current?: Snapshot;
   private selections?: string;
+  private readonly unchangedFailures = new WeakSet<ActResult>();
+  private failedCall?: { key: string; state: string; message: string };
+  private readonly calls: string[] = [];
+
   /** Pages the owner's rules stopped this agent from opening, and why; they stay stopped. */
   private readonly refused = new Map<string, string>();
 
@@ -310,7 +314,9 @@ export class PageSession {
   }
 
   /** Keep selected inputs available when old page snapshots leave the model's context. */
-  render(result: ActResult) {
+  render(result: ActResult, failure?: string) {
+    if (this.unchangedFailures.has(result)) return `Failed: ${failure ?? result.message}`;
+    if (failure) result = { ...result, ok: false, message: failure };
     return [this.selections, renderActResult(result)].filter(Boolean).join("\n\n");
   }
 
@@ -342,6 +348,37 @@ export class PageSession {
 
   /** Runs one action, checking first whether the site keeps it and stopping it if so. */
   async perform(stepId: string, action: BrowserAction, signal: AbortSignal): Promise<ActResult> {
+    const key = JSON.stringify(action);
+    const state = (page: Snapshot | undefined) =>
+      JSON.stringify([page?.url, squeeze(page?.full ?? ""), page?.dialog]);
+    const before = state(this.latest);
+    this.calls.push(key);
+    if (this.calls.length > 4) this.calls.shift();
+    const [a, b, c, d] = this.calls;
+    const cycle = this.calls.length === 4 && a !== b && a === c && b === d;
+    const repeated = this.failedCall?.key === key && this.failedCall.state === before;
+    if (this.latest && (cycle || repeated)) {
+      const result: ActResult = {
+        ok: false,
+        snapshot: this.latest,
+        message: `${cycle ? "Refused: A-B-A-B cycle of identical calls detected." : `Refused: this identical call already failed on the unchanged page. ${this.failedCall!.message}`} Choose a different approach: click the covering element named in the error, use page_press on the focused element, or take a screenshot then use page_click_at. Do not repeat these calls.`,
+      };
+      this.unchangedFailures.add(result);
+      return result;
+    }
+    const result = await this.performAction(stepId, action, signal);
+    if (!result.ok && before === state(result.snapshot)) {
+      this.unchangedFailures.add(result);
+      this.failedCall = { key, state: before, message: result.message ?? "Action failed." };
+    } else this.failedCall = undefined;
+    return result;
+  }
+
+  private async performAction(
+    stepId: string,
+    action: BrowserAction,
+    signal: AbortSignal,
+  ): Promise<ActResult> {
     const start = this.context.start;
     // Navigating before any tab is open opens one at that page, which is the whole step.
     const opens = !this.session && action.type === "navigate" && !(start && "tab" in start);

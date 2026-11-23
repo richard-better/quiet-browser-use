@@ -686,3 +686,81 @@ test("the last quarter counts turns and the final turn forces a report", async (
   assert.equal(result.findings, "Partial findings");
   assert.equal(result.failure, undefined);
 });
+
+test("unchanged failures stay concise and an identical retry is refused with alternatives", async () => {
+  const site = shop();
+  let clicks = 0;
+  const browser: BrowserCapability = {
+    execute: (name, input, signal) => {
+      if (
+        name === "browser_act" &&
+        (input as { action: { type: string } }).action.type === "click"
+      ) {
+        clicks++;
+        return Promise.resolve({
+          status: "failed",
+          message: 'Covered by button "Accept cookies".',
+        });
+      }
+      return site.capability.execute(name, input, signal);
+    },
+  };
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_click", { ref: "k1:e1" })] }),
+    ({ results }) => {
+      assert.match(results.at(-1)!, /Failed: Covered by button/u);
+      assert.doesNotMatch(results.at(-1)!, /page snapshot/u);
+      return { calls: [call("page_click", { ref: "k1:e1" })] };
+    },
+    ({ results }) => {
+      assert.match(results.at(-1)!, /Refused: this identical call/u);
+      assert.match(results.at(-1)!, /Accept cookies.*page_press.*page_click_at/u);
+      return { calls: [report("Blocked", [], "blocked")] };
+    },
+  ]);
+  await agent({ model, browser }).run().result;
+  assert.equal(clicks, 1);
+});
+
+test("A-B-A-B action cycles are refused", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    ...["ArrowDown", "ArrowUp", "ArrowDown", "ArrowUp"].map((key) => () => ({
+      calls: [call("page_press", { key })],
+    })),
+    ({ results }) => {
+      assert.match(results.at(-1)!, /A-B-A-B cycle/u);
+      return { calls: [report("Stopped cycle", [], "blocked")] };
+    },
+  ]);
+  await agent({ model, browser: site.capability }).run().result;
+  assert.equal(site.acts().length, 3);
+});
+
+test("a failed coordinate click returns a fresh screenshot", async () => {
+  const site = shop();
+  const browser: BrowserCapability = {
+    execute: (name, input, signal) => {
+      if (
+        name === "browser_act" &&
+        (input as { action: { type: string } }).action.type === "visual_click"
+      )
+        return Promise.resolve({ status: "failed", message: "Click failed" });
+      return site.capability.execute(name, input, signal);
+    },
+  };
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_screenshot")] }),
+    () => ({ calls: [call("page_click_at", { x: 100, y: 300 })] }),
+    ({ results }) => {
+      assert.match(results.at(-1)!, /Click failed/u);
+      assert.match(results.at(-1)!, /image\/jpeg/u);
+      return { calls: [report("Blocked", [], "blocked")] };
+    },
+  ]);
+  await agent({ model, browser, access: "owner", approveStep: async () => {} }).run().result;
+  assert.equal(site.calls.filter((entry) => entry.input.screenshot).length, 2);
+});

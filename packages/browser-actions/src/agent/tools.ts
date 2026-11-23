@@ -205,7 +205,7 @@ export function agentTools(options: {
           before,
           action.type === "tab",
         );
-        if (!outcome.ok || !sees(input)) return outcome;
+        if (!sees(input)) return outcome;
         // The page is still shown as text; an image the page cannot give leaves just that.
         const seen = await page.screenshot(signal).catch(() => undefined);
         return seen
@@ -374,7 +374,7 @@ export function agentTools(options: {
             if (status) {
               guard.stop();
               return {
-                text: page.render({ ...result, ok: false, message: status }),
+                text: page.render(result, status),
                 ok: false,
                 url: result.snapshot.url,
               };
