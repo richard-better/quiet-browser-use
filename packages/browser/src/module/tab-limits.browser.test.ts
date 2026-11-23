@@ -31,7 +31,7 @@ async function harness() {
     contexts: () => browser.contexts().length,
     open(task: ReturnType<BrowserModule["bind"]>, n: number) {
       return task.execute("browser_open", {
-        url: `${fixture.origin}/article?n=${n}`,
+        url: `${fixture.origin}/help?n=${n}`,
         identity: "temporary",
       });
     },
@@ -51,7 +51,10 @@ test("finished tasks give back every context and page, however many open and fin
     for (let cycle = 0; cycle < 12; cycle++) {
       const id = `task-${cycle}`;
       const task = h.module.bind(id, ["temporary"]);
-      for (let n = 0; n < 3; n++) assert.equal((await h.open(task, n)).status, "succeeded");
+      for (let n = 0; n < 3; n++) {
+        const opened = await h.open(task, n);
+        assert.equal(opened.status, "succeeded", opened.message);
+      }
       assert.equal(h.pages(), 3);
       await h.module.finish(id);
       await h.module.dispose(id);
