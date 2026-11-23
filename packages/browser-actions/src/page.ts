@@ -162,7 +162,12 @@ export function renderActResult(result: { ok: boolean; message?: string; snapsho
     .map((tab) => `${tab.active ? "*" : " "} [${tab.index}] ${tab.title} <${tab.url}>`)
     .join("\n");
   return [
-    result.ok ? "Done." : `Failed: ${result.message}`,
+    // A successful action can still say something the model needs, such as that a popup opened.
+    result.ok
+      ? result.message
+        ? `Done. ${result.message}`
+        : "Done."
+      : `Failed: ${result.message}`,
     ...(result.snapshot.effect ? [renderEffect(result.snapshot.effect)] : []),
     `Page: ${result.snapshot.title} <${result.snapshot.url}>`,
     `Tabs:\n${tabs}`,

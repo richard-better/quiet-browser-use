@@ -479,4 +479,5 @@ test("following a popup keeps the host's successful action message", async () =>
   const result = await session.act({ type: "click", ref: "e1" });
   assert.equal(result.ok, true);
   assert.match(result.message!, /followed the new tab/);
+  assert.match(renderActResult(result), /^Done\. Opened and followed the new tab\./);
 });
