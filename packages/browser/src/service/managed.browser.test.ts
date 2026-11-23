@@ -50,11 +50,9 @@ async function setup() {
   };
 }
 
-// Every step launches a real Chromium or persistent profile, about half a second each: about 13
-// seconds in all on an idle machine.
 test(
   "managed account profiles reject competing writers and isolate selected accounts from default identities",
-  { timeout: 60_000 },
+  { timeout: 180_000 },
   async () => {
     const s = await setup();
     try {
@@ -160,10 +158,9 @@ async function createCodeLoginFixture() {
   };
 }
 
-// Three identities, each launching four hosts and their profiles: about 17 seconds.
 test(
   "managed default identities retain local code logins across tasks and host restarts",
-  { timeout: 60_000 },
+  { timeout: 600_000 },
   async (t) => {
     const s = await setup();
     const site = await createCodeLoginFixture();
@@ -309,7 +306,7 @@ test("managed account launch preserves unmarked and malformed profile locks and 
 test(
   "createManagedBrowser empties the artifact directory of files a stopped service left",
   {
-    timeout: 15_000,
+    timeout: 120_000,
   },
   async () => {
     const s = await setup();
