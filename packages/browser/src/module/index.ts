@@ -1828,6 +1828,7 @@ export class BrowserModule {
                 )
               )
                 await target!.fill(action.text);
+              else await target!.dispatchEvent("change");
               break;
             case "select":
               await selectValues(target!, action.values);

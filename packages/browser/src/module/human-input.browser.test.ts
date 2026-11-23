@@ -266,3 +266,24 @@ test("with human input off, a batch interrupted during a fill stops before the n
     await s.close();
   }
 });
+
+test("human typing commits change handlers without submitting or blurring", async () => {
+  const s = await setup(
+    `<input aria-label="Storage" value="3" onchange="document.querySelector('output').textContent=this.value+' TB'"><output>3 TB</output>`,
+  );
+  try {
+    const result = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "fill", target: refNamed(s.observation, "Storage"), text: "50" },
+    });
+    assert.equal(result.status, "succeeded", result.message);
+    assert.equal(await s.page.getByLabel("Storage").inputValue(), "50");
+    assert.equal(await s.page.locator("output").textContent(), "50 TB");
+    assert.equal(
+      await s.page.getByLabel("Storage").evaluate((node) => node === document.activeElement),
+      true,
+    );
+  } finally {
+    await s.close();
+  }
+});
