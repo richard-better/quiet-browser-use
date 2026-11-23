@@ -128,7 +128,7 @@ function shop() {
 
 type Call = { name: string; input: Record<string, unknown> };
 type Turn = { calls?: Call[]; text?: string };
-type View = { results: string[]; prompt: string; requests: number };
+type View = { results: string[]; prompt: string; requests: number; toolChoice: unknown };
 
 /** A model that plays `turns` in order, each from what the requests so far showed it. */
 function scripted(turns: ((view: View) => Turn)[]) {
@@ -145,7 +145,12 @@ function scripted(turns: ((view: View) => Turn)[]) {
             )
           : [],
       );
-      const turn = turns[prompts.length - 1]?.({ results, prompt, requests: prompts.length }) ?? {
+      const turn = turns[prompts.length - 1]?.({
+        results,
+        prompt,
+        requests: prompts.length,
+        toolChoice: options.toolChoice,
+      }) ?? {
         text: "Out of script.",
       };
       return {
@@ -236,40 +241,35 @@ test("a done report reaches the caller with its refs as quoted evidence from the
   assert.equal(result.steps, 3);
 });
 
-test("a quote no page showed is sent back once, with what the agent must do instead", async () => {
+test("unshown quotes are dropped when the report has supported findings", async () => {
   const site = shop();
   const { model } = scripted([
     () => ({ calls: [open] }),
+    () => ({ calls: [call("page_click", { ref: "k1:e1" })] }),
     () => ({
       calls: [
         call("report", {
           status: "done",
           answer: "24 EUR",
-          evidenceRefs: [],
+          evidenceRefs: ["k1:e2"],
           evidence: ["Price 99 EUR"],
         }),
       ],
     }),
-    ({ results }) => {
-      assert.match(results.at(-1)!, /no page you read shows these quoted lines/u);
-      return { calls: [report("Not found on the start page.", [], "blocked")] };
-    },
   ]);
   const result = await agent({ model, browser: site.capability }).run().result;
-  assert.equal(result.status, "blocked");
+  assert.equal(result.status, "done");
+  assert.equal(result.steps, 3);
+  assert.deepEqual(result.evidence, ["- paragraph: Price 24 EUR (https://shop.test/detail)"]);
 });
 
-test("a report the finish check finds unfinished is sent back, then labelled partial", async () => {
+test("a supported but unfinished report is delivered as partial", async () => {
   const site = shop();
   const verdicts = checks({ complete: [false, false] });
   const { model } = scripted([
     () => ({ calls: [open] }),
     () => ({ calls: [call("page_click", { ref: "k1:e1" })] }),
     () => ({ calls: [report("24 EUR", ["k1:e2"])] }),
-    ({ results }) => {
-      assert.match(results.at(-1)!, /found the task not finished: The order is not placed/u);
-      return { calls: [report("24 EUR", ["k1:e2"])] };
-    },
   ]);
   const result = await agent({
     model,
@@ -280,7 +280,7 @@ test("a report the finish check finds unfinished is sent back, then labelled par
   assert.equal(result.status, "blocked");
   assert.match(result.answer, /^The task is not finished \(missing: The order is not placed\.\)/u);
   assert.equal(result.findings, "24 EUR");
-  assert.equal(verdicts.asked.finish.length, 2);
+  assert.equal(verdicts.asked.finish.length, 1);
 });
 
 test("a public agent never takes a step the check judges kept, and says what to do instead", async () => {
@@ -608,14 +608,6 @@ test("a run that stops without reporting is reminded once, then ends blocked", a
   assert.equal(result.findings, "Still 24 EUR.");
 });
 
-test("a run that uses its turns ends blocked at the step limit", async () => {
-  const site = shop();
-  const { model } = scripted([() => ({ calls: [open] }), () => ({ calls: [call("page_read")] })]);
-  const result = await agent({ model, browser: site.capability, maxSteps: 2 }).run().result;
-  assert.equal(result.failure, "step-limit");
-  assert.equal(result.steps, 2);
-});
-
 test("a stopped agent resumes in the same tab with its history and the caller's message", async () => {
   const site = shop();
   let release: () => void = () => {};
@@ -653,4 +645,44 @@ test("a stopped agent resumes in the same tab with its history and the caller's 
   const resumed = await subject.run({ message: "The owner says: look at the detail page." }).result;
   assert.equal(resumed.status, "done");
   assert.equal(site.calls.filter((entry) => entry.name === "browser_open").length, 1);
+});
+
+for (const remaining of [1, 2, 3, 4]) {
+  test(`an unsupported report with ${remaining} turns left ${remaining <= 3 ? "is delivered" : "can retry"}`, async () => {
+    const site = shop();
+    const { model } = scripted([
+      () => ({ calls: [open] }),
+      () => ({ calls: [report("Unknown", [])] }),
+      () => ({ calls: [report("Partial", [], "blocked")] }),
+    ]);
+    const verdicts = checks();
+    verdicts.checks.finish = async () => ({ supported: false, complete: false });
+    const result = await agent({
+      model,
+      browser: site.capability,
+      checks: verdicts.checks,
+      maxSteps: remaining + 1,
+    }).run().result;
+    assert.equal(result.steps, remaining <= 3 ? 2 : 3);
+    assert.equal(result.status, "blocked");
+  });
+}
+
+test("the last quarter counts turns and the final turn forces a report", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_read")] }),
+    () => ({ calls: [call("page_read")] }),
+    ({ results, prompt, toolChoice }) => {
+      assert.match(results.at(-1)!, /Turn 3 of 4/u);
+      assert.match(prompt, /final turn.*what you found so far/u);
+      assert.deepEqual(toolChoice, { type: "tool", toolName: "report" });
+      return { calls: [report("Partial findings", [], "blocked")] };
+    },
+  ]);
+  const result = await agent({ model, browser: site.capability, maxSteps: 4 }).run().result;
+  assert.equal(result.steps, 4);
+  assert.equal(result.findings, "Partial findings");
+  assert.equal(result.failure, undefined);
 });

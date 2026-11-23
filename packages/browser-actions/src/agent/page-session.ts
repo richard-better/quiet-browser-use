@@ -158,8 +158,6 @@ export class PageSession {
   /** What it did, one line a step, for the finish check. */
   private readonly steps: string[] = [];
   private finishChecks = 0;
-  /** Whether a report was already sent back for quotes no page it read shows. */
-  private quotesSentBack = false;
   /** Whether any step may have set a filter, sort or choice, which only the finish check verifies. */
   private applied = false;
   private latest?: Snapshot;
@@ -611,19 +609,6 @@ export class PageSession {
     // The pages support the findings, but the task is not finished.
     let partial = false;
     let missing: string | undefined;
-    // Quotes no page shows were retyped or invented; say which, once, before any check runs.
-    const unshown = this.unshownQuotes(report.evidence ?? []);
-    if (report.status === "done" && unshown.length && !final && !this.quotesSentBack) {
-      this.quotesSentBack = true;
-      return {
-        retry:
-          `Not reported yet: no page you read shows these quoted lines: ` +
-          `${unshown.map((line) => JSON.stringify(line.slice(0, 200))).join("; ")}. ` +
-          "Cite the refs of the browser page lines that show what you claim in evidenceRefs, copy " +
-          "the lines exactly from a page you extracted, or drop what no page showed; then report " +
-          "again.",
-      };
-    }
     if (report.status === "done") {
       await this.revealEvidence(report.evidence ?? []);
       const page = this.current;
@@ -634,7 +619,7 @@ export class PageSession {
           ? skipFinishCheck({
               task: this.context.task,
               answer: report.answer,
-              reported: report.evidence?.length ?? 0,
+              reported: quoted.length,
               verified: quoted.map(({ quote }) => quote),
               pageText: squeeze(page.full),
               applied: this.applied,
@@ -705,7 +690,7 @@ export class PageSession {
         met = verdict ? verdict.supported && verdict.complete : undefined;
         missing = verdict?.missing;
       }
-      if (verdict && !met && !final && this.finishChecks < 2)
+      if (verdict && !verdict.supported && !final && this.finishChecks < 2)
         return { retry: finishRetry(verdict) };
       unverified = met !== true;
       partial = verdict?.supported === true && !verdict.complete;

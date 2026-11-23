@@ -11,7 +11,8 @@ import type { BrowserAction, Snapshot } from "./actions";
 /** Separates an action's outcome from the page snapshot after it in a tool result. */
 export const SNAPSHOT_MARKER = "\n--- page snapshot ---\n";
 /** What an older snapshot is cut down to, so the model sees one page at a time. */
-export const SUPERSEDED = "[Older page snapshot removed; the latest one is further down.]";
+export const SUPERSEDED =
+  "[Older page snapshot removed; the latest one is further down. Refs from removed snapshots remain valid as evidenceRefs.]";
 
 const MUTATIONS = new Set<BrowserAction["type"]>(["click", "click_at", "type", "select", "check"]);
 

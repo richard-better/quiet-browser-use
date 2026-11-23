@@ -121,6 +121,7 @@ export function agentTools(options: {
   guard: TurnGuard;
   /** Whether the run has used its turns, so a report now is its last and is never sent back. */
   finalTurn(): boolean;
+  turnNotice?(): string | undefined;
   /** A report that passed its checks; the run ends after the turn that delivered it. */
   deliver(report: Report): void;
   /** The last report the agent tried to send, delivered as blocked if the run ends without one. */
@@ -146,6 +147,8 @@ export function agentTools(options: {
           if (signal?.aborted) throw error;
           outcome = { text: `Failed: ${message(error)}`, ok: false };
         }
+      const notice = options.turnNotice?.();
+      if (notice) outcome = { ...outcome, text: `${outcome.text}\n\n${notice}` };
       options.onEvent?.({
         type: "tool",
         tool: name,

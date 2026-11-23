@@ -184,7 +184,9 @@ export function createBrowserAgent(options: BrowserAgentOptions): BrowserAgent {
       ...agentTools({
         page,
         guard,
-        finalTurn: () => steps >= maxSteps - 1,
+        finalTurn: () => maxSteps - steps <= 3,
+        turnNotice: () =>
+          steps + 1 >= Math.ceil(maxSteps * 0.75) ? `Turn ${steps + 1} of ${maxSteps}` : undefined,
         deliver: (report) => {
           delivered = report;
         },
@@ -237,7 +239,19 @@ export function createBrowserAgent(options: BrowserAgentOptions): BrowserAgent {
           stopWhen: [stepCountIs(maxSteps - steps), () => delivered !== undefined],
           prepareStep: ({ messages: sent }) => {
             guard.begin();
-            return { messages: requestHistory(sent) };
+            const history = requestHistory(sent);
+            return steps >= maxSteps - 1
+              ? {
+                  messages: [
+                    ...history,
+                    {
+                      role: "user" as const,
+                      content: `This is your final turn. Call report now with what you found so far, including partial findings and anything that stopped you.`,
+                    },
+                  ],
+                  toolChoice: { type: "tool" as const, toolName: REPORT_TOOL },
+                }
+              : { messages: history };
           },
           onStepFinish: (step) => {
             generated = step.response.messages;
