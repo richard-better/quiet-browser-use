@@ -29,6 +29,8 @@ test("a headless launch sends the user agent and client hints a headed Chromium 
     for (const context of [temporary, account.context]) {
       const page = await context.newPage();
       await page.goto(url);
+      assert.equal(await page.evaluate(() => navigator.language), "en-US");
+      assert.equal(headers.at(-1)?.["accept-language"], "en-US,en");
       const agent = await page.evaluate(() => navigator.userAgent);
       assert.doesNotMatch(agent, /Headless/u);
       assert.match(agent, /Chrome\/\d+\.0\.0\.0/u);

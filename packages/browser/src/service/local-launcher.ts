@@ -87,6 +87,8 @@ export function localBrowserLauncher(
       const userAgent = launch.headless ? await headedUserAgent(browser) : undefined;
       const zoned = (setup: BrowserContextOptions) => ({
         ...contextOptions({ timeZone: setup.timeZone ?? options.timezoneId }),
+        locale: "en-US",
+        extraHTTPHeaders: { "Accept-Language": "en-US,en" },
         ...(userAgent ? { userAgent } : {}),
       });
       return {
