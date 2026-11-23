@@ -116,12 +116,16 @@ function replaceText(messages: ModelMessage[], located: Located, text: string) {
  */
 function shownPart(text: string) {
   const at = text.lastIndexOf(SNAPSHOT_MARKER);
-  const head = text.slice(0, at);
+  const head = at < 0 ? text : text.slice(0, at);
   const url = [...head.matchAll(/^Page: .* <(\S+)>$/gmu)].at(-1)?.[1];
   const part = /^\[Part (\d+) of the page\]/mu.exec(text.slice(at + SNAPSHOT_MARKER.length))?.[1];
   // An action's result says what it did to the page; a read of a part does not.
-  const acted = Object.values(EFFECT_LINES).some((line) => head.includes(`\n${line}`));
-  return { url, part: Number(part ?? 0), acted };
+  const acted = [EFFECT_LINES.changed, EFFECT_LINES.navigated].some((line) =>
+    head.split("\n").includes(line),
+  );
+  const tabs = head.slice(head.lastIndexOf("\nTabs:\n") + 1);
+  const tab = /^\* \[(\d+)\]/mu.exec(tabs)?.[1];
+  return { url, tab, part: Number(part ?? 0), acted };
 }
 
 /**
@@ -132,13 +136,21 @@ function shownPart(text: string) {
  * and never reported (live comparison 2026-11-22T12-13-52.165Z, Fox Sports' MLS standings).
  */
 function supersedes(later: ReturnType<typeof shownPart>, earlier: ReturnType<typeof shownPart>) {
-  return later.url !== earlier.url || later.part === earlier.part || later.acted;
+  return (
+    later.tab === earlier.tab &&
+    (later.url !== earlier.url || later.part === earlier.part || later.acted)
+  );
 }
 
 /** `messages` with every superseded snapshot over `KEPT_SNAPSHOT` characters left out. */
 export function collapseSupersededSnapshots(messages: ModelMessage[]): ModelMessage[] {
   const snapshots = snapshotsIn(messages);
-  const parts = snapshots.map((snapshot) => shownPart(snapshot.text));
+  let current: ReturnType<typeof shownPart> | undefined;
+  const parts = snapshots.map((snapshot) => {
+    if (snapshot.text.includes(SNAPSHOT_MARKER)) current = shownPart(snapshot.text);
+    // Find results carry page lines only; they belong to the last observed tab and URL.
+    return current ?? shownPart(snapshot.text);
+  });
   const cut = snapshots.filter(
     (snapshot, index) =>
       snapshot.text.length - snapshot.text.lastIndexOf(SNAPSHOT_MARKER) > KEPT_SNAPSHOT &&
@@ -146,9 +158,12 @@ export function collapseSupersededSnapshots(messages: ModelMessage[]): ModelMess
         .slice(index + 1)
         .some(
           (later, offset) =>
-            !snapshot.text.includes(SNAPSHOT_MARKER) ||
-            (later.text.includes(SNAPSHOT_MARKER) &&
-              supersedes(parts[index + 1 + offset]!, parts[index]!)),
+            later.text.includes(SNAPSHOT_MARKER) &&
+            (snapshot.text.includes(SNAPSHOT_MARKER)
+              ? supersedes(parts[index + 1 + offset]!, parts[index]!)
+              : parts[index + 1 + offset]!.tab === parts[index]!.tab &&
+                (parts[index + 1 + offset]!.url !== parts[index]!.url ||
+                  parts[index + 1 + offset]!.acted)),
         ),
   );
   if (!cut.length) return messages;

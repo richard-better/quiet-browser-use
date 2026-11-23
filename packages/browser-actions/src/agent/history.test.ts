@@ -121,27 +121,64 @@ test("only the newest two screenshots stay as images", () => {
   assert.match(sent, /Screenshot left out to keep the request small/u);
 });
 
-test("older large find results collapse while evidence refs and the newest find stay available", () => {
-  const find = (id: string, text: string): ModelMessage => ({
-    role: "tool",
-    content: [
-      {
-        type: "tool-result",
-        toolName: "page_find",
-        toolCallId: id,
-        output: { type: "text", value: text },
-      },
-    ],
-  });
+const observed = (tab: number, url: string, part = 0, effect = "") =>
+  `Done.\n${effect}\nPage: Test <${url}>\nTabs:\n* [${tab}] Test <${url}>${SNAPSHOT_MARKER}${part ? `[Part ${part} of the page]\n` : ""}${"row ".repeat(KEPT_SNAPSHOT / 2)}`;
+const find = (id: string, value: string): ModelMessage => ({
+  role: "tool",
+  content: [
+    { type: "tool-result", toolName: "page_find", toolCallId: id, output: { type: "text", value } },
+  ],
+});
+
+test("tab switches retain the latest snapshot of every tab, even at the same URL", () => {
+  for (const other of ["https://other.test", "https://example.test"]) {
+    const first = observed(0, "https://example.test");
+    const second = observed(1, other, 0, EFFECT_LINES.navigated);
+    const third = observed(0, "https://example.test");
+    const sent = texts(
+      requestHistory([result("1", first), result("2", second), result("3", third)]),
+    );
+    assert.ok(sent[0]!.endsWith(SUPERSEDED));
+    assert.equal(sent[1], second);
+    assert.equal(sent[2], third);
+  }
+});
+
+test("unchanged actions preserve other parts; changed and navigated actions replace them", () => {
+  for (const effect of Object.values(EFFECT_LINES)) {
+    const first = observed(0, "https://example.test", 0);
+    const second = observed(0, "https://example.test", 1);
+    const third = observed(0, "https://example.test", 2, effect);
+    const sent = texts(
+      requestHistory([result("1", first), result("2", second), result("3", third)]),
+    );
+    if (effect === EFFECT_LINES.unchanged) assert.deepEqual(sent, [first, second, third]);
+    else assert.ok(sent.slice(0, 2).every((text) => text.endsWith(SUPERSEDED)));
+  }
+});
+
+test("large finds survive reads, finds, unchanged actions and other tabs until their page changes", () => {
+  const url = "https://example.test";
   const big = "- paragraph [ref=k1:e2]: Found text\n".repeat(400);
-  const history = [result("1", page("A", KEPT_SNAPSHOT + 100)), find("2", big), find("3", big)];
+  const history = [
+    result("1", observed(0, url)),
+    find("2", big),
+    find("3", big),
+    result("4", observed(0, url, 1)),
+    result("5", observed(0, url, 2, EFFECT_LINES.unchanged)),
+    result("6", observed(1, "https://other.test", 0, EFFECT_LINES.navigated)),
+  ];
   const sent = texts(requestHistory(history));
-  assert.match(sent[1]!, /Older page_find result removed.*evidenceRefs/u);
+  assert.equal(sent[1], big);
   assert.equal(sent[2], big);
-  assert.equal(sent[0], texts(history)[0]);
+  for (const changed of [
+    observed(0, "https://new.test"),
+    observed(0, url, 0, EFFECT_LINES.changed),
+    observed(0, url, 0, EFFECT_LINES.navigated),
+  ]) {
+    const updated = texts(requestHistory([...history, result("7", changed)]));
+    assert.match(updated[1]!, /Older page_find result removed.*evidenceRefs/u);
+    assert.match(updated[2]!, /Older page_find result removed.*evidenceRefs/u);
+  }
   assert.equal(texts(history)[1], big);
-  assert.match(
-    texts(requestHistory([...history, result("4", page("B", 100))]))[2]!,
-    /Older page_find/u,
-  );
 });
