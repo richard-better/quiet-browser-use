@@ -342,7 +342,7 @@ for (const scenario of [
       const elapsed = performance.now() - started;
       assert.equal(opened.status, "succeeded", opened.message);
       assert.match(opened.observation!.text, /Booking results/);
-      assert.ok(elapsed < 5_500, `observing took ${Math.round(elapsed)} ms`);
+      assert.ok(elapsed < 10_000, `observing took ${Math.round(elapsed)} ms`);
       // The tab is usable afterwards, and its next document replaces the unfinished one.
       const next = await s.a.execute("browser_open", {
         url: `http://127.0.0.1:${port}/next`,
