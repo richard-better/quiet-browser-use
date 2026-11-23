@@ -178,6 +178,7 @@ export function createBrowserAgent(options: BrowserAgentOptions): BrowserAgent {
     let delivered: Report | undefined;
     let attempted: Report | undefined;
     let lastText = "";
+    let refused: { key: string; tool: string; count: number } | undefined;
     const guard = new TurnGuard();
     const tools: ToolSet = {
       ...options.tools,
@@ -240,6 +241,11 @@ export function createBrowserAgent(options: BrowserAgentOptions): BrowserAgent {
           prepareStep: ({ messages: sent }) => {
             guard.begin();
             const history = requestHistory(sent);
+            const cooling = refused && refused.count >= 2 ? refused.tool : undefined;
+            if (cooling) refused = undefined;
+            const activeTools = Object.keys(tools).filter(
+              (name) => name !== cooling || name === REPORT_TOOL,
+            );
             return steps >= maxSteps - 1
               ? {
                   messages: [
@@ -251,10 +257,26 @@ export function createBrowserAgent(options: BrowserAgentOptions): BrowserAgent {
                   ],
                   toolChoice: { type: "tool" as const, toolName: REPORT_TOOL },
                 }
-              : { messages: history };
+              : { messages: history, activeTools };
           },
           onStepFinish: (step) => {
             generated = step.response.messages;
+            for (const result of step.toolResults) {
+              const output = result.output;
+              if (
+                typeof output === "object" &&
+                output !== null &&
+                "ok" in output &&
+                output.ok === false
+              ) {
+                const key = JSON.stringify([result.toolName, result.input]);
+                refused = {
+                  key,
+                  tool: result.toolName,
+                  count: refused?.key === key ? refused.count + 1 : 1,
+                };
+              } else refused = undefined;
+            }
             steps++;
             usage.input += step.usage.inputTokens ?? 0;
             usage.cached += step.usage.inputTokenDetails?.cacheReadTokens ?? 0;

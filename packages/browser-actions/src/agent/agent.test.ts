@@ -128,7 +128,13 @@ function shop() {
 
 type Call = { name: string; input: Record<string, unknown> };
 type Turn = { calls?: Call[]; text?: string };
-type View = { results: string[]; prompt: string; requests: number; toolChoice: unknown };
+type View = {
+  results: string[];
+  prompt: string;
+  requests: number;
+  toolChoice: unknown;
+  tools: string[];
+};
 
 /** A model that plays `turns` in order, each from what the requests so far showed it. */
 function scripted(turns: ((view: View) => Turn)[]) {
@@ -150,6 +156,7 @@ function scripted(turns: ((view: View) => Turn)[]) {
         prompt,
         requests: prompts.length,
         toolChoice: options.toolChoice,
+        tools: options.tools?.map((tool) => tool.name) ?? [],
       }) ?? {
         text: "Out of script.",
       };
@@ -979,4 +986,68 @@ test("a repeated failure without a covering element does not suggest clicking on
   ]);
   const result = await agent({ model, browser }).run().result;
   assert.equal(result.failure, undefined, result.error);
+});
+
+for (const tool of ["page_click", "page_select"]) {
+  test(`two consecutive refusals hide ${tool} for one turn`, async () => {
+    const site = shop();
+    const browser: BrowserCapability = {
+      execute: (name, input, signal) =>
+        name === "browser_act"
+          ? Promise.resolve({ status: "failed", message: 'Covered by button "Accept cookies".' })
+          : site.capability.execute(name, input, signal),
+    };
+    const input = tool === "page_click" ? { ref: "k1:e1" } : { ref: "k1:e1", values: ["Itemized"] };
+    const { model } = scripted([
+      () => ({ calls: [open] }),
+      ({ tools }) => {
+        assert.ok(tools.includes(tool));
+        return { calls: [call(tool, input)] };
+      },
+      ({ tools }) => {
+        assert.ok(tools.includes(tool));
+        return { calls: [call(tool, input)] };
+      },
+      ({ tools }) => {
+        assert.ok(!tools.includes(tool), `${tool} must cool down after two refusals`);
+        assert.ok(tools.includes("page_read"));
+        assert.ok(tools.includes("report"));
+        return { calls: [call("page_read")] };
+      },
+      ({ tools }) => {
+        assert.ok(tools.includes(tool), `${tool} must return after one turn`);
+        return { calls: [report("Blocked", [], "blocked")] };
+      },
+    ]);
+    const result = await agent({ model, browser }).run().result;
+    assert.equal(result.failure, undefined, result.error);
+    assert.equal(result.steps, 5);
+  });
+}
+
+test("different refused calls and successful reads reset the tool cooldown", async () => {
+  const site = shop();
+  const browser: BrowserCapability = {
+    execute: (name, input, signal) =>
+      name === "browser_act"
+        ? Promise.resolve({ status: "failed", message: "Covered by a banner." })
+        : site.capability.execute(name, input, signal),
+  };
+  const turns = [
+    open,
+    call("page_click", { ref: "k1:e1" }),
+    call("page_click", { ref: "k1:e2" }),
+    call("page_read"),
+    call("page_click", { ref: "k1:e2" }),
+    report("Blocked", [], "blocked"),
+  ];
+  const { model } = scripted(
+    turns.map((next) => ({ tools }) => {
+      assert.ok(tools.includes("page_click"));
+      return { calls: [next] };
+    }),
+  );
+  const result = await agent({ model, browser }).run().result;
+  assert.equal(result.failure, undefined, result.error);
+  assert.equal(result.steps, turns.length);
 });
