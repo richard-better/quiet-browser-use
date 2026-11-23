@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ModelMessage } from "ai";
-import { SNAPSHOT_MARKER, SUPERSEDED } from "../page";
+import { EFFECT_LINES, SNAPSHOT_MARKER, SUPERSEDED } from "../page";
 import { KEPT_SNAPSHOT, requestHistory } from "./history";
 
 const result = (id: string, value: string): ModelMessage => ({
@@ -69,6 +69,23 @@ test("another part of the same page stays; the same part again, or another page,
   );
   assert.ok(reread.slice(1, 4).every((text) => text.endsWith(SUPERSEDED)));
   assert.equal(reread[4], part("https://example.test/other", 0));
+});
+
+test("an action's result on the page supersedes every earlier part of it", () => {
+  const standings = "https://example.test/standings";
+  const part = (number: number, head = "Done.") =>
+    `${head}\nPage: Standings <${standings}>${SNAPSHOT_MARKER}${number ? `[Part ${number} of the page]\n` : ""}${"row ".repeat(KEPT_SNAPSHOT / 2)}`;
+  const sent = texts(
+    requestHistory([
+      { role: "user", content: "Task" },
+      result("1", part(0)),
+      result("2", part(1)),
+      result("3", part(2, `Done.\n${EFFECT_LINES.changed}\n- button "Sort Most helpful"`)),
+    ]),
+  );
+  assert.ok(sent[1]!.endsWith(SUPERSEDED));
+  assert.ok(sent[2]!.endsWith(SUPERSEDED));
+  assert.ok(sent[3]!.includes("Sort Most helpful"));
 });
 
 test("the start page in the first message is superseded like any other snapshot", () => {

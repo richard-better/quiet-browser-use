@@ -13,7 +13,7 @@
  * benchmark's tool loop cut each as soon as it was superseded (round 5), and this does the same.
  */
 import type { ModelMessage, ToolResultPart } from "ai";
-import { SNAPSHOT_MARKER, SUPERSEDED } from "../page";
+import { EFFECT_LINES, SNAPSHOT_MARKER, SUPERSEDED } from "../page";
 
 /** A superseded snapshot of at most this many characters stays: it costs little. */
 export const KEPT_SNAPSHOT = 4_000;
@@ -111,19 +111,23 @@ function replaceText(messages: ModelMessage[], located: Located, text: string) {
  */
 function shownPart(text: string) {
   const at = text.lastIndexOf(SNAPSHOT_MARKER);
-  const url = [...text.slice(0, at).matchAll(/^Page: .* <(\S+)>$/gmu)].at(-1)?.[1];
+  const head = text.slice(0, at);
+  const url = [...head.matchAll(/^Page: .* <(\S+)>$/gmu)].at(-1)?.[1];
   const part = /^\[Part (\d+) of the page\]/mu.exec(text.slice(at + SNAPSHOT_MARKER.length))?.[1];
-  return { url, part: Number(part ?? 0) };
+  // An action's result says what it did to the page; a read of a part does not.
+  const acted = Object.values(EFFECT_LINES).some((line) => head.includes(`\n${line}`));
+  return { url, part: Number(part ?? 0), acted };
 }
 
 /**
- * Whether a later snapshot supersedes `earlier`: one of another page, or of the same part of the
- * same page. Another part of the same page does not: it is the rest of what the agent is reading.
+ * Whether a later snapshot supersedes `earlier`: one of another page, of the same part of the
+ * same page, or an action's result on the same page, after which every earlier part is out of
+ * date. Reading another part of the same page does not: it is the rest of what the agent is reading.
  * When reading part 1 of a long page removed part 0, the agent alternated between the two 36 times
  * and never reported (live comparison 2026-11-22T12-13-52.165Z, Fox Sports' MLS standings).
  */
 function supersedes(later: ReturnType<typeof shownPart>, earlier: ReturnType<typeof shownPart>) {
-  return later.url !== earlier.url || later.part === earlier.part;
+  return later.url !== earlier.url || later.part === earlier.part || later.acted;
 }
 
 /** `messages` with every superseded snapshot over `KEPT_SNAPSHOT` characters left out. */

@@ -58,8 +58,10 @@ export async function openCapabilitySession(options: {
     return listed.filter((entry) => own.has(entry.id));
   };
 
-  const toSnapshot = async (observation: BrowserObservation, part = 0): Promise<Snapshot> => {
+  const toSnapshot = async (observation: BrowserObservation, asked = 0): Promise<Snapshot> => {
     tabs = ownTabs((await call("browser_tabs", {})).tabs);
+    // An action's result shows the part of a long page where it changed something.
+    const part = observation.page ?? asked;
     // A long snapshot comes in parts; the model reads a later one or finds text in all of them.
     const shown = part ? `[Part ${part} of the page]\n` : "";
     const more =
@@ -79,12 +81,16 @@ export async function openCapabilitySession(options: {
       text: shown + observation.text + more,
       full: observation.text,
       failedRequests: observation.failedRequests,
+      ...(observation.effect ? { effect: observation.effect } : {}),
       ...(observation.dialog
         ? { dialog: { type: observation.dialog.type, message: observation.dialog.message } }
         : {}),
     };
     return latest;
   };
+
+  /** The page last read, without the effect of the action that read it, for a step that did nothing. */
+  const unacted = () => latest && { ...latest, effect: undefined };
 
   const observe = async (part = 0) => {
     const result = await call("browser_observe", part ? { tab, page: part } : { tab });
@@ -175,8 +181,9 @@ export async function openCapabilitySession(options: {
         const line = latest?.text
           .split("\n")
           .find((entry) => entry.includes(`[ref=${action.ref}]`));
-        if (line && line.includes("[checked]") === action.checked && latest)
-          return { ok: true, snapshot: latest };
+        const shown = unacted();
+        if (line && line.includes("[checked]") === action.checked && shown)
+          return { ok: true, snapshot: shown };
         return settled(await act({ type: "click", target: action.ref }));
       }
       case "press":
@@ -195,7 +202,7 @@ export async function openCapabilitySession(options: {
           return {
             ok: false,
             message: "Take a screenshot first: a point is read from the newest screenshot.",
-            snapshot: latest ?? (await observe()),
+            snapshot: unacted() ?? (await observe()),
           };
         return settled(await act({ type: "visual_click", screenshot, x: action.x, y: action.y }));
       case "dialog":
@@ -203,7 +210,7 @@ export async function openCapabilitySession(options: {
           return {
             ok: false,
             message: "The page shows no dialog to answer.",
-            snapshot: latest ?? (await observe()),
+            snapshot: unacted() ?? (await observe()),
           };
         return settled(
           await act({
@@ -227,7 +234,7 @@ export async function openCapabilitySession(options: {
         return {
           ok: false,
           message: result.message ?? "Owner control was requested.",
-          snapshot: latest ?? (await observe()),
+          snapshot: unacted() ?? (await observe()),
           browser: browserDetailsOf(result),
         };
       }
@@ -237,7 +244,7 @@ export async function openCapabilitySession(options: {
           return {
             ok: false,
             message: `There is no tab ${action.index}.`,
-            snapshot: latest ?? (await observe()),
+            snapshot: unacted() ?? (await observe()),
           };
         tab = chosen.id;
         return { ok: true, snapshot: await observe() };
@@ -257,10 +264,11 @@ export async function openCapabilitySession(options: {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const ended = await lostControl();
-        if (ended && latest) return { ok: false, message, snapshot: latest, ended };
+        const shown = unacted();
+        if (ended && shown) return { ok: false, message, snapshot: shown, ended };
         // The browser service refuses further input after an action it could not confirm until the
         // page is read again; reading it here lets the next step go ahead instead of failing too.
-        const snapshot = await observe().catch(() => latest);
+        const snapshot = await observe().catch(unacted);
         if (!snapshot) throw error;
         return { ok: false, message, snapshot };
       }

@@ -3,7 +3,12 @@
  * and the session its page tools drive, which `capability-session.ts` implements over the task
  * browser.
  */
-import { SNAPSHOT_REF, SNAPSHOT_REF_HINT, type BrowserDetails } from "@quietlabs/browser-contract";
+import {
+  SNAPSHOT_REF,
+  SNAPSHOT_REF_HINT,
+  type BrowserDetails,
+  type BrowserEffect,
+} from "@quietlabs/browser-contract";
 import { z } from "zod";
 
 /** A ref from the latest snapshot, in one of the forms `SNAPSHOT_REF` names. */
@@ -67,6 +72,8 @@ export type Snapshot = {
   failedRequests?: string[];
   /** A native dialog the page opened and is waiting on; the page takes no input until answered. */
   dialog?: { type: string; message: string };
+  /** What the action this snapshot is the result of did to the page. */
+  effect?: BrowserEffect;
 };
 
 /** An image of the session's tab, which `click_at` points into. */

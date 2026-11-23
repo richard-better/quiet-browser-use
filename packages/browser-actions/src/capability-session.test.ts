@@ -6,6 +6,7 @@ import {
   type BrowserToolName,
 } from "@quietlabs/browser-contract";
 import { openCapabilitySession } from "./capability-session";
+import { renderActResult } from "./page";
 
 test("an uncertain host result never becomes recoverable even if it carries a stale error code", async () => {
   const observation = {
@@ -326,4 +327,50 @@ test("scrolling with a ref scrolls inside that element, as far as asked", async 
     tab: "k1",
     action: { type: "scroll", direction: "up", pixels: 240, target: "k1:e4" },
   });
+});
+
+test("an action's result leads with what it changed and shows the part it changed", async () => {
+  const opened = {
+    id: "opened",
+    url: "https://shop.example/tv",
+    title: "TV",
+    text: '- link "Skip to content" [ref=k1:e1]',
+    elements: [],
+  };
+  const session = await openCapabilitySession({
+    start: { url: opened.url },
+    capability: {
+      async execute(name) {
+        if (name === "browser_tabs") return { status: "succeeded", tabs: [] };
+        if (name === "browser_act")
+          return {
+            status: "succeeded",
+            tab: "k1",
+            observation: {
+              ...opened,
+              id: "after",
+              text: '- region "Reviews" [ref=k1:e3]:\n  - button "Sort Most helpful" [ref=k1:e4]',
+              page: 2,
+              effect: {
+                kind: "changed",
+                changed:
+                  '- region "Reviews" [ref=k1:e3]:\n  - button "Sort Most helpful" [ref=k1:e4]',
+                removed: ['- button "Sort Relevance" [ref=k1:e4]'],
+              },
+            },
+          };
+        return { status: "succeeded", tab: "k1", observation: opened };
+      },
+    },
+  });
+  const result = await session.act({ type: "click", ref: "k1:e4" });
+  const text = renderActResult(result);
+  assert.match(
+    text,
+    /^Done\.\nChanged on the page:\n- region "Reviews" \[ref=k1:e3\]:\n {2}- button "Sort Most helpful" \[ref=k1:e4\]\nGone from the page:\n {2}- button "Sort Relevance"/,
+  );
+  assert.match(text, /--- page snapshot ---\n\[Part 2 of the page\]\n- region "Reviews"/);
+  // A step that does nothing reuses the page without the earlier action's effect.
+  const again = await session.act({ type: "tab", index: 5 });
+  assert.equal(again.snapshot.effect, undefined);
 });

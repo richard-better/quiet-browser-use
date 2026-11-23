@@ -135,6 +135,26 @@ export function describeBrowserAction(
  */
 export const snapshotRef = z.string().transform((value) => findSnapshotRef(value) ?? value);
 
+/** The first line of an action's effect, which also marks a result as an action's in history. */
+export const EFFECT_LINES = {
+  navigated: "The page loaded a new document.",
+  unchanged: "Nothing on the page changed.",
+  changed: "Changed on the page:",
+} as const;
+
+/** What an action did to the page: the lines it added or altered, under their ancestors. */
+export function renderEffect(effect: NonNullable<Snapshot["effect"]>) {
+  if (effect.kind !== "changed") return EFFECT_LINES[effect.kind];
+  const lines: string[] = [EFFECT_LINES.changed];
+  if (effect.changed) lines.push(effect.changed);
+  if (effect.more) lines.push(`[${effect.more} more changed lines are in the snapshot below.]`);
+  if (effect.removed?.length)
+    lines.push(`Gone from the page:\n${effect.removed.map((line) => `  ${line}`).join("\n")}`);
+  if (!effect.changed && !effect.removed?.length)
+    lines.push("[Too much changed to list; read the snapshot below.]");
+  return lines.join("\n");
+}
+
 /** An action's outcome as the model reads it: what happened, the page and tabs, then the page. */
 export function renderActResult(result: { ok: boolean; message?: string; snapshot: Snapshot }) {
   const tabs = result.snapshot.tabs
@@ -142,6 +162,7 @@ export function renderActResult(result: { ok: boolean; message?: string; snapsho
     .join("\n");
   return [
     result.ok ? "Done." : `Failed: ${result.message}`,
+    ...(result.snapshot.effect ? [renderEffect(result.snapshot.effect)] : []),
     `Page: ${result.snapshot.title} <${result.snapshot.url}>`,
     `Tabs:\n${tabs}`,
     ...(result.snapshot.dialog
