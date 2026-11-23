@@ -458,7 +458,7 @@ test("a screenshot reaches the model as an image, and a point of it is clicked b
   });
 });
 
-test("finding text on the page brings its first match on screen", async () => {
+test("finding text leaves the viewport and screenshot unchanged", async () => {
   const site = shop();
   const { model } = scripted([
     () => ({ calls: [open] }),
@@ -471,7 +471,7 @@ test("finding text on the page brings its first match on screen", async () => {
   );
   assert.deepEqual(
     reveals.map((entry) => entry.input.action),
-    [{ type: "reveal", target: "k1:e2" }],
+    [],
   );
 });
 
@@ -763,4 +763,27 @@ test("a failed coordinate click returns a fresh screenshot", async () => {
   ]);
   await agent({ model, browser, access: "owner", approveStep: async () => {} }).run().result;
   assert.equal(site.calls.filter((entry) => entry.input.screenshot).length, 2);
+});
+
+test("historical selections follow the status and are sent only on change or URL change", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_type", { ref: "k1:e2", text: "Chosen" })] }),
+    () => ({ calls: [call("page_click", { ref: "k1:e1" })] }),
+    ({ results }) => {
+      assert.match(results.at(-1)!, /Done\.\n\nHistorical form selections/u);
+      assert.match(results.at(-1)!, /Chosen/u);
+      return { calls: [call("page_read")] };
+    },
+    ({ results }) => {
+      assert.doesNotMatch(results.at(-1)!, /Historical form selections/u);
+      return { calls: [call("page_navigate", { url: "https://shop.test/other" })] };
+    },
+    ({ results }) => {
+      assert.match(results.at(-1)!, /Done\.\n\nHistorical form selections/u);
+      return { calls: [report("Partial", [], "blocked")] };
+    },
+  ]);
+  await agent({ model, browser: site.capability }).run().result;
 });

@@ -166,6 +166,7 @@ export class PageSession {
   /** The page it read last, in the browser or extracted, which the finish check reads. */
   private current?: Snapshot;
   private selections?: string;
+  private sentSelections?: string;
   private readonly unchangedFailures = new WeakSet<ActResult>();
   private failedCall?: { key: string; state: string; message: string };
   private readonly calls: string[] = [];
@@ -317,7 +318,12 @@ export class PageSession {
   render(result: ActResult, failure?: string) {
     if (this.unchangedFailures.has(result)) return `Failed: ${failure ?? result.message}`;
     if (failure) result = { ...result, ok: false, message: failure };
-    return [this.selections, renderActResult(result)].filter(Boolean).join("\n\n");
+    const rendered = renderActResult(result);
+    const key = `${result.snapshot.url}\n${this.selections ?? ""}`;
+    if (!this.selections || this.sentSelections === key) return rendered;
+    this.sentSelections = key;
+    const firstLine = rendered.indexOf("\n");
+    return `${rendered.slice(0, firstLine)}\n\n${this.selections}\n\n${rendered.slice(firstLine + 1)}`;
   }
 
   /** The tab it holds and the page it last read, once a tab is open. */
@@ -465,19 +471,6 @@ export class PageSession {
         if (/^\s*- /.test(block))
           this.read.push({ url: found.url, text: squeeze(block), raw: block });
     this.steps.push(`find ${JSON.stringify(text)}`.slice(0, 160));
-    // As a person's find on the page does, bring the first match on screen: what the agent found
-    // is then in the screenshots a person or a judge sees, not only in the page's text.
-    const wanted = text.toLowerCase();
-    const ref = found.text
-      .split("\n")
-      .filter((line) => line.toLowerCase().includes(wanted))
-      .map((line) => /\[ref=([^\]\s]+)\]/u.exec(line)?.[1])
-      .find((candidate) => candidate !== undefined);
-    if (ref && found.url === this.latest?.url) {
-      await session.reveal(ref).catch(() => {});
-      const latest = session.latest();
-      if (latest && latest !== this.latest) this.saw(latest);
-    }
     return found.text;
   }
 

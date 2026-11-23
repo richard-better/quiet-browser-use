@@ -120,3 +120,28 @@ test("only the newest two screenshots stay as images", () => {
   assert.ok(sent.includes('"data":"two"') && sent.includes('"data":"three"'));
   assert.match(sent, /Screenshot left out to keep the request small/u);
 });
+
+test("older large find results collapse while evidence refs and the newest find stay available", () => {
+  const find = (id: string, text: string): ModelMessage => ({
+    role: "tool",
+    content: [
+      {
+        type: "tool-result",
+        toolName: "page_find",
+        toolCallId: id,
+        output: { type: "text", value: text },
+      },
+    ],
+  });
+  const big = "- paragraph [ref=k1:e2]: Found text\n".repeat(400);
+  const history = [result("1", page("A", KEPT_SNAPSHOT + 100)), find("2", big), find("3", big)];
+  const sent = texts(requestHistory(history));
+  assert.match(sent[1]!, /Older page_find result removed.*evidenceRefs/u);
+  assert.equal(sent[2], big);
+  assert.equal(sent[0], texts(history)[0]);
+  assert.equal(texts(history)[1], big);
+  assert.match(
+    texts(requestHistory([...history, result("4", page("B", 100))]))[2]!,
+    /Older page_find/u,
+  );
+});

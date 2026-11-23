@@ -51,7 +51,10 @@ function snapshotsIn(messages: readonly ModelMessage[]): Located[] {
     message.content.forEach((part, at) => {
       if (part.type !== "tool-result") return;
       const { output } = part;
-      if (output.type === "text" && output.value.includes(SNAPSHOT_MARKER))
+      if (
+        output.type === "text" &&
+        (output.value.includes(SNAPSHOT_MARKER) || part.toolName === "page_find")
+      )
         found.push({ message: index, part: at, text: output.value });
       if (output.type === "content")
         output.value.forEach((item, position) => {
@@ -66,7 +69,9 @@ function snapshotsIn(messages: readonly ModelMessage[]): Located[] {
 /** The text with its snapshot replaced by the superseded line. */
 function stub(text: string) {
   const at = text.lastIndexOf(SNAPSHOT_MARKER);
-  return `${text.slice(0, at)}${SNAPSHOT_MARKER}${SUPERSEDED}`;
+  return at < 0
+    ? `[Older page_find result removed. Refs remain valid as evidenceRefs. Find the text again if needed.]`
+    : `${text.slice(0, at)}${SNAPSHOT_MARKER}${SUPERSEDED}`;
 }
 
 function replaceText(messages: ModelMessage[], located: Located, text: string) {
@@ -137,7 +142,14 @@ export function collapseSupersededSnapshots(messages: ModelMessage[]): ModelMess
   const cut = snapshots.filter(
     (snapshot, index) =>
       snapshot.text.length - snapshot.text.lastIndexOf(SNAPSHOT_MARKER) > KEPT_SNAPSHOT &&
-      parts.slice(index + 1).some((later) => supersedes(later, parts[index]!)),
+      snapshots
+        .slice(index + 1)
+        .some(
+          (later, offset) =>
+            !snapshot.text.includes(SNAPSHOT_MARKER) ||
+            (later.text.includes(SNAPSHOT_MARKER) &&
+              supersedes(parts[index + 1 + offset]!, parts[index]!)),
+        ),
   );
   if (!cut.length) return messages;
   const result = [...messages];
