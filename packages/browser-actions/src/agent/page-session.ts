@@ -470,6 +470,8 @@ export class PageSession {
       for (const block of found.text.split("\n---\n"))
         if (/^\s*- /.test(block))
           this.read.push({ url: found.url, text: squeeze(block), raw: block });
+    const ref = ariaElements(found.text)[0]?.ref;
+    if (ref) await session.reveal(ref).catch(() => {});
     this.steps.push(`find ${JSON.stringify(text)}`.slice(0, 160));
     return found.text;
   }
@@ -478,6 +480,8 @@ export class PageSession {
     const session = await this.open(signal);
     const page = await session.snapshot(part);
     this.saw(page);
+    const ref = part === undefined ? undefined : ariaElements(page.full)[0]?.ref;
+    if (ref) await session.reveal(ref).catch(() => {});
     return this.render({ ok: true, snapshot: page });
   }
 
@@ -601,12 +605,12 @@ export class PageSession {
   private async revealEvidence(evidence: readonly string[]) {
     const page = this.latest;
     if (!page || !this.session) return;
-    const ref = evidence
-      .map((line) => refOfMark(line))
-      .find((candidate) => candidate !== undefined && page.full.includes(`[ref=${candidate}]`));
-    if (!ref) return;
     const session = await this.session.catch(() => undefined);
-    await session?.reveal(ref).catch(() => {});
+    if (!session) return;
+    for (const line of evidence) {
+      const ref = refOfMark(line);
+      if (ref) await session.reveal(ref).catch(() => {});
+    }
     const latest = session?.latest();
     if (latest && latest !== page) this.saw(latest);
   }

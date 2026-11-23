@@ -458,7 +458,7 @@ test("a screenshot reaches the model as an image, and a point of it is clicked b
   });
 });
 
-test("finding text leaves the viewport and screenshot unchanged", async () => {
+test("finding text reveals its first match without re-observing the page", async () => {
   const site = shop();
   const { model } = scripted([
     () => ({ calls: [open] }),
@@ -471,8 +471,9 @@ test("finding text leaves the viewport and screenshot unchanged", async () => {
   );
   assert.deepEqual(
     reveals.map((entry) => entry.input.action),
-    [],
+    [{ type: "reveal", target: "k1:e2" }],
   );
+  assert.equal(site.calls.filter((entry) => entry.name === "browser_observe").length, 1);
 });
 
 test("a done report scrolls its first cited line into view before it is checked", async () => {
@@ -825,4 +826,45 @@ test("a failure that changes the page shows the new snapshot and permits another
   const result = await agent({ model, browser }).run().result;
   assert.equal(result.failure, undefined, result.error);
   assert.equal(clicks, 2);
+});
+
+test("reading a requested part reveals its first ref without reading another snapshot", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_read", { part: 1 })] }),
+    () => ({ calls: [report("Read it", [], "blocked")] }),
+  ]);
+  await agent({ model, browser: site.capability }).run().result;
+  assert.deepEqual(
+    site.calls.filter((entry) => entry.name === "browser_observe").map((entry) => entry.input),
+    [{ tab: "k1", page: 1 }],
+  );
+  assert.deepEqual(
+    site.calls
+      .filter((entry) => (entry.input.action as { type?: string })?.type === "reveal")
+      .map((entry) => entry.input.action),
+    [{ type: "reveal", target: "k1:e1" }],
+  );
+});
+
+test("report evidence reveals refs outside the last part and continues after a reveal fails", async () => {
+  const site = shop();
+  const reveals: string[] = [];
+  const browser: BrowserCapability = {
+    execute: (name, input, signal) => {
+      const given = input as { action?: { type: string; target: string } };
+      if (given.action?.type === "reveal") {
+        reveals.push(given.action.target);
+        if (given.action.target === "k2:e1") return Promise.reject(new Error("Other tab"));
+      }
+      return site.capability.execute(name, input, signal);
+    },
+  };
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [report("Found it", ["[ref=k2:e1]", "[ref=k1:e99]", "[ref=k1:e1]"])] }),
+  ]);
+  await agent({ model, browser, checks: checks().checks }).run().result;
+  assert.deepEqual(reveals, ["k2:e1", "k1:e99", "k1:e1"]);
 });
