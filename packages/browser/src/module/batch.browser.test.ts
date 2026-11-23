@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Browser } from "patchright";
 import { BrowserModule } from "./index";
+import { openCapabilitySession } from "@quietlabs/browser-actions";
 import { createBrowserFixture } from "../testing/fixture";
 import { testSessions } from "../testing/sessions";
 
@@ -25,7 +26,7 @@ after(async () => {
   await fixture?.close();
   if (directory) await rm(directory, { recursive: true, force: true });
 });
-async function setup(html: string) {
+async function setup(html: string, humanInput = true) {
   const context = await browser.newContext();
   const module = new BrowserModule({
     sessions: testSessions({
@@ -35,6 +36,7 @@ async function setup(html: string) {
     credentials: fixture.credentials,
     artifactDirectory: directory,
     timeoutMs: 1000,
+    humanInput,
     onHandoff: async () => {},
   });
   const task = crypto.randomUUID();
@@ -361,6 +363,29 @@ test("batch stops after a download instead of dispatching the next valid control
     const downloads = result.artifacts?.filter((item) => item.name === "batch.csv") ?? [];
     assert.equal(downloads.length, 1);
     assert.equal(result.batch!.steps[1]!.status, "not_run");
+  } finally {
+    await s.close();
+  }
+});
+
+test("type with submit presses the focused replacement after suggestions re-render a field", async () => {
+  const s = await setup(
+    `<input aria-label="Query" oninput="const next=this.cloneNode();next.value=this.value;this.replaceWith(next);next.focus()" onkeydown="if(event.key==='Enter')document.querySelector('output').textContent=this.value"><output></output>`,
+    false,
+  );
+  try {
+    const session = await openCapabilitySession({
+      capability: s.capability,
+      start: { tab: s.tab },
+    });
+    const result = await session.act({
+      type: "type",
+      ref: s.ref("Query"),
+      text: "invoice",
+      submit: true,
+    });
+    assert.equal(result.ok, true, result.message);
+    assert.equal(await s.page.locator("output").textContent(), "invoice");
   } finally {
     await s.close();
   }

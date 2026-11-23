@@ -169,7 +169,7 @@ export async function openCapabilitySession(options: {
                 tab,
                 actions: [
                   { type: "fill", target: action.ref, text: action.text },
-                  { type: "press", target: action.ref, key: "Enter" },
+                  { type: "press", key: "Enter" },
                 ],
               })
             : await act({ type: "fill", target: action.ref, text: action.text }),
