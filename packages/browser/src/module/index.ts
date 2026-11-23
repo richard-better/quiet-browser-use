@@ -1,3 +1,11 @@
+import {
+  ActionRefused,
+  keyboardField,
+  selectValues,
+  waitForSuggestions,
+  refusedInput,
+  pointerReachesField,
+} from "./form-actions";
 import { CredentialRedaction, type CredentialKind } from "./credential-redaction";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -50,6 +58,7 @@ import {
   interceptorActsForTarget,
   coverDecoratesField,
   linkOf,
+  passiveCoverPoint,
 } from "./actionability";
 import { elementAtPoint } from "./observation/point";
 import { captureVisual, validateVisual } from "./observation/visual";
@@ -1579,6 +1588,7 @@ export class BrowserModule {
   ): Promise<BrowserResult> {
     const page = tab.page;
     const revision = tab.revision;
+    const tabsBefore = new Set(task.tabs.keys());
     if ("screenshot" in action) {
       try {
         await validateVisual(
@@ -1607,8 +1617,8 @@ export class BrowserModule {
         ? this.current(tab, action.target).verification
         : undefined;
     if (verification) {
-      if (action.type !== "click")
-        throw new BrowserFailure("A verification widget can only be clicked.");
+      if (action.type !== "click" && !(action.type === "check" && action.checked))
+        throw new BrowserFailure("A verification widget can only be clicked or checked.");
       if (tab.document === undefined || (await documentOf(page, this.timeout)) !== tab.document) {
         this.invalidate(tab);
         throw new BrowserFailure(
@@ -1622,6 +1632,8 @@ export class BrowserModule {
     let dispatchCoveredClick = false;
     /** A field under its own icon, which typing reaches without the pointer. */
     let decoratedField = false;
+    const keyboardTarget: { element: ElementHandle | null } = { element: null };
+    let coveredPoint: { x: number; y: number } | undefined;
     if ("target" in action && action.target && !verification) {
       const reference = action.target;
       target = await this.timings.measure("actionability", async () => {
@@ -1632,9 +1644,17 @@ export class BrowserModule {
           );
         try {
           // Trial performs visibility, enabled, stability and hit-target checks without input.
-          if (action.type !== "upload" && action.type !== "scroll" && action.type !== "reveal")
+          if (action.type === "fill") keyboardTarget.element = await keyboardField(target);
+          if (action.type === "select" || action.type === "check" || keyboardTarget.element) {
+            await target.waitForElementState("visible", { timeout: this.actionability });
+            await target.waitForElementState("enabled", { timeout: this.actionability });
+          } else if (
+            action.type !== "upload" &&
+            action.type !== "scroll" &&
+            action.type !== "reveal"
+          )
             await target.click({ trial: true, timeout: this.actionability });
-          if (action.type === "fill")
+          if (action.type === "fill" && !keyboardTarget.element)
             await target.waitForElementState("editable", { timeout: this.actionability });
         } catch (thrown) {
           const error = thrown instanceof Error ? thrown : new Error(String(thrown));
@@ -1651,12 +1671,15 @@ export class BrowserModule {
           if (
             action.type === "click" &&
             blocked === "covered" &&
-            (await interceptorActsForTarget(target))
+            (await interceptorActsForTarget(target, error))
           ) {
             dispatchCoveredClick = true;
           }
+          if (action.type === "click" && blocked === "covered" && !dispatchCoveredClick)
+            coveredPoint = await passiveCoverPoint(target);
           const link =
             !dispatchCoveredClick &&
+            !coveredPoint &&
             action.type === "click" &&
             (blocked === "covered" || blocked === "hidden")
               ? await linkOf(target, page.url())
@@ -1671,8 +1694,8 @@ export class BrowserModule {
               await target.waitForElementState("editable", { timeout: this.actionability });
             decoratedField = true;
           }
-          if (!link && !dispatchCoveredClick && !decoratedField)
-            throw new BrowserFailure(blockedReason(error));
+          if (!link && !dispatchCoveredClick && !coveredPoint && !decoratedField)
+            throw new BrowserFailure(refusedInput(error) ?? blockedReason(error));
           if (link) followLink = this.destination(link);
         }
         await this.target(tab, reference);
@@ -1744,19 +1767,66 @@ export class BrowserModule {
                 await target!.evaluate((node) => {
                   if (node instanceof HTMLElement) node.click();
                 });
+              else if (coveredPoint) await page.mouse.click(coveredPoint.x, coveredPoint.y);
               else if (this.humanInput) await clickElement(page, target!, guard, signal);
               else await target!.click({ noWaitAfter: true });
               break;
+            case "check":
+              if (verification) {
+                if (!(await clickVerification(page, verification)))
+                  throw new BrowserFailure(
+                    "The verification widget is no longer on the page. Observe again.",
+                    "stale_target",
+                  );
+                break;
+              }
+              try {
+                await target!.setChecked(action.checked, { timeout: this.actionability });
+              } catch (error) {
+                if (!(error instanceof Error)) throw error;
+                if (
+                  blockedBy(error) === "covered" &&
+                  (await interceptorActsForTarget(target!, error))
+                )
+                  await target!.setChecked(action.checked, { force: true });
+                else if (blockedBy(error)) throw new ActionRefused(blockedReason(error));
+                else throw error;
+              }
+              break;
             case "fill":
-              // Typing as a person clicks the field first, which would land on its icon.
+              if (keyboardTarget.element) {
+                await keyboardTarget.element.click({ noWaitAfter: true });
+                await keyboardTarget.element.focus();
+                const plainEditor = await keyboardTarget.element.evaluate(
+                  (node) =>
+                    node instanceof HTMLElement &&
+                    node.isContentEditable &&
+                    node.getAttribute("role") !== "spinbutton" &&
+                    !node.querySelector('[role="spinbutton"]'),
+                );
+                if (plainEditor) {
+                  guard();
+                  await page.keyboard.press("ControlOrMeta+A");
+                  guard();
+                  await page.keyboard.press("Backspace");
+                }
+                for (const character of action.text) {
+                  guard();
+                  await page.keyboard.type(character);
+                }
+                break;
+              }
               if (
-                decoratedField ||
-                !(this.humanInput && (await typeText(page, target!, action.text, guard, signal)))
+                !(
+                  this.humanInput &&
+                  (await pointerReachesField(target!)) &&
+                  (await typeText(page, target!, action.text, guard, signal))
+                )
               )
                 await target!.fill(action.text);
               break;
             case "select":
-              await target!.selectOption(action.values);
+              await selectValues(target!, action.values);
               break;
             case "hover":
               if (this.humanInput) await hoverElement(page, target!, guard, signal);
@@ -1833,10 +1903,18 @@ export class BrowserModule {
               );
               break;
             case "wait":
-              await page
-                .getByText(action.text, { exact: false })
-                .first()
-                .waitFor({ state: "visible" });
+              try {
+                await page
+                  .getByText(action.text, { exact: false })
+                  .first()
+                  .waitFor({ state: "visible" });
+              } catch (error) {
+                if (error instanceof errors.TimeoutError)
+                  throw new ActionRefused(
+                    `Text "${action.text}" did not appear within ${this.timeout / 1000} s. Check the page or try different text.`,
+                  );
+                throw error;
+              }
               break;
           }
         };
@@ -1845,6 +1923,7 @@ export class BrowserModule {
           () => (action.type === "dialog" ? dispatch() : this.untilDialog(tab, dispatch)),
         );
         this.checkControl(task, tab, signal);
+        if (action.type === "fill") await waitForSuggestions(target!);
         if (observeAfter) this.unsettle(tab);
         else {
           tab.visual = undefined;
@@ -1855,20 +1934,33 @@ export class BrowserModule {
         }
         await this.drainDownloads(task, tab, signal);
         if (observeAfter) await this.timings.measure("settle", () => this.settle(tab, signal));
+        const popup = task.activeTab !== tab.id ? task.tabs.get(task.activeTab ?? "") : undefined;
+        const resultTab = popup?.opener === tab.id && !tabsBefore.has(popup.id) ? popup : tab;
+        if (observeAfter && resultTab !== tab) await this.settle(resultTab, signal);
+        // A popup is a page of its own; on the same tab the result reads what the action changed.
         const observation = observeAfter
-          ? await this.observe(task, tab, undefined, { target: acted })
+          ? await this.observe(
+              task,
+              resultTab,
+              undefined,
+              resultTab === tab ? { target: acted } : undefined,
+            )
           : undefined;
         await this.drainDownloads(task, tab, signal);
         const downloadError = task.downloadErrors.splice(0).join(" ");
         return {
           status: downloadError ? "uncertain" : "succeeded",
-          tab: tab.id,
+          tab: resultTab.id,
           observation,
           artifacts: this.artifacts(task),
-          message: downloadError || undefined,
+          message:
+            downloadError || (resultTab !== tab ? "Opened and followed the new tab." : undefined),
         };
       } catch (error) {
         this.invalidate(tab);
+        if (error instanceof ActionRefused) throw error;
+        if (error instanceof Error && refusedInput(error))
+          throw new BrowserFailure(refusedInput(error)!);
         // Playwright checks a click's, hover's, selection's or key press's element is attached
         // before it sends anything, so an element that went away got no input.
         if (
@@ -1889,6 +1981,7 @@ export class BrowserModule {
         };
       }
     } finally {
+      await keyboardTarget.element?.dispose().catch(() => {});
       if (tab.dispatching === dispatching) tab.dispatching = undefined;
       if (dispatching.released) void target?.dispose().catch(() => {});
     }
@@ -1957,15 +2050,28 @@ export class BrowserModule {
     // Never race the sequence with a timeout: retain its lock until dispatched input settles.
     this.unsettle(tab);
     let observation: BrowserObservation | undefined;
+    const popup = task.activeTab !== tab.id ? task.tabs.get(task.activeTab ?? "") : undefined;
+    const resultTab = popup?.opener === tab.id ? popup : tab;
+    if (resultTab !== tab)
+      message = [message, "Opened and followed the new tab."].filter(Boolean).join(" ");
     try {
       this.checkControl(task, tab, batchSignal);
-      await this.timings.measure("settle", () => this.settle(tab, batchSignal));
+      await this.timings.measure("settle", () => this.settle(resultTab, batchSignal));
       this.checkControl(task, tab, batchSignal);
       const last = actions.at(-1);
-      observation = await this.observe(task, tab, undefined, {
-        target:
-          last && "target" in last && last.target ? tab.targets.get(last.target)?.aria : undefined,
-      });
+      observation = await this.observe(
+        task,
+        resultTab,
+        undefined,
+        resultTab === tab
+          ? {
+              target:
+                last && "target" in last && last.target
+                  ? tab.targets.get(last.target)?.aria
+                  : undefined,
+            }
+          : undefined,
+      );
       await this.drainDownloads(task, tab, batchSignal);
     } catch {
       if (status === "succeeded") {
@@ -1974,7 +2080,14 @@ export class BrowserModule {
           "The actions completed, but final state could not be observed. Inspect their effects before further input.";
       }
     }
-    return { status, message, tab: tab.id, batch, observation, artifacts: this.artifacts(task) };
+    return {
+      status,
+      message,
+      tab: resultTab.id,
+      batch,
+      observation,
+      artifacts: this.artifacts(task),
+    };
   }
 
   private async groundedAction(

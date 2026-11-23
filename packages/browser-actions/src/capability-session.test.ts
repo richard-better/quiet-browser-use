@@ -426,3 +426,57 @@ test("a requested ten-second wait lasts ten seconds", { timeout: 15_000 }, async
   assert.ok(performance.now() - started >= 9_500);
   assert.equal(result.ok, true);
 });
+
+test("check always sends the desired state even when the last snapshot says checked", async () => {
+  const observation = {
+    id: "observed",
+    url: "https://example.test/",
+    title: "Filters",
+    text: '- checkbox "Climate Controlled" [checked] [ref=e1]',
+    elements: [],
+  };
+  const calls: unknown[] = [];
+  const session = await openCapabilitySession({
+    start: { url: observation.url },
+    capability: {
+      async execute(name, input) {
+        if (name === "browser_act") calls.push(input);
+        if (name === "browser_tabs") return { status: "succeeded", tabs: [] };
+        return { status: "succeeded", tab: "tab", observation };
+      },
+    },
+  });
+  await session.act({ type: "check", ref: "e1", checked: true });
+  await session.act({ type: "check", ref: "found-elsewhere", checked: false });
+  assert.deepEqual(calls, [
+    { tab: "tab", action: { type: "check", target: "e1", checked: true } },
+    { tab: "tab", action: { type: "check", target: "found-elsewhere", checked: false } },
+  ]);
+});
+
+test("following a popup keeps the host's successful action message", async () => {
+  const observation = {
+    id: "observed",
+    url: "https://example.test/",
+    title: "Details",
+    text: '- heading "Details"',
+    elements: [],
+  };
+  const session = await openCapabilitySession({
+    start: { url: observation.url },
+    capability: {
+      async execute(name) {
+        if (name === "browser_tabs") return { status: "succeeded", tabs: [] };
+        return {
+          status: "succeeded",
+          tab: name === "browser_act" ? "popup" : "tab",
+          observation,
+          ...(name === "browser_act" ? { message: "Opened and followed the new tab." } : {}),
+        };
+      },
+    },
+  });
+  const result = await session.act({ type: "click", ref: "e1" });
+  assert.equal(result.ok, true);
+  assert.match(result.message!, /followed the new tab/);
+});

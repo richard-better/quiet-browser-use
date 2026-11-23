@@ -39,21 +39,33 @@ export function blockedBy(error: Error) {
  * control are one control, and sites style a custom checkbox, radio or swatch by laying one over
  * the other; a click on either sets the control.
  */
-export async function interceptorActsForTarget(element: ElementHandle) {
-  return await element.evaluate((node) => {
-    if (!(node instanceof HTMLElement)) return false;
-    const rect = node.getBoundingClientRect();
-    const x = Math.max(0, Math.min(innerWidth - 1, rect.left + rect.width / 2));
-    const y = Math.max(0, Math.min(innerHeight - 1, rect.top + rect.height / 2));
-    const interceptor = node.ownerDocument.elementFromPoint(x, y);
-    if (interceptor === null || interceptor === node || node.contains(interceptor)) return false;
-    if (interceptor.tagName === "CANVAS" || interceptor.getAttribute("role") === "grid")
-      return true;
-    const labels = "labels" in node && node.labels instanceof NodeList ? [...node.labels] : [];
-    if (labels.some((label) => label.contains(interceptor))) return true;
-    const label = node.closest("label");
-    return label !== null && (label.control === interceptor || label.contains(interceptor));
-  });
+export async function interceptorActsForTarget(element: ElementHandle, error?: Error) {
+  return await element.evaluate(
+    (node, cover) => {
+      if (!(node instanceof HTMLElement)) return false;
+      const labels = "labels" in node && node.labels instanceof NodeList ? [...node.labels] : [];
+      if (cover?.startsWith("<label")) {
+        const id = cover.match(/for=["']([^"']+)["']/)?.[1];
+        if (
+          id &&
+          labels.some((label) => (label instanceof Element && label.getAttribute("for")) === id)
+        )
+          return true;
+        if (node.closest("label")) return true;
+      }
+      const rect = node.getBoundingClientRect();
+      const x = Math.max(0, Math.min(innerWidth - 1, rect.left + rect.width / 2));
+      const y = Math.max(0, Math.min(innerHeight - 1, rect.top + rect.height / 2));
+      const interceptor = node.ownerDocument.elementFromPoint(x, y);
+      if (interceptor === null || interceptor === node || node.contains(interceptor)) return false;
+      if (interceptor.tagName === "CANVAS" || interceptor.getAttribute("role") === "grid")
+        return true;
+      if (labels.some((label) => label.contains(interceptor))) return true;
+      const label = node.closest("label");
+      return label !== null && (label.control === interceptor || label.contains(interceptor));
+    },
+    error ? coveringElement(error) : undefined,
+  );
 }
 
 /**
@@ -134,4 +146,29 @@ export async function linkOf(element: ElementHandle, pageUrl: string) {
   if (url.origin + url.pathname + url.search === here.origin + here.pathname + here.search)
     return undefined;
   return url.href;
+}
+
+/** A small empty sibling can paint a control without owning an interaction. */
+export async function passiveCoverPoint(element: ElementHandle) {
+  return await element.evaluate((node) => {
+    if (!(node instanceof HTMLElement)) return undefined;
+    const rect = node.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    const cover = node.ownerDocument.elementFromPoint(x, y);
+    if (!cover || cover === node || node.contains(cover)) return undefined;
+    const acting =
+      "a[href],button,input,select,textarea,label,[role],[tabindex],[contenteditable],[onclick]";
+    if (cover.matches(acting) || cover.querySelector(acting) || cover.textContent?.trim())
+      return undefined;
+    const box = cover.getBoundingClientRect();
+    const inside =
+      box.left >= rect.left - 2 &&
+      box.top >= rect.top - 2 &&
+      box.right <= rect.right + 2 &&
+      box.bottom <= rect.bottom + 2;
+    const equal = Math.abs(box.width - rect.width) <= 4 && Math.abs(box.height - rect.height) <= 4;
+    if (!inside && !equal) return undefined;
+    return { x, y };
+  });
 }

@@ -113,7 +113,7 @@ export async function openCapabilitySession(options: {
       ok,
       recovery:
         result.status === "failed" && result.failureCode === "stale_target" ? "observe" : undefined,
-      message: ok ? undefined : (result.message ?? result.status),
+      message: result.message ?? (ok ? undefined : result.status),
       snapshot,
       browser: Object.keys(browser).length ? browser : undefined,
     };
@@ -176,16 +176,8 @@ export async function openCapabilitySession(options: {
         );
       case "select":
         return settled(await act({ type: "select", target: action.ref, values: action.values }));
-      case "check": {
-        // The browser service clicks; a box already in the wanted state is left alone.
-        const line = latest?.text
-          .split("\n")
-          .find((entry) => entry.includes(`[ref=${action.ref}]`));
-        const shown = unacted();
-        if (line && line.includes("[checked]") === action.checked && shown)
-          return { ok: true, snapshot: shown };
-        return settled(await act({ type: "click", target: action.ref }));
-      }
+      case "check":
+        return settled(await act({ type: "check", target: action.ref, checked: action.checked }));
       case "press": {
         const chord = action.key.split("+");
         const shortcut =

@@ -325,6 +325,9 @@ test("batch stops after opening a popup even when its next original-page target 
     assert.ok(["failed", "uncertain"].includes(result.status), result.message);
     assert.equal(await s.page.locator("output").textContent(), "");
     assert.equal(s.page.context().pages().length, 2);
+    assert.notEqual(result.tab, s.tab);
+    assert.match(result.message!, /followed the new tab/);
+    assert.equal(result.observation!.url, fixture.origin + "/help");
     assert.ok(["succeeded", "uncertain"].includes(result.batch!.steps[0]!.status));
     assert.equal(result.batch!.steps[1]!.status, "not_run");
   } finally {
