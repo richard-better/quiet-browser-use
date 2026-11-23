@@ -222,8 +222,11 @@ test("a picture's and a button-role link's addresses are read inside shadow root
   const s = await setup(`<div id="host"></div>`);
   try {
     await s.page.evaluate((origin) => {
-      document.getElementById("host")!.attachShadow({ mode: "open" }).innerHTML =
-        `<a href="/tv/55" role="button">Compare</a><img alt="TV 55" width="120" height="120" src="${origin}/tv.svg">`;
+      document
+        .getElementById("host")!
+        .attachShadow({
+          mode: "open",
+        }).innerHTML = `<a href="/tv/55" role="button">Compare</a><img alt="TV 55" width="120" height="120" src="${origin}/tv.svg">`;
     }, fixture.origin);
     const observed = await s.capability.execute("browser_observe", { tab: s.tab });
     const text = observed.observation!.text;
