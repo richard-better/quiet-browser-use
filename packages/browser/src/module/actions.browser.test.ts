@@ -127,7 +127,7 @@ test("waits cover text disappearance, URL glob and regex, element state, settle 
     assert.equal((await act({ type: "wait", text: "Loading", gone: true })).status, "succeeded");
     const failed = await act({ type: "wait", text: "Never appears", timeoutMs: 30 });
     assert.equal(failed.status, "failed");
-    assert.match(failed.message!, /30 ms/);
+    assert.match(failed.message!, /"Never appears" did not appear within 0.03 s/);
     assert.equal((await act({ type: "wait", url: "[", urlRegex: true })).status, "failed");
     assert.equal((await act({ type: "wait" })).status, "failed");
   } finally {

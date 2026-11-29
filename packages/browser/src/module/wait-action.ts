@@ -71,7 +71,15 @@ export async function waitForCondition(
       setTimeout(resolve, Math.min(50, Math.max(0, deadline - performance.now()))),
     );
   } while (performance.now() < deadline);
-  throw new ActionRefused(
-    `Wait condition was not met within ${limit} ms. Check the page before retrying.`,
-  );
+  const seconds = `${limit / 1000} s`;
+  const missed = action.text
+    ? action.gone
+      ? `Text "${action.text}" was still visible after ${seconds}.`
+      : `Text "${action.text}" did not appear within ${seconds}.`
+    : action.url
+      ? `The URL did not match "${action.url}" within ${seconds}; it is ${page.url()}.`
+      : action.settle
+        ? `The page did not settle within ${seconds}.`
+        : `The target did not become ${action.state} within ${seconds}.`;
+  throw new ActionRefused(`${missed} Check the page or try a different condition.`);
 }
