@@ -813,17 +813,20 @@ test("unchanged observations retain text for unseen model baselines and actionab
     const context = new BrowserModelContext();
     const selected = await s.a.execute("browser_run", {
       tab: id,
-      code: "await browser.observe({full:true});return {ready:true};",
+      code: "await browser.observe();return {ready:true};",
     });
     assert.equal(selected.status, "succeeded", selected.message);
     assert.ok(context.present(selected).observation?.contentOmitted);
+    // Code read the page as it was opened, so the page is unchanged from that first read, which
+    // this model context never received.
+    assert.equal(selected.observation?.textUnchangedFrom, opened.observation?.id);
     const observed = await s.a.execute("browser_observe", { tab: id });
     assert.equal(observed.observation?.text, opened.observation?.text);
-    assert.equal(observed.observation?.textUnchangedFrom, selected.observation?.id);
+    assert.equal(observed.observation?.textUnchangedFrom, opened.observation?.id);
     assert.equal(ref(observed, "Message"), ref(opened, "Message"));
     assert.equal(context.present(observed).observation?.text, opened.observation?.text);
     const again = await s.a.execute("browser_observe", { tab: id });
-    assert.equal(again.observation?.textUnchangedFrom, selected.observation?.id);
+    assert.equal(again.observation?.textUnchangedFrom, opened.observation?.id);
     assert.equal(context.present(again).observation?.text, undefined);
     assert.equal(
       new BrowserModelContext().present(again).observation?.text,
@@ -831,9 +834,16 @@ test("unchanged observations retain text for unseen model baselines and actionab
     );
     context.reset();
     assert.equal(context.present(again).observation?.text, opened.observation?.text);
+    // full:true reads the snapshot as the page gives it, which is never suppressed.
     const full = await s.a.execute("browser_observe", { tab: id, full: true });
-    assert.equal(full.observation?.text, opened.observation?.text);
+    assert.match(full.observation!.text, /link "Open help" \[ref=[^\]]+\] \[cursor=pointer\]/);
+    assert.doesNotMatch(opened.observation!.text, /cursor=pointer/);
     assert.equal(full.observation?.textUnchangedFrom, undefined);
+    assert.equal(
+      (await s.a.execute("browser_observe", { tab: id, full: true })).observation
+        ?.textUnchangedFrom,
+      undefined,
+    );
     // Nothing happened on the page since it was opened, so the refs delivered then still act.
     const filled = await s.a.execute("browser_act", {
       tab: id,

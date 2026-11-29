@@ -1445,7 +1445,7 @@ export class BrowserModule {
       throw new BrowserFailure("Credential policy changed while observing. Observe again.");
     if (tab.revision !== revision)
       throw new BrowserFailure("Page changed while observing. Observe again.");
-    const scope = JSON.stringify([options.page, options.target, options.search]);
+    const scope = JSON.stringify([options.page, options.target, options.search, options.full]);
     const previous = tab.previousText;
     const comparable = previous?.url === url && previous.scope === scope;
     const baselineMatches = comparable && options.baseline === previous.id;

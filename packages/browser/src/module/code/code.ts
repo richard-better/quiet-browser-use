@@ -190,10 +190,10 @@ export class BrowserCode {
       const source = `(async (call, pageUrl, state) => {
         const stringify = JSON.stringify, parse = JSON.parse;
         const browser = Object.freeze({
-          // Code reads what it observes, so text unchanged since the last look is not suppressed,
-          // and the page text and controls also sit on the result itself, where code reaches for them.
+          // The page text and controls also sit on the result itself, where code reaches for them;
+          // a result always carries its text, whatever the model was shown before.
           observe: async (options = {}) => {
-            const result = parse(await call("browser_observe", stringify({ full: true, ...options })));
+            const result = parse(await call("browser_observe", stringify(options)));
             const seen = result.observation;
             return seen ? { ...result, text: seen.text, elements: seen.elements } : result;
           },
