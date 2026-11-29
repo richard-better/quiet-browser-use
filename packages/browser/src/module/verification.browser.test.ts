@@ -32,13 +32,13 @@ const server = createServer((request, response) => {
 <div id="host" style="margin:40px 0 0 80px"></div>
 <script>
 addEventListener("message", (event) => event.data === "checkbox" && fetch("/clicked"));
-setTimeout(() => {
+${url.searchParams.has("nowidget") ? "" : `setTimeout(() => {
   const root = document.getElementById("host").attachShadow({ mode: "closed" });
   const frame = document.createElement("iframe");
   frame.src = "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/turnstile/f/test";
   frame.style.cssText = "width:300px;height:65px;border:0";
   root.append(frame);
-}, 1500);
+}, 1500);`}
 </script>`);
 });
 
@@ -64,7 +64,7 @@ after(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
-async function session() {
+async function session(timeoutMs?: number) {
   const context = await browser.newContext();
   await context.route("https://challenges.cloudflare.com/**", (route) =>
     route.fulfill({ contentType: "text/html", body: widget() }),
@@ -74,9 +74,26 @@ async function session() {
     credentials: { list: async () => [], read: async () => Promise.reject(new Error("none")) },
     artifactDirectory: directory,
     onHandoff: async () => {},
+    timeoutMs,
   });
   return { context, module, capability: module.bind(crypto.randomUUID(), ["temporary"]) };
 }
+
+test("a verification page whose widget has not arrived says to wait, not reload", async () => {
+  // A short timeout bounds how long opening waits out the passive check.
+  const { module, capability } = await session(500);
+  try {
+    const opened = await capability.execute("browser_open", {
+      url: `${origin}/?nowidget`,
+      identity: "temporary",
+    });
+    const loading = await capability.execute("browser_observe", { tab: opened.tab!, full: true });
+    assert.doesNotMatch(loading.observation!.text, /checkbox/);
+    assert.match(loading.observation!.text, /still loading[^\n]*do not reload/);
+  } finally {
+    await module.close();
+  }
+});
 
 test("a Turnstile checkbox in a closed shadow root is shown and clicked where a person clicks it", async () => {
   clicks.length = 0;
@@ -87,10 +104,8 @@ test("a Turnstile checkbox in a closed shadow root is shown and clicked where a 
       identity: "temporary",
     });
     const tab = opened.tab!;
-    // Before the widget exists the page says so and does not offer a reload.
-    const loading = await capability.execute("browser_observe", { tab, full: true });
-    assert.doesNotMatch(loading.observation!.text, /checkbox/);
-    assert.match(loading.observation!.text, /still loading[^\n]*do not reload/);
+    // Opening waits out the passive check until the widget shows itself.
+    assert.match(opened.observation!.text, /Verify you are human \(Cloudflare\)/);
 
     let text = "";
     const deadline = Date.now() + 10_000;
