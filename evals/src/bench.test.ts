@@ -32,8 +32,6 @@ async function bench(...args: string[]) {
       "--max-load=1000",
       // One run at a time unless a test asks for more; a later --concurrency wins.
       "--concurrency=1",
-      // The machine's other work must not hold back the run starts the tests time.
-      "--max-load=100000",
       ...args,
     ],
     {
