@@ -538,7 +538,8 @@ function browse(request: RequestView, task: Task): FakeTurn {
 }
 
 function browseOnline(request: RequestView, url: string): FakeTurn {
-  if (!request.outputs.length) return { call: { name: "tabs", arguments: { action: "new", url } } };
+  if (!request.outputs.length)
+    return { call: { name: "tabs", arguments: { action: "new", url, group: "benchmark" } } };
   const tab = Number(/"tab"\s*:\s*(\d+)/.exec(request.outputs[0]!)?.[1]);
   if (!tab) return { message: "No Browse tab opened." };
   const next = new URL(url);
