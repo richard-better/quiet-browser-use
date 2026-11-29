@@ -20,12 +20,11 @@ import { annotateImages } from "./aria-images";
 import { annotateLinks } from "./aria-links";
 import { annotateModals, modalFirst } from "./aria-modal";
 import { annotateOffscreen } from "./aria-offscreen";
+import { searchSnapshot } from "./aria-search";
 import { detectVerification, EMPTY_VERIFICATION, type VerificationElement } from "./verification";
 
 /** One page of snapshot text; a longer snapshot continues on `nextPage`. */
 export const ARIA_PAGE_CHARACTERS = 40_000;
-const SEARCH_HITS = 30;
-const SEARCH_BLOCK_LINES = 30;
 const SNAPSHOT_TIMEOUT = 8_000;
 
 export type AriaObservation = Pick<
@@ -115,7 +114,7 @@ export async function ariaObservation(
   const view = options.full ? snapshot : compact;
   const scoped = root === undefined ? view : ariaSubtree(view, root);
   if (scoped === undefined) throw new Error("The target is no longer on the page.");
-  const text = options.search ? search(scoped, options.search) : scoped;
+  const text = options.search ? searchSnapshot(scoped, options.search) : scoped;
   const pages = paginate(text);
   // An action's result is a whole compact read, whose parts are the compact page's.
   const whole = !options.search && root === undefined && !options.full;
@@ -162,41 +161,6 @@ function starts(pages: string[]) {
 
 function isControl(element: AriaElement) {
   return CONTROL_ROLES.has(element.role);
-}
-
-/**
- * Lines that contain the text, each shown in the largest element around it of at most
- * `SEARCH_BLOCK_LINES`, such as a listing's whole card, so one search reads what goes with a
- * match. A line in an element larger than that shows with the line before and after.
- */
-function search(snapshot: string, text: string) {
-  const lines = snapshot.split("\n");
-  const needle = text.toLowerCase();
-  const hits: string[] = [];
-  let shown = -1;
-  for (let index = 0; index < lines.length && hits.length < SEARCH_HITS; index++) {
-    if (index <= shown || !lines[index]!.toLowerCase().includes(needle)) continue;
-    const [start, end] = searchBlock(lines, index, shown);
-    hits.push(lines.slice(start, end).join("\n"));
-    shown = end - 1;
-  }
-  return hits.length ? hits.join("\n---\n") : `No line contains "${text}".`;
-}
-
-/** The lines of the largest element around line `at` that fits, starting after line `shown`. */
-function searchBlock(lines: string[], at: number, shown: number): [number, number] {
-  let block: [number, number] | undefined;
-  let indent = Infinity;
-  for (let index = at; index > shown; index--) {
-    const own = lines[index]!.search(/\S/);
-    if (own >= indent) continue;
-    indent = own;
-    let end = index + 1;
-    while (end < lines.length && lines[end]!.search(/\S/) > own) end++;
-    if (end - index > SEARCH_BLOCK_LINES) break;
-    block = [index, end];
-  }
-  return block ?? [Math.max(shown + 1, at - 1), Math.min(lines.length, at + 2)];
 }
 
 /** Splits at line boundaries so a page never cuts a line, and so never a ref, in half. */

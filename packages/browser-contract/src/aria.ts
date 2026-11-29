@@ -116,3 +116,17 @@ export function ariaElements(snapshot: string): AriaElement[] {
   });
   return elements;
 }
+
+/**
+ * What a snapshot search looks for: text, matched without regard to case, or a regular expression
+ * written `/pattern/flags`, such as `/total|subtotal/i`. Throws on an invalid expression.
+ */
+export function snapshotSearch(query: string): { matches(line: string): boolean; shown: string } {
+  const regex = /^\/(.+)\/([imsu]*)$/su.exec(query);
+  if (regex) {
+    const pattern = new RegExp(regex[1]!, regex[2]);
+    return { matches: (line) => pattern.test(line), shown: query };
+  }
+  const needle = query.toLowerCase();
+  return { matches: (line) => line.toLowerCase().includes(needle), shown: JSON.stringify(query) };
+}

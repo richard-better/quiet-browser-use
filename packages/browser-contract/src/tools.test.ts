@@ -31,3 +31,12 @@ test("a run without temporary is told to name its identity, since the default wo
     "always naming the identity",
   );
 });
+
+test("a search is text or a /regular expression/ that compiles, refused at the input otherwise", () => {
+  const { schema } = browserModelTools.browser_observe;
+  expect(schema.safeParse({ tab: "t", search: "/total|subtotal/i" }).success).toBe(true);
+  expect(schema.safeParse({ tab: "t", search: "Total (incl. VAT" }).success).toBe(true);
+  const refused = schema.safeParse({ tab: "t", search: "/total (incl/" });
+  expect(refused.success).toBe(false);
+  expect(refused.error?.issues[0]?.message).toContain("/pattern/flags");
+});

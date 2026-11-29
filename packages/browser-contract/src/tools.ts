@@ -1,9 +1,19 @@
 import { z } from "zod";
 import { browserIdentitySchema, browserRunIdentities, type BrowserIdentity } from "./identity";
+import { snapshotSearch } from "./aria";
 import { procedureToolSchema } from "./procedure";
 import type { BrowserResult } from "./result";
 
 const handle = z.string().min(1).max(200);
+/** Whether a search is text, or a regular expression that compiles. */
+function searchable(query: string) {
+  try {
+    snapshotSearch(query);
+    return true;
+  } catch {
+    return false;
+  }
+}
 const text = z.string().max(100_000);
 const point = z
   .object({ x: z.number().finite().nonnegative(), y: z.number().finite().nonnegative() })
@@ -91,14 +101,20 @@ export const browserTools = {
   },
   browser_observe: {
     description:
-      "Read the page as an accessibility snapshot: roles, names, values and text, with refs such as [ref=e12] (or f3e12 inside a frame) that browser_act and browser_batch target. The snapshot covers the whole page, frames included, without wrappers that hold one element or none; a long one continues on nextPage. A dialog or overlay that covers the page comes first, marked [modal]. Otherwise it is in document order and leaves out empty elements, so an element laid out in a column that reading order would misplace, such as times under a day with an empty day before it, carries [column=3/7 \"Wed\"]: its column and that column's header. search returns the lines containing some text, target reads one element's subtree, full:true reads the snapshot in document order with every wrapper and recovers text suppressed as unchanged, baseline requests an explicit change summary or resyncRequired, screenshot:true returns the exact task viewport for grounded visual actions, and at names the element a visual_click at a point of the current screenshot would land on, as elements[0], instead of reading the page. A ref works in its tab until the page loads a new document or a handoff; several refs of one snapshot can be used in turn. Inspect effects before retrying writes, stop on authoritative completion, and report persistent blocks after at most two recovery attempts.",
+      "Read the page as an accessibility snapshot: roles, names, values and text, with refs such as [ref=e12] (or f3e12 inside a frame) that browser_act and browser_batch target. The snapshot covers the whole page, frames included, without wrappers that hold one element or none; a long one continues on nextPage. A dialog or overlay that covers the page comes first, marked [modal]. Otherwise it is in document order and leaves out empty elements, so an element laid out in a column that reading order would misplace, such as times under a day with an empty day before it, carries [column=3/7 \"Wed\"]: its column and that column's header. search returns the lines containing some text, or matching /regex/i, under their ancestors and a table row's header row; target reads one element's subtree, full:true reads the snapshot in document order with every wrapper and recovers text suppressed as unchanged, baseline requests an explicit change summary or resyncRequired, screenshot:true returns the exact task viewport for grounded visual actions, and at names the element a visual_click at a point of the current screenshot would land on, as elements[0], instead of reading the page. A ref works in its tab until the page loads a new document or a handoff; several refs of one snapshot can be used in turn. Inspect effects before retrying writes, stop on authoritative completion, and report persistent blocks after at most two recovery attempts.",
     schema: z
       .object({
         tab: handle,
         page: z.number().int().nonnegative().max(10000).default(0),
         full: z.boolean().default(false),
         target: handle.optional(),
-        search: z.string().trim().min(1).max(1000).optional(),
+        search: z
+          .string()
+          .trim()
+          .min(1)
+          .max(1000)
+          .refine(searchable, "Write a regular expression as /pattern/flags, such as /total/i.")
+          .optional(),
         baseline: handle.optional(),
         screenshot: z.boolean().default(false),
         at: z
@@ -219,7 +235,7 @@ export function browserModelToolsFor(identities: readonly BrowserIdentity[]) {
     browser_observe: {
       schema: browserTools.browser_observe.schema,
       description:
-        'Read page text and grounded refs. Use search, target or page for focused reads; full:true reads every wrapper and recovers suppressed text, baseline requests changes. screenshot:true returns a grounded image, which shows what text cannot, such as an open sheet or a highlighted choice. [modal] marks a dialog or overlay that covers the page, shown first. [column=3/7 "Wed"] gives an element\'s layout column where reading order would misplace it; [offscreen] marks an element laid out outside the page, as a closed drawer or filter sheet is, until the control that shows it is used. A ref lasts until the page loads a new document or a handoff; one whose element changed is refused.',
+        'Read page text and grounded refs. Use search (text, or /regex/i), target or page for focused reads; full:true reads every wrapper and recovers suppressed text, baseline requests changes. screenshot:true returns a grounded image, which shows what text cannot, such as an open sheet or a highlighted choice. [modal] marks a dialog or overlay that covers the page, shown first. [column=3/7 "Wed"] gives an element\'s layout column where reading order would misplace it; [offscreen] marks an element laid out outside the page, as a closed drawer or filter sheet is, until the control that shows it is used. A ref lasts until the page loads a new document or a handoff; one whose element changed is refused.',
     },
     browser_manage: {
       schema: z

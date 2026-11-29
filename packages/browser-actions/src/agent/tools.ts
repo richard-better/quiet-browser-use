@@ -345,7 +345,7 @@ export function agentTools(options: {
     },
     page_find: {
       description:
-        "Search the whole current page for text, including parts not shown; each match comes with the element around it, such as a listing's card.",
+        "Search the whole current page for text, or /regex/i, including parts not shown; each match comes with the element around it, such as a listing's card, under its ancestors and a table row's header row.",
       inputSchema: z.object({ text: z.string().min(1) }),
       toModelOutput: ({ output }: { output: Outcome }) => modelOutput(output),
       execute: (input: { text: string }, { abortSignal }: { abortSignal?: AbortSignal }) =>

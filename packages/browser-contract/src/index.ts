@@ -43,7 +43,7 @@ export { BrowserModelContext, browserModelResult } from "./presentation";
 export type { BrowserPresentationOptions } from "./presentation";
 export { procedureStepSchema } from "./procedure";
 export type { ProcedureResult, ProcedureStep } from "./procedure";
-export { ariaElements, parseAriaLine } from "./aria";
+export { ariaElements, parseAriaLine, snapshotSearch } from "./aria";
 export type { AriaElement, AriaLine } from "./aria";
 export {
   SNAPSHOT_REF,
