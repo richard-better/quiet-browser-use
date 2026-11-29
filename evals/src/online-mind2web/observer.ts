@@ -13,7 +13,8 @@
  * Which page: the agent's working page, chosen by one rule for every arm (`agentPage`). Only web
  * pages count: an `about:`, `chrome:`, `data:` or extension page, a worker, or a page on the
  * reserved `.invalid` domain (Quiet's evidence encoder, `https://encoder.invalid/`) is never the
- * agent's. Among the web pages, the one the agent last opened or navigated, as Chrome reports
+ * agent's. A direct tool loop can name the page its last tool used, so a popup's late redirect
+ * cannot steal the capture. Otherwise, among the web pages, the one last opened or navigated, as Chrome reports
  * every target's creation and URL changes to a browser-level client. Focus says nothing here:
  * Patchright shows every page as visible and focused, and browser-use's `switch_tab` and
  * browser-use-pi's `tabs.get` attach to a tab without bringing it to the front.
@@ -33,6 +34,8 @@ export type Look = PageLook & {
   /** The URLs of the other page targets open at the look, which the rule passed over. */
   others?: string[];
   error?: string;
+  /** Whether the arm identified its working page or the navigation fallback chose it. */
+  selection?: "tool" | "navigation";
 };
 
 const LOOK_TIMEOUT_MS = 8_000;
@@ -62,11 +65,23 @@ export function notAgentPage(url: string): string | undefined {
 
 /**
  * The agent's working page among the open page targets: the web page it most recently opened or
- * navigated. Undefined when no web page is open.
+ * navigated, unless the tool loop identified a still-open working page. Undefined with no web page.
  */
-export function agentPage<T extends { url: string; activity: number }>(pages: Iterable<T>) {
+export function agentPage<T extends { url: string; activity: number; targetId?: string }>(
+  pages: Iterable<T>,
+  selected?: { url: string; targetId?: string },
+) {
+  const candidates = [...pages];
+  if (selected) {
+    const matches = candidates.filter(
+      (page) =>
+        !notAgentPage(page.url) &&
+        (selected.targetId ? page.targetId === selected.targetId : page.url === selected.url),
+    );
+    if (matches.length) return agentPage(matches);
+  }
   let chosen: T | undefined;
-  for (const page of pages)
+  for (const page of candidates)
     if (!notAgentPage(page.url) && (!chosen || page.activity > chosen.activity)) chosen = page;
   return chosen;
 }
@@ -187,12 +202,18 @@ export class BrowserObserver {
   /** Open page targets, each with its latest activity. */
   readonly #targets = new Map<string, TrackedPage>();
   #activity = 0;
+  #selected: { url: string; targetId?: string } | undefined;
   #logOffset = 0;
 
   constructor(
     private readonly launchLog: string,
     private readonly traceDirectory: string,
   ) {}
+
+  /** A direct loop knows which page its last tool used; popup redirects do not change it. */
+  selectPage(page: { url: string; targetId?: string }) {
+    this.#selected = page;
+  }
 
   /** Only browsers launched from now on belong to this run. */
   async start() {
@@ -277,10 +298,17 @@ export class BrowserObserver {
       current.add(targetInfo.parse(info).targetId);
     }
     for (const id of this.#targets.keys()) if (!current.has(id)) this.#targets.delete(id);
-    const target = agentPage(this.#targets.values());
+    const target = agentPage(this.#targets.values(), this.#selected);
     const others = [...this.#targets.values()].filter((page) => page !== target);
     if (others.length) look.others = others.map((page) => page.url);
     if (!target) throw new Error("The browser has no web page open.");
+    look.selection =
+      this.#selected &&
+      (this.#selected.targetId
+        ? this.#selected.targetId === target.targetId
+        : this.#selected.url === target.url)
+        ? "tool"
+        : "navigation";
     look.url = target.url;
     look.title = target.title;
     const { sessionId } = z

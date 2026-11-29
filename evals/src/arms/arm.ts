@@ -31,6 +31,8 @@ export type ArmRun = {
   traceDirectory: string;
   /** Aborted when the batch is told to stop (SIGTERM, SIGINT): the arm stops at once. */
   signal: AbortSignal;
+  /** The page the last tool used, for the observer when background popups keep navigating. */
+  onPage?: (page: { url: string; targetId?: string }) => void;
 };
 
 export type ArmResult = {

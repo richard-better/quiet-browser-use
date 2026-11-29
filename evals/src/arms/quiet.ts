@@ -149,6 +149,7 @@ export const quietArm: Arm = {
         maxTurns: run.maxSteps,
         signal: AbortSignal.any([AbortSignal.timeout(run.timeoutMs), run.signal]),
         onStep: async (step: JourneyTrace) => {
+          if (step.result.observation) run.onPage?.({ url: step.result.observation.url });
           await appendFile(tracePath, JSON.stringify(step) + "\n");
         },
       });

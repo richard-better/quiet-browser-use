@@ -186,3 +186,45 @@ test("a browser with no web page open gives a look without a screenshot", async 
     await observer.stop();
   }
 }, 60_000);
+
+test("a tool's selected page wins over a popup's later redirects", () => {
+  const pages = [
+    { targetId: "work", url: "https://example.com/results", activity: 2 },
+    { targetId: "popup", url: "https://example.com/subscribe", activity: 3 },
+  ];
+  expect(agentPage(pages)?.targetId).toBe("popup");
+  expect(agentPage(pages, { url: pages[0]!.url })?.targetId).toBe("work");
+  expect(agentPage(pages, { url: "https://example.com/old-url", targetId: "work" })?.targetId).toBe(
+    "work",
+  );
+  // A closed selected tab falls back to the current live targets.
+  expect(
+    agentPage(pages, { url: "https://example.com/closed", targetId: "closed" })?.targetId,
+  ).toBe("popup");
+});
+
+// timeout-justified: a real Chromium and a separate observer CDP session.
+test("a selected working tab stays captured after an abandoned popup redirects", async () => {
+  const observer = new BrowserObserver(wrapper.launchLog!, join(directory, "late-popup"));
+  await observer.start();
+  const browser = await chromium.launch({ executablePath: wrapper.path, headless: true });
+  try {
+    const context = await browser.newContext();
+    const work = await context.newPage();
+    await work.goto(`http://127.0.0.1:${server.port}/results`);
+    observer.selectPage({ url: work.url() });
+    const popup = await context.newPage();
+    await popup.goto(`http://127.0.0.1:${server.port}/second`);
+    const look = await observer.look(1);
+    expect(look).toMatchObject({
+      title: "Results page",
+      selection: "tool",
+      url: work.url(),
+      screenshot: expect.any(String),
+    });
+    expect(look.others).toContain(popup.url());
+  } finally {
+    await observer.stop();
+    await browser.close();
+  }
+}, 60_000);

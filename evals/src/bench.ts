@@ -639,6 +639,9 @@ async function runOne(planned: PlannedRun) {
       directory,
       traceDirectory,
       signal: stopping.signal,
+      ...(observer
+        ? { onPage: (page: { url: string; targetId?: string }) => observer.selectPage(page) }
+        : {}),
     });
   } catch (error) {
     result = {
