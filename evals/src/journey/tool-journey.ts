@@ -195,6 +195,7 @@ export async function runToolJourney(options: {
   /** Retries per model call; the SDK backs off exponentially from two seconds. */
   maxRetries?: number;
   onStep?: (step: JourneyTrace) => Promise<void>;
+  /** Ends the journey; a run's time limit is the caller's, carried here. */
   signal?: AbortSignal;
   redact?: (text: string) => string;
 }) {
@@ -217,8 +218,6 @@ export async function runToolJourney(options: {
       signal: options.signal,
     });
     phase = "model-call";
-    const signals = [AbortSignal.timeout(300_000)];
-    if (options.signal) signals.push(options.signal);
     const result = await generateText({
       model: options.model,
       system: journeySystemPrompt("guarded"),
@@ -229,7 +228,7 @@ export async function runToolJourney(options: {
         messages: collapseSupersededPages(keepNewestScreenshots(messages)),
       }),
       maxRetries: options.maxRetries ?? 2,
-      abortSignal: AbortSignal.any(signals),
+      abortSignal: options.signal,
       onStepFinish(step) {
         spent.input += step.usage.inputTokens ?? 0;
         spent.cached += step.usage.inputTokenDetails.cacheReadTokens ?? 0;
