@@ -136,6 +136,17 @@ const screenshotSchema = z.object({
   data: z.string().max(4 * Math.ceil((4 * 1024 * 1024) / 3)),
   width: z.number().int().positive().max(1600),
   height: z.number().int().positive().max(1200),
+  /** With `labels`: what each number drawn on the image names, by the control's ref. */
+  labels: z
+    .array(
+      z.object({
+        label: z.number().int().positive(),
+        ref: z.string(),
+        role: z.string(),
+        name: z.string(),
+      }),
+    )
+    .optional(),
 });
 const dialogSchema = z.object({
   id: z.string(),

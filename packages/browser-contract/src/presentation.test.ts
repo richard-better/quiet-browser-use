@@ -128,4 +128,24 @@ describe("browser model context", () => {
       dialog: result.observation!.dialog,
     });
   });
+
+  test("a labeled screenshot keeps what each label names, without the image's data", () => {
+    const result = fixture();
+    const labels = [{ label: 1, ref: "k3:e12", role: "button", name: "Save" }];
+    result.observation!.screenshot = {
+      id: "shot",
+      mimeType: "image/jpeg",
+      data: "aGVsbG8=",
+      width: 800,
+      height: 600,
+      labels,
+    };
+    expect(browserModelResult(result).observation?.screenshot).toEqual({
+      id: "shot",
+      mimeType: "image/jpeg",
+      width: 800,
+      height: 600,
+      labels,
+    });
+  });
 });

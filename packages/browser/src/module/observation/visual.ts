@@ -2,12 +2,18 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Page } from "patchright";
 import { z } from "zod";
 import type { BrowserObservation } from "@quietlabs/browser-contract";
+import type { ScreenshotLabel } from "./visual-labels";
 export type VisualGrounding = {
   screenshot: NonNullable<BrowserObservation["screenshot"]>;
   hash: string;
   secrets: readonly RegExp[];
   /** Where the page was when the screenshot was taken: its address and scroll position. */
   view?: View;
+  /**
+   * The image the model is shown when it asked for labels: the screenshot with its controls
+   * numbered. A visual action is still checked against the page's own pixels.
+   */
+  labeled?: { data: string; labels: ScreenshotLabel[] };
 };
 
 type View = { url: string; x: number; y: number };

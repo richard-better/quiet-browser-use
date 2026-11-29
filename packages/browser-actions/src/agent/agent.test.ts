@@ -92,6 +92,9 @@ function shop() {
             data: "/9j/AA==",
             width: 800,
             height: 600,
+            ...(given.labels
+              ? { labels: [{ label: 1, ref: "k1:e3", role: "button", name: "Submit order" }] }
+              : {}),
           };
         return result;
       }
@@ -463,6 +466,22 @@ test("a screenshot reaches the model as an image, and a point of it is clicked b
     tab: "k1",
     action: { type: "visual_click", screenshot: "shot-1", x: 120, y: 40 },
   });
+});
+
+test("a labeled screenshot lists each number with the ref it names, which a click takes", async () => {
+  const site = shop();
+  const { model, prompts } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_screenshot", { labels: true })] }),
+    () => ({ calls: [report("Seen.", [], "blocked")] }),
+  ]);
+  await agent({ model, browser: site.capability }).run().result;
+  assert.deepEqual(site.calls.findLast((entry) => entry.name === "browser_observe")?.input, {
+    tab: "k1",
+    screenshot: true,
+    labels: true,
+  });
+  assert.match(prompts[2]!, /Labels:\\n1: button \\"Submit order\\" \[ref=k1:e3\]/u);
 });
 
 test("finding text reveals its first match without re-observing the page", async () => {

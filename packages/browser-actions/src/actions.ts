@@ -87,6 +87,8 @@ export type Screenshot = {
   data: string;
   width: number;
   height: number;
+  /** With labels: what each number drawn on the image names, by the control's ref. */
+  labels?: { label: number; ref: string; role: string; name: string }[];
 };
 
 export type ActResult = {
@@ -107,8 +109,11 @@ export type BrowserSession = {
   act(action: BrowserAction): Promise<ActResult>;
   /** Matching blocks from a fresh full snapshot, with its actual source URL when observed. */
   find(text: string): Promise<{ text: string; url?: string }>;
-  /** An image of the tab now; a later `click_at` points into the newest one. */
-  screenshot(): Promise<Screenshot>;
+  /**
+   * An image of the tab now; a later `click_at` points into the newest one. `labels` numbers each
+   * control in view on it.
+   */
+  screenshot(options?: { labels?: boolean }): Promise<Screenshot>;
   /**
    * The element a `click_at` at this point of the newest screenshot would land on, by its ref in
    * the newest snapshot; none when nothing there has one or the screenshot is stale.

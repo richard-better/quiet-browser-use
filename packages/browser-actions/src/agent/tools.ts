@@ -330,12 +330,14 @@ export function agentTools(options: {
     ),
     page_screenshot: {
       description:
-        "See the page as an image, for what the snapshot cannot show: a canvas, a chart, an image, a layout. page_click_at clicks a point of it.",
-      inputSchema: z.object({}),
+        "See the page as an image, for what the snapshot cannot show: a canvas, a chart, an image, a layout. page_click_at clicks a point of it. labels:true numbers each control in view on the image and lists its ref.",
+      inputSchema: z.object({ labels: z.boolean().optional() }),
       toModelOutput: ({ output }: { output: Outcome }) => modelOutput(output),
-      execute: (input: object, { abortSignal }: { abortSignal?: AbortSignal }) =>
+      execute: (input: { labels?: boolean }, { abortSignal }: { abortSignal?: AbortSignal }) =>
         step("page_screenshot", input, abortSignal, async (signal) => {
-          const { image, page: described } = await page.screenshot(signal);
+          const { image, page: described } = await page.screenshot(signal, {
+            labels: input.labels === true,
+          });
           return {
             text: described,
             ok: true,

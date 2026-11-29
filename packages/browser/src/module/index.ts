@@ -48,6 +48,7 @@ import type { LiveFramePreview, OwnerInput } from "@quietlabs/browser-contract";
 import { targetFingerprint } from "./target";
 import { currentObservedIdentity, sameObservedIdentity } from "./target-identity";
 import { ariaEffect, partToShow } from "./observation/aria-changes";
+import { CONTROL_ROLES } from "./observation/aria-compact";
 import { ariaObservation } from "./observation/aria-observation";
 import { keepObservedElements, observedElement } from "./observation/observed-elements";
 import { waitForCondition } from "./wait-action";
@@ -69,6 +70,7 @@ import {
 } from "./actionability";
 import { elementAtPoint } from "./observation/point";
 import { captureVisual, validateVisual } from "./observation/visual";
+import { labelScreenshot } from "./observation/visual-labels";
 import { failedRequestLines, recordNetworkError, recordResponse } from "./failed-requests";
 import { defaultScrubber, type Scrubber } from "../scrubber";
 import type { Tracer } from "../tracing";
@@ -1439,7 +1441,16 @@ export class BrowserModule {
     const url = this.redact(task, tab.page.url());
     const title = this.redact(task, await tab.page.title());
     tab.title = title;
-    if (options.screenshot) tab.visual = await captureVisual(tab.page, task.secrets.patterns());
+    if (options.screenshot || options.labels) {
+      const visual = await captureVisual(tab.page, task.secrets.patterns());
+      if (options.labels) {
+        const controls = refs
+          .filter(({ role }) => CONTROL_ROLES.has(role))
+          .map(({ ref, role, name }) => ({ ref, role, name: this.redact(task, name) }));
+        visual.labeled = await labelScreenshot(tab.page, visual.screenshot, controls);
+      }
+      tab.visual = visual;
+    }
     this.checkControl(task, tab);
     if (credentialRevision !== task.secrets.revision)
       throw new BrowserFailure("Credential policy changed while observing. Observe again.");
@@ -1505,7 +1516,18 @@ export class BrowserModule {
       url,
       title,
       elements: captured.elements.map((element) => ({ ...element, ref: `${tag}:${element.ref}` })),
-      screenshot: tab.visual?.screenshot,
+      screenshot: tab.visual && {
+        ...tab.visual.screenshot,
+        ...(tab.visual.labeled
+          ? {
+              data: tab.visual.labeled.data,
+              labels: tab.visual.labeled.labels.map((label) => ({
+                ...label,
+                ref: `${tag}:${label.ref}`,
+              })),
+            }
+          : {}),
+      },
       failedRequests: tab.network.failed.size
         ? failedRequestLines(tab.network.failed).map((line) => this.redact(task, line))
         : undefined,

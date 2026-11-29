@@ -61,6 +61,7 @@ export function browserModelResult(
         mimeType: screenshot.mimeType,
         width: screenshot.width,
         height: screenshot.height,
+        ...(screenshot.labels ? { labels: screenshot.labels } : {}),
       }
     : undefined;
   if (

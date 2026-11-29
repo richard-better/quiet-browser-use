@@ -305,8 +305,12 @@ export async function openCapabilitySession(options: {
         url: result.observation?.url,
       };
     },
-    async screenshot(): Promise<Screenshot> {
-      const result = await call("browser_observe", { tab, screenshot: true });
+    async screenshot(options = {}): Promise<Screenshot> {
+      const result = await call("browser_observe", {
+        tab,
+        screenshot: true,
+        ...(options.labels ? { labels: true } : {}),
+      });
       const image = result.observation?.screenshot;
       if (!image?.data) throw new Error(result.message ?? "The page could not be captured.");
       if (result.observation) await toSnapshot(result.observation, 0, result);

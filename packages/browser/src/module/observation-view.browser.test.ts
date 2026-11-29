@@ -186,3 +186,40 @@ test("neither a dialog beside the page nor an app laid out in one fixed box is m
     await s.close();
   }
 });
+
+test("labels number the controls in view on a copy of the screenshot, and a visual click still checks the page", async () => {
+  const s = await setup(`
+    <button style="position:absolute;left:20px;top:40px;width:120px;height:40px" onclick="this.textContent='Done'">Save</button>
+    <iframe title="Panel" style="position:absolute;left:200px;top:40px;width:300px;height:120px;border:0" srcdoc="<button style='margin:20px'>Inside</button>"></iframe>
+    <button style="position:absolute;left:20px;top:200px;width:120px;height:40px">Covered</button>
+    <div style="position:absolute;left:0;top:180px;width:300px;height:100px;background:#fff"></div>
+    <button style="position:absolute;left:20px;top:2000px">Below</button>
+  `);
+  try {
+    const plain = await s.capability.execute("browser_observe", { tab: s.tab, screenshot: true });
+    const labeled = await s.capability.execute("browser_observe", { tab: s.tab, labels: true });
+    assert.equal(labeled.status, "succeeded", labeled.message);
+    const screenshot = labeled.observation!.screenshot!;
+    assert.deepEqual(
+      screenshot.labels?.map(({ label, role, name }) => ({ label, role, name })),
+      [
+        { label: 1, role: "button", name: "Save" },
+        { label: 2, role: "button", name: "Inside" },
+      ],
+    );
+    const text = labeled.observation!.text;
+    assert.equal(screenshot.labels![0]!.ref, refOn(text, /button "Save"/));
+    assert.equal(screenshot.labels![1]!.ref, refOn(text, /button "Inside"/));
+    // The labels are drawn on the image the model sees, not on the page.
+    assert.notEqual(screenshot.data, plain.observation!.screenshot!.data);
+    assert.equal(await s.page.locator("body *").count(), 5);
+    const clicked = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "visual_click", screenshot: screenshot.id, x: 80, y: 60 },
+    });
+    assert.equal(clicked.status, "succeeded", clicked.message);
+    assert.equal(await s.page.locator("button").first().textContent(), "Done");
+  } finally {
+    await s.close();
+  }
+});

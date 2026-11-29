@@ -514,17 +514,24 @@ export class PageSession {
   }
 
   /** An image of the tab, which `click_at` points into, and the page it shows in words. */
-  async screenshot(signal: AbortSignal): Promise<{ image: Screenshot; page: string }> {
+  async screenshot(
+    signal: AbortSignal,
+    options: { labels?: boolean } = {},
+  ): Promise<{ image: Screenshot; page: string }> {
     const session = await this.open(signal);
-    const image = await session.screenshot();
+    const image = await session.screenshot(options);
     const page = session.latest();
     this.steps.push("screenshot");
     if (page) this.screenshotted = page.url;
+    const described = page
+      ? `Screenshot of ${page.title} <${page.url}>, ${image.width}x${image.height} CSS pixels.`
+      : `Screenshot, ${image.width}x${image.height} CSS pixels.`;
+    const labels = image.labels?.map(
+      ({ label, ref, role, name }) => `${label}: ${role} ${JSON.stringify(name)} [ref=${ref}]`,
+    );
     return {
       image,
-      page: page
-        ? `Screenshot of ${page.title} <${page.url}>, ${image.width}x${image.height} CSS pixels.`
-        : `Screenshot, ${image.width}x${image.height} CSS pixels.`,
+      page: labels?.length ? `${described}\nLabels:\n${labels.join("\n")}` : described,
     };
   }
 
