@@ -8,16 +8,21 @@ export const codeGuidance = `Use browser_manage with operation open/tabs/account
 Procedure uses {operation:"procedure",input:{operation:"lookup",tab,name}} or record input with artifact.
 Use browser_run with {tab,code} for local loops, branching and extraction.
 page supports getByRole(role,{name?,exact?}), getByLabel(text,{exact?}), getByText(text,{exact?}),
-locator(CSS/XPath), chained scopes and frameLocator(selector). Locator methods: click(),fill(text),press(key),
-selectOption(valueOrValues),count(),textContent(),allTextContents(). textContent needs one match; an action takes the one visible match.
-No first/nth/filter/evaluate/regex. page.goto(url),reload(),goBack(),goForward(),url(),title() are available.
-Selectors must already match; use browser.act({type:"wait",text:"expected text"}) for expected content still loading.
+locator(CSS/XPath), chained scopes and frameLocator(selector). Names and text accept strings or RegExp.
+Locators support first(),last(),nth(index),filter({hasText,hasNotText,has:locator}),click(),fill(text),
+press(key,{count?}),pressSequentially(text),selectOption(valueOrValues),count(),textContent(),allTextContents(),
+allInnerTexts(),inputValue(),getAttribute(name),isVisible(),isChecked(),isEnabled(),boundingBox().
+Single-element reads need one match; an action takes the one visible match. Choose positions from observed content.
+page.goto(url),reload(),goBack(),goForward(),url(),title() are available. No evaluate or in-page scripts.
+Waits: locator.waitFor({state:"attached"|"detached"|"visible"|"hidden",timeout?}), page.waitForURL(globOrRegex,{timeout?}),
+page.waitForLoadState("load"|"domcontentloaded"|"networkidle",{timeout?}),page.waitForTimeout(ms). Each wait is at most 10000ms.
+pressSequentially sends each character as a grounded press; each character or repeated press uses one action of the 20-action budget.
 Known-form example: await page.getByLabel("Name",{exact:true}).fill("Ada");
 await page.getByRole("button",{name:"Submit",exact:true}).click(); return {title:await page.title()};
 Code is an async function body with browser.observe(options?), browser.act(action), browser.batch(actions)
 and JSON state retained per task and tab. Variables are local to each invocation; preserve extracted data,
 not refs, in state. There are no filesystem, network, DOM or other host APIs and no hidden model.
-Methods return normal browser results. Example code, replacing labels and values from the actual form:
+browser methods return browser results; locator reads return values and actions return receipts. Example:
 const observed = await browser.observe();
 if (!observed.observation) return {status: observed.status};
 const actions = [["Name", "Ada"], ["Email", "ada@example.com"]].map(([name,text]) => {
