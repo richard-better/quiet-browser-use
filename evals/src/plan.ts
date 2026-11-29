@@ -68,7 +68,7 @@ export function schedule(options: {
  * several kept steps can pass, and the cap still bounds it.
  */
 export function callsPerRun(arm: ArmName, maxSteps: number) {
-  if (arm === "quiet") return maxSteps;
+  if (arm === "quiet" || arm === "browse-execute" || arm === "browse-plain") return maxSteps;
   if (arm === "quiet-agent" || arm === "quiet-agent-base") return 2 * maxSteps + 2;
   return maxSteps + 1;
 }

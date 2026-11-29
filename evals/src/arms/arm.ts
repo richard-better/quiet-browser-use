@@ -1,6 +1,8 @@
 /** What every arm gets and returns, so the runner treats Quiet and its competitors alike. */
 export const ARMS = [
   "quiet",
+  "browse-execute",
+  "browse-plain",
   "browser-use",
   "browser-use-pi",
   "quiet-agent",

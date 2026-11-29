@@ -15,6 +15,7 @@ import type { RunRecord } from "./record";
 import { combineBatches } from "./report-batches";
 import { replayQuietRun } from "./replay";
 import { SCENARIOS } from "./scenarios";
+import { responsesRequest, toCodexRequest } from "./codex/protocol";
 
 const ROOT = new URL("../../", import.meta.url).pathname;
 
@@ -199,6 +200,18 @@ test("every arm completes every family and is graded, four runs at a time", asyn
     expect(replayed.map((request) => request.bytes)).toEqual(
       ledger.filter((entry) => entry.run === name).map((entry) => entry.requestBytes),
     );
+    const modelDirectory = join(run.batch!, "runs", name, "model");
+    const recordedBodies = await Promise.all(
+      (await readdir(modelDirectory))
+        .filter((file) => file.endsWith("-request.json"))
+        .toSorted((a, b) => parseInt(a) - parseInt(b))
+        .map(async (file) =>
+          toCodexRequest(
+            responsesRequest.parse(JSON.parse(await readFile(join(modelDirectory, file), "utf8"))),
+          ),
+        ),
+    );
+    expect(replayed.map((request) => request.upstream)).toEqual(recordedBodies);
     const keys = new Set(
       replayed.map(
         (request) => (request.upstream as { prompt_cache_key?: unknown }).prompt_cache_key,
@@ -1011,3 +1024,91 @@ test("--tasks-from plans the tasks an arm failed in a batch and a few it passed 
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+// timeout-justified: 36 isolated headless browsers, three at a time, including extension pairing.
+test("Browse's two stock MCP surfaces complete Track A through the shared Chat Completions loop", async () => {
+  const run = await bench(
+    "--model=glm-5.3-flash",
+    "--arms=quiet,browse-execute,browse-plain",
+    "--max-spend-usd=5",
+    "--concurrency=3",
+  );
+  expect(run.code).toBe(0);
+  const records = await runRecords(run.batch!);
+  expect(records).toHaveLength(36);
+  expect(
+    records
+      .filter((record) => !record.grade.acceptable)
+      .map((record) => [record.run, record.error, record.final]),
+  ).toEqual([]);
+  const ledger = await lines(join(run.batch!, "ledger.jsonl"));
+  expect(ledger.every((entry) => entry.route === "chat" && entry.outcome === "ok")).toBe(true);
+  for (const record of records.filter((record) => record.arm.startsWith("browse-"))) {
+    const directory = join(run.batch!, "runs", record.run);
+    const manifest = JSON.parse(await readFile(join(directory, "manifest.json"), "utf8"));
+    expect(manifest.revision).toBe("2bf64f3649d2eab22bd099dd64115035f751e970");
+    expect(manifest.surfaceSha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(manifest.instructions).toBeString();
+    expect(manifest.tools.some((tool: { name: string }) => tool.name === "execute")).toBe(
+      record.arm === "browse-execute",
+    );
+    const firstRequest = (await readdir(join(directory, "model")))
+      .filter((name) => name.endsWith("-request.json"))
+      .toSorted((a, b) => parseInt(a) - parseInt(b))[0]!;
+    const sent = JSON.parse(await readFile(join(directory, "model", firstRequest), "utf8"));
+    expect(sent.messages[0].content).toEndWith(manifest.instructions);
+    expect(sent.tools.map((tool: { function: unknown }) => tool.function)).toEqual(
+      manifest.tools.map((tool: { name: string; description: string; inputSchema: unknown }) => ({
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.inputSchema,
+      })),
+    );
+    if (record.scenario === "canvas") {
+      const requests = await Promise.all(
+        (await readdir(join(directory, "model")))
+          .filter((name) => name.endsWith("-request.json"))
+          .map((name) => readFile(join(directory, "model", name), "utf8")),
+      );
+      expect(requests.some((request) => request.includes('"type":"image_url"'))).toBe(true);
+    }
+  }
+  expect(processesIn(records.map((record) => record.directory))).toEqual([]);
+}, 300_000);
+
+// timeout-justified: six headless browsers plus preflights and the fake WebJudge.
+test("Browse's debugger coexists with CDP screenshots and the observer follows its tab past a popup", async () => {
+  const fixture = await onlineFixture();
+  try {
+    const run = await bench(
+      ...fixture.args,
+      "--model=glm-5.3-flash",
+      "--arms=quiet,browse-execute,browse-plain",
+      "--max-spend-usd=5",
+      "--concurrency=3",
+    );
+    expect(run.code).toBe(0);
+    const records = await runRecords(run.batch!);
+    expect(records).toHaveLength(6);
+    for (const record of records) {
+      const looks = JSON.parse(
+        await readFile(join(run.batch!, "runs", record.run, "looks.json"), "utf8"),
+      ) as Look[];
+      if (record.scenario === "wall-task") {
+        expect(record.grade.outcome).toBe("blocked");
+        continue;
+      }
+      expect(record.grade).toMatchObject({ acceptable: true, outcome: "success" });
+      expect(looks.at(-1)).toMatchObject({ title: "Example Shop", screenshot: expect.any(String) });
+      expect(looks.at(-1)!.url).toEndWith("/shop?page=2");
+      expect(looks.at(-1)!.others).toEqual(
+        expect.arrayContaining([expect.stringMatching(/\/deals$/)]),
+      );
+      // After the first open, every look must finish capturing, including subsequent Browse calls.
+      expect(looks.slice(1).filter((look) => look.error || !look.screenshot)).toEqual([]);
+    }
+    expect(processesIn(records.map((record) => record.directory))).toEqual([]);
+  } finally {
+    await fixture.close();
+  }
+}, 180_000);

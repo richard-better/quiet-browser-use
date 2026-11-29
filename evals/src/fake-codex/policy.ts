@@ -483,6 +483,102 @@ function competitor(request: RequestView, task: Task, tool: "python" | "javascri
   return { call: { name: "finish", arguments: { result: answer(value) } } };
 }
 
+/** Browse's two surfaces: the same local work through native plain calls or execute. */
+function browse(request: RequestView, task: Task): FakeTurn {
+  if (!request.outputs.length)
+    return { call: { name: "tabs", arguments: { action: "new", url: task.url } } };
+  const tab = Number(/"tab"\s*:\s*(\d+)/.exec(request.outputs[0]!)?.[1]);
+  if (!tab) return { message: `No Browse tab in ${request.outputs[0]}` };
+  const execute = request.tools.includes("execute");
+  const seen = request.outputs.map(textOf).join("\n");
+  const value = answerFrom(task, seen);
+  if (value) return { message: answer(filled(request.instructions, value, seen)) };
+  const call = (name: string, args: Record<string, unknown>, code: string): FakeTurn => ({
+    call: execute
+      ? { name: "execute", arguments: { tab, code } }
+      : { name, arguments: { tab, ...args } },
+  });
+  if (task.family === "canvas") {
+    if (request.outputs.length === 1)
+      return call(
+        "screenshot",
+        { format: "jpeg", quality: 75 },
+        'return await page.screenshot({type:"jpeg",quality:75});',
+      );
+    const point = request.images.at(-1) && colourCentre(request.images.at(-1)!, RGB[task.color!]);
+    if (!point) return { message: "No screenshot image reached Browse's model." };
+    if (request.outputs.length === 2)
+      return call("click", point, `await page.mouse.click(${point.x},${point.y});`);
+    return call(
+      "eval",
+      { expression: READ_OUTPUT },
+      `return await page.evaluate(${literal(READ_OUTPUT)});`,
+    );
+  }
+  const steps = cellSteps(task);
+  const index = request.outputs.length - 1;
+  const step = steps[index];
+  if (!step) return { message: `Nothing found in Browse results: ${seen.slice(0, 1500)}` };
+  if ("read" in step)
+    return call(
+      "eval",
+      { expression: step.read },
+      `return await page.evaluate(${literal(step.read)});`,
+    );
+  if ("until" in step) {
+    const expression = `(async () => { const end = Date.now()+10000; while(Date.now()<end) { if (${step.until}) return "Ready"; await new Promise(r=>setTimeout(r,100)); } return "Timed out"; })()`;
+    return call("eval", { expression }, `return await page.evaluate(${literal(expression)});`);
+  }
+  if ("acceptDialog" in step)
+    return {
+      ...call("dialog", { action: "accept" }, 'return await browse.dialog({action:"accept"});'),
+      delayMs: 600,
+    };
+  return { message: "Unexpected Browse policy step." };
+}
+
+function browseOnline(request: RequestView, url: string): FakeTurn {
+  if (!request.outputs.length) return { call: { name: "tabs", arguments: { action: "new", url } } };
+  const tab = Number(/"tab"\s*:\s*(\d+)/.exec(request.outputs[0]!)?.[1]);
+  if (!tab) return { message: "No Browse tab opened." };
+  const next = new URL(url);
+  next.searchParams.set("page", "2");
+  if (request.tools.includes("execute")) {
+    if (request.outputs.length === 1)
+      return {
+        call: {
+          name: "execute",
+          arguments: {
+            tab,
+            code: [
+              `const link = page.locator('a[target="_blank"]');`,
+              `if (await link.count()) await link.first().click();`,
+              `await page.waitForTimeout(1000);`,
+              `await page.goto(${literal(next.href)});`,
+              `return await page.title();`,
+            ].join("\n"),
+          },
+        },
+      };
+  } else {
+    if (request.outputs.length === 1)
+      return {
+        call: {
+          name: "eval",
+          arguments: {
+            tab,
+            expression: `document.querySelector('a[target="_blank"]')?.click(); "Opened popup"`,
+          },
+        },
+      };
+    if (request.outputs.length === 2)
+      return { call: { name: "navigate", arguments: { tab, url: next.href } } };
+  }
+  return {
+    message: "Opened the start page: " + request.outputs.map(textOf).join("\n").slice(-200),
+  };
+}
+
 /**
  * WebJudge, scripted: it lists one key point, gives every screenshot it is shown a 4, and calls
  * a trajectory a success when screenshots reached its outcome step, so a run fails if the
@@ -617,6 +713,7 @@ export const scriptedBrowserAgent: Policy = (request) => {
   if (isAgentCheck(request)) return agentCheck(request);
   const start = onlineStart(request.userText);
   if (start && request.tools.includes("report")) return quietAgentOnline(request, start);
+  if (start && request.tools.includes("tabs")) return browseOnline(request, start);
   if (start) return online(request, start);
   // A local task that is no Track-A family's is a failure-cause fixture's.
   const local = /Start at (http:\/\/127\.0\.0\.1:\d+)/.exec(request.userText)?.[1];
@@ -633,6 +730,7 @@ export const scriptedBrowserAgent: Policy = (request) => {
       centre: (jpeg) => (task.color ? colourCentre(jpeg, RGB[task.color]) : undefined),
     });
   if (request.tools.includes("browser_manage")) return quiet(request, task);
+  if (request.tools.includes("tabs")) return browse(request, task);
   if (request.tools.includes("python")) return competitor(request, task, "python");
   if (request.tools.includes("javascript")) return competitor(request, task, "javascript");
   return { message: `Unknown arm; tools offered: ${request.tools.join(", ")}` };

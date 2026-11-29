@@ -2,6 +2,7 @@
 bun = "1.4.3"
 node = "24.22.0"
 uv = "0.13.1"
+rust = "1.96.0"
 
 [tasks.bench]
 description = "Run the browser benchmark; without --max-spend-usd it prints the plan and its estimated cost"
@@ -12,6 +13,7 @@ description = "Install the competing agents exactly as pinned in evals/arms"
 run = [
   "cd evals/arms/browser-use && UV_PYTHON_PREFERENCE=only-managed uv sync --frozen",
   "cd evals/arms/browser-use-pi && npm ci --no-audit --no-fund",
+  "bun --no-env-file evals/arms/browse/setup.ts",
 ]
 
 [tasks."bench:fetch-online-mind2web"]

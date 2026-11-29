@@ -29,6 +29,7 @@ import { stopLeftovers } from "./arms/child";
 import { writeChromiumWrapper } from "./chromium";
 import { parseCodexOAuth, readOwnerCodexOAuth } from "./owner-codex";
 import { browserUseArm, browserUsePiArm } from "./arms/competitors";
+import { browseArm } from "./arms/browse";
 import { quietArm } from "./arms/quiet";
 import { baseAgentArm, commitOf } from "./arms/base";
 import { quietAgentArm } from "./arms/quiet-agent";
@@ -87,7 +88,12 @@ const defaultEffort = (model: string) => (dialectOf(model) === "chat" ? "high" :
 /** The arms a Chat Completions model can run: the competitors speak only Responses so far. */
 const CHAT_ARMS: readonly ArmName[] = ["quiet-agent", "quiet"];
 /** The arms a Chat Completions model can run: the default ones and the base of a comparison. */
-const CHAT_CAPABLE: readonly ArmName[] = [...CHAT_ARMS, "quiet-agent-base"];
+const CHAT_CAPABLE: readonly ArmName[] = [
+  ...CHAT_ARMS,
+  "quiet-agent-base",
+  "browse-execute",
+  "browse-plain",
+];
 const effortsOf = (model: string) =>
   z.enum(dialectOf(model) === "chat" ? CHAT_EFFORTS : RESPONSES_EFFORTS);
 
@@ -239,6 +245,8 @@ const maxSecondsOf = (scenario: string, repetition: number) =>
 const maxSteps = options["max-steps"];
 const arms: Record<ArmName, Arm> = {
   quiet: quietArm,
+  "browse-execute": browseArm("execute"),
+  "browse-plain": browseArm("plain"),
   "browser-use": browserUseArm,
   "browser-use-pi": browserUsePiArm,
   "quiet-agent": quietAgentArm,
@@ -435,7 +443,9 @@ const git = (...args: string[]) => {
     return null;
   }
 };
-const chromiumVersion = execFileSync(chromiumPath, ["--version"], { encoding: "utf8" }).trim();
+const chromiumVersion = execFileSync(chromiumPath, ["--use-mock-keychain", "--version"], {
+  encoding: "utf8",
+}).trim();
 const startedAt = new Date().toISOString();
 await writeFile(
   join(batch, "manifest.json"),

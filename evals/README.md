@@ -219,9 +219,53 @@ below), the same model and effort, at most `--max-steps` model requests and the 
 | Arm              | Version                       | What runs                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | ---------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `quiet`          | this repository               | `packages/browser`'s service behind its three model tools (`browser_run`, `browser_observe`, `browser_manage`), driven by Track A's tool loop (`runToolJourney` in `src/journey/`), with an AI SDK Responses model pointed at the proxy. In process.                                                                                                                                                                                                                                        |
+| `browse-execute` | Browse `0.1.5`, commit `2bf64f3` | Browse's stock `execute`, `status`, and `tabs` MCP surface through the same plain tool loop, provider, proxy and step limit as `quiet`. |
+| `browse-plain` | Browse `0.1.5`, commit `2bf64f3` | Browse's stock plain MCP tools (without `execute`) through that same loop. |
 | `browser-use`    | `browser-use==1.0.5` (uv)     | `arms/browser-use/run_agent.py`: browser-use's evaluated setup for OpenAI reasoning models, a Pydantic AI `OpenAIResponsesModel` with the stateless profile its own gateway uses for gpt-6.1-sol, pointed at the proxy. Judge off.                                                                                                                                                                                                                                                          |
 | `browser-use-pi` | `@browser_use/pi@0.1.0` (npm) | `arms/browser-use-pi/run-agent.mjs`: pi-ai 0.85.1's own `openai-codex` transport, what a ChatGPT sign-in uses in Pi, with its base URL moved to the proxy. Server-sent events rather than its WebSocket.                                                                                                                                                                                                                                                                                    |
 | `quiet-agent`    | this repository               | The agent Quiet ships, `createBrowserAgent` from `@quietlabs/browser-actions/agent`: the page tools over the same service, the step check and the finish check, with its checks' model at low effort through the proxy. Not in the default `--arms`. Approval as Quiet gives an unattended run: owner access approving kept steps on the task's fixture origin when the task says "Local fixture form submissions are authorized", else Quiet's public research helper, which refuses them. |
+
+Browse setup builds the Rust CLI and unpacked extension from the pinned commit, with Cargo's
+lockfile and Bun's frozen lockfile (`arms/browse/setup.ts`; Rust is pinned in `mise.toml`).
+Both arms work with Chat Completions and Responses, and are opt-in:
+
+```sh
+mise run bench -- --upstream=fake --arms=quiet,browse-execute,browse-plain --reps=1 --max-spend-usd=5
+```
+
+Each run starts a foreground relay and `browse mcp` with a scrubbed environment, a private
+`OPENCODE_BROWSER_HOME`, an OS-assigned relay port, automatic updates off and human input on.
+It pairs a private extension copy using the same one-time-code protocol as Browse's browser tests.
+The extension's default port and bundled pairing file are patched per run. The nine-port limit
+(19988, 19990-19997) applies to welcome-page pairing links; bundled pairing supports arbitrary
+ports, so the harness's maximum concurrency of 16 does not exhaust that range or share a relay.
+No installed Browse relay or owner Chrome profile participates.
+
+The tool descriptions and JSON schemas from `tools/list`, and the `initialize` instructions,
+reach the model without rewriting. `runs/<run>/manifest.json` keeps them verbatim, their combined
+SHA-256, Browse's version and revision, the relay port and browser settings. `browse-trace.jsonl`
+keeps raw calls and MCP results. Images become native model image parts, with the same two-image
+retention as Quiet. Superseded plain ARIA snapshots with the same scope are trimmed; compact
+outlines, targeted finds and execute's selected output stay. Browse's compact outline caps its
+items, so a later one is not assumed to include every fact an earlier one showed. A plain handoff or demonstration, including either
+helper inside execute, ends the run with "No user present" rather than waiting for intervention.
+The arm names flow through the same manifests, reports and grading as other arms.
+
+Confounds: these compare tool surfaces with a common loop, but Browse drives stock Chromium
+through an extension's `chrome.debugger`, while Quiet drives it through Patchright. Browse uses
+one fresh persistent profile per run; Quiet's temporary identity uses an isolated browser context.
+Both use the pinned Chrome for Testing, en-US, a 1280x720 CSS viewport, human input on and no ad
+blocker. Browse uses the run's initial window so extension-created window bounds cannot change
+the viewport. Its headless window includes Chrome's toolbar and debugger-banner height, measured
+in `arms/browse.test.ts`. Browse arms always require headless Chrome and reject `--headed`;
+there is no headed fallback. The pinned upstream warns that keyboard selections can hang new
+headless Chromium on macOS; no keyboard-selection workaround is applied here.
+
+The harness's separate CDP observer works beside the extension debugger: integration tests take
+repeated screenshots after opening a background grouped tab and a popup, then navigating the
+original tab. The final capture follows the original tab, and later Browse calls still succeed.
+Arms without a working-page hint retain the fallback's limitation on revisiting an older tab
+without navigation. Each look records whether `selection` came from a tool hint or navigation.
 
 The competitors run as their own processes with a scrubbed environment: their own home and
 temporary directory, no credentials but their proxy token, telemetry and update checks off.
@@ -338,7 +382,11 @@ site. Browser Use publishes its own scores on this benchmark, so ours can be set
      it open; under the earlier rule (the newest tab) every later look showed that blank page. It
      now encodes in a headless browser of its own, started from Patchright's Chromium rather than
      the arm's wrapper, so the observer never sees it.
-  2. Among the web pages, the one the agent last opened or navigated: Chrome reports every page's
+  2. When a direct tool loop identifies the page its last tool used, that still-open page:
+     Quiet supplies its observation URL; Browse resolves the tool's tab through its relay to a
+     CDP target id. This prevents a popup's delayed redirect from stealing the capture after the
+     agent has returned to its original tab. Without such a hint, among the web pages, the one
+     the agent last opened or navigated: Chrome reports every page's
      creation and every change of its URL to the observer's browser-level client, which counts
      them in order. A look, a title change or a client attaching does not count.
   3. With no web page open (a competitor's start-up `about:blank`, Quiet before its first open),
@@ -352,7 +400,7 @@ site. Browser Use publishes its own scores on this benchmark, so ours can be set
   a chart link twice, worked in the first popup, and was captured on the second). Each arm's own
   way of naming its tab (Quiet's `tab` argument, browser-use's harness session, browser-use-pi's
   `page`) cannot be read the same way from outside, while opening and navigating are seen alike.
-  What the rule misses: an agent that goes back to an older tab and only reads it or acts on it
+  What the fallback misses: an agent that goes back to an older tab and only reads it or acts on it
   without changing its URL stays captured on the tab it navigated last. Each look lists the other
   open page targets it passed over in `others`, so a batch shows what was left out.
 

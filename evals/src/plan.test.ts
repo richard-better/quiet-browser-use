@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parsePart, schedule, type PlannedRun } from "./plan";
+import { callsPerRun, parsePart, schedule, type PlannedRun } from "./plan";
 
 const arms = ["quiet", "browser-use", "browser-use-pi"] as const;
 const scenarios = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
@@ -53,4 +53,9 @@ test("--part takes index/count", () => {
   expect(parsePart("2/3")).toEqual({ index: 2, count: 3 });
   for (const bad of ["0/3", "4/3", "3", "a/b", "1/0"])
     expect(() => parsePart(bad)).toThrow("--part takes <index>/<count>");
+});
+
+test("Browse and Quiet's plain loops have exactly the same model call limit", () => {
+  for (const arm of ["quiet", "browse-execute", "browse-plain"] as const)
+    expect(callsPerRun(arm, 25)).toBe(25);
 });
