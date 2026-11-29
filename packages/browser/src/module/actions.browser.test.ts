@@ -260,6 +260,7 @@ test("navigation reports HTTP status and waits out passive challenges", async ()
     assert.equal(blocked.challenge, "blocked");
     await s.page.route("**/interactive", (route) =>
       route.fulfill({
+        status: 403,
         contentType: "text/html",
         body: "<h1>Verify you are human</h1><button>Verify</button>",
       }),

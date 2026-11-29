@@ -143,42 +143,40 @@ export async function clickVerification(page: Page, provider: VerificationProvid
   return true;
 }
 
-/** Classify walls without treating an ordinary page containing the word captcha as blocked. */
+const BLOCKED = /access denied|request blocked|you have been blocked|forbidden|too many requests|rate limit/i;
+const BLOCKED_TITLE = /access denied|blocked|forbidden|too many requests/i;
+const INTERACTIVE = /verify (?:that )?you are human|press & hold|complete the (?:captcha|security check)/i;
+const INTERSTITIAL =
+  /checking (?:your browser|if the site connection is secure)|performing security verification/i;
+const CHALLENGE_TITLE =
+  /just a moment|attention required|security check|verif|captcha|access denied|blocked|forbidden/i;
+
+/**
+ * Classifies a wall: a check that clears itself, a widget the agent must use, or a block. A wall
+ * answers with an error status, names itself in its title or embeds a provider's frame; a page
+ * with none of these is not read at all, so an ordinary page that mentions captchas or denied
+ * access is never taken for one, and the check costs nothing on the pages most calls return.
+ */
 export async function classifyChallenge(page: Page, status?: number) {
+  const title = await page.title().catch(() => "");
+  const failed = status !== undefined && status >= 400;
+  const framed = page
+    .frames()
+    .some(
+      (frame) =>
+        PROVIDERS.some((provider) => provider.frame.test(frame.url())) ||
+        PERIMETERX_FRAME.test(frame.url()),
+    );
+  if (!failed && !framed && !CHALLENGE_TITLE.test(title)) return undefined;
   const text = (
     await page
       .locator("body")
       .innerText({ timeout: FRAME_READ_TIMEOUT })
       .catch(() => "")
   ).slice(0, 4000);
-  const title = await page.title().catch(() => "");
-  if (
-    /access denied|request blocked|you have been blocked|sorry, you have been blocked/i.test(
-      title + "\n" + text,
-    ) ||
-    ((status === 403 || status === 429) && /forbidden|too many requests|rate limit/i.test(text))
-  )
-    return "blocked" as const;
-  if (
-    page
-      .frames()
-      .some(
-        (frame) =>
-          PROVIDERS.some((provider) => provider.frame.test(frame.url())) ||
-          PERIMETERX_FRAME.test(frame.url()),
-      ) ||
-    /verify (?:that )?you are human|press & hold|complete the (?:captcha|security check)/i.test(
-      text,
-    )
-  )
-    return "interactive" as const;
-  if (
-    /checking (?:your browser|if the site connection is secure)|performing security verification/i.test(
-      text,
-    ) ||
-    /just a moment/i.test(title)
-  )
-    return "interstitial" as const;
+  if (failed && (BLOCKED_TITLE.test(title) || BLOCKED.test(text))) return "blocked" as const;
+  if (framed || INTERACTIVE.test(text)) return "interactive" as const;
+  if (INTERSTITIAL.test(text) || /just a moment/i.test(title)) return "interstitial" as const;
   return undefined;
 }
 

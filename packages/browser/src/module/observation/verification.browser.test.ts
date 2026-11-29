@@ -66,11 +66,20 @@ test("challenge classification distinguishes passive checks, interactive widgets
     const began = performance.now();
     await waitOutInterstitial(page, 503, 30, () => {});
     assert.ok(performance.now() - began < 1500, "a passive check has a bounded wait");
-    await page.setContent("<h1>Verify you are human</h1><button>Verify</button>");
+    await page.setContent(
+      "<title>Human verification</title><h1>Verify you are human</h1><button>Verify</button>",
+    );
     assert.equal(await classifyChallenge(page), "interactive");
     await page.setContent("<h1>Access denied</h1>");
     assert.equal(await classifyChallenge(page, 403), "blocked");
     await page.setContent("<p>A guide to captcha widgets</p>");
     assert.equal(await classifyChallenge(page), undefined);
+    // An ordinary page that talks about walls, or names a blockage, is none.
+    await page.setContent(
+      "<title>Fixing access errors</title><h1>Access denied?</h1><p>If a site asks you to verify you are human, wait.</p>",
+    );
+    assert.equal(await classifyChallenge(page, 200), undefined);
+    await page.setContent("<title>Blocked drains? Call us</title><h1>Plumbing</h1>");
+    assert.equal(await classifyChallenge(page, 200), undefined);
   });
 });
