@@ -2,6 +2,10 @@
 
 ## Launching Chrome
 
+- Every browser an agent starts runs headless; none may open a window on the owner's screen.
+  `localBrowserLauncher` and `startTestBrowserService` default to headless; never pass
+  `headless: false`, set `QUIET_TEST_HEADED=1` or run the benchmark with `--headed` unless the
+  owner asks for it.
 - Every Chrome or Chromium this repository starts on macOS must run with
   `--use-mock-keychain`. Without it, Chrome for Testing asks for the owner's login keychain
   ("Chromium Safe Storage") in a dialog that stays on the owner's screen until answered, and the
