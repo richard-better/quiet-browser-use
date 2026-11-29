@@ -70,7 +70,7 @@ export function localBrowserLauncher(
     async open() {
       const launch = {
         channel: "chromium",
-        headless: options.headless ?? false,
+        headless: options.headless ?? true,
         executablePath: fileURLToPath(new URL("./chromium-launcher.py", import.meta.url)),
         // Without it Chromium on macOS asks for the login keychain in a dialog and blocks until
         // someone answers it. Patchright adds it too; it is named here so it never depends on that.
