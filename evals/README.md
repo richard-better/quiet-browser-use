@@ -479,6 +479,17 @@ run's, and each fork writes `<run>/forks/<time>-step<k>/` (`fork.json`, and each
 and reply) and a row in the OpenCode Go ledger. Chat Completions runs only; `--upstream=fake`
 answers from the fake backend.
 
+## Measuring what a model reads
+
+`mise exec -- bun --no-env-file evals/src/observation-size.ts` prints, for the Track-A fixtures,
+the failure-cause fixtures and five live pages (Hacker News, a Wikipedia article, a GitHub
+repository, books.toscrape.com and bbc.com/news), the first observation the `quiet` arm presents:
+its parts, characters and lines, and how many of its lines are wrappers, `/url:` lines and pointer
+cursors. `--dump=<directory>` writes each page's text, `--offline` skips the live pages, and
+`--only=<names>` reads the pages whose names contain one of them. It runs a headless Chromium and
+calls no model, so a change to the observation is measured before and after for free; live pages
+change, so compare runs minutes apart.
+
 ## The fake backend
 
 `src/fake-codex/` stands in for the Codex backend and OpenCode Go in tests and in `--upstream=fake`
