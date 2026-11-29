@@ -58,7 +58,11 @@ export async function openCapabilitySession(options: {
     return listed.filter((entry) => own.has(entry.id));
   };
 
-  const toSnapshot = async (observation: BrowserObservation, asked = 0): Promise<Snapshot> => {
+  const toSnapshot = async (
+    observation: BrowserObservation,
+    asked = 0,
+    result?: BrowserResult,
+  ): Promise<Snapshot> => {
     tabs = ownTabs((await call("browser_tabs", {})).tabs);
     // An action's result shows the part of a long page where it changed something.
     const part = observation.page ?? asked;
@@ -78,7 +82,15 @@ export async function openCapabilitySession(options: {
         title: entry.title,
         active: entry.id === tab,
       })),
-      text: shown + observation.text + more,
+      text:
+        (result?.httpStatus
+          ? `[HTTP ${result.httpStatus}${result.challenge ? `; challenge: ${result.challenge}` : ""}]\n`
+          : result?.challenge
+            ? `[Challenge: ${result.challenge}]\n`
+            : "") +
+        shown +
+        observation.text +
+        more,
       full: observation.text,
       failedRequests: observation.failedRequests,
       ...(observation.effect ? { effect: observation.effect } : {}),
@@ -95,7 +107,7 @@ export async function openCapabilitySession(options: {
   const observe = async (part = 0) => {
     const result = await call("browser_observe", part ? { tab, page: part } : { tab });
     if (!result.observation) throw new Error(result.message ?? "The page could not be read.");
-    return toSnapshot(result.observation, part);
+    return toSnapshot(result.observation, part, result);
   };
 
   /** The result of an action, as the model reads it: whether it worked and the page after it. */
@@ -106,14 +118,20 @@ export async function openCapabilitySession(options: {
     // page it started had rendered; read the page afresh, as the browser service asks before any
     // further input, so the model sees what is there now.
     const snapshot =
-      ok && result.observation ? await toSnapshot(result.observation) : await observe();
+      ok && result.observation ? await toSnapshot(result.observation, 0, result) : await observe();
     const browser = { ...startBrowser, ...browserDetailsOf(result) };
     startBrowser = undefined;
     return {
       ok,
       recovery:
         result.status === "failed" && result.failureCode === "stale_target" ? "observe" : undefined,
-      message: result.message ?? (ok ? undefined : result.status),
+      message:
+        [
+          result.message ?? (ok ? undefined : result.status),
+          result.scroll ? `Scroll: ${JSON.stringify(result.scroll)}` : undefined,
+        ]
+          .filter(Boolean)
+          .join("\n") || undefined,
       snapshot,
       browser: Object.keys(browser).length ? browser : undefined,
     };
@@ -138,7 +156,7 @@ export async function openCapabilitySession(options: {
     if (!opened.tab) throw new Error(opened.message ?? "The start page could not be opened.");
     tab = opened.tab;
     own.add(tab);
-    if (opened.observation) await toSnapshot(opened.observation);
+    if (opened.observation) await toSnapshot(opened.observation, 0, opened);
     startBrowser = browserDetailsOf(opened);
   }
 
@@ -188,6 +206,10 @@ export async function openCapabilitySession(options: {
           : action.key;
         return settled(await act({ type: "press", key }));
       }
+      case "upload":
+        return settled(
+          await act({ type: "upload", target: action.ref, artifact: action.artifact }),
+        );
       case "scroll":
         return settled(
           await act({
@@ -221,7 +243,10 @@ export async function openCapabilitySession(options: {
           }),
         );
       case "wait":
-        if (action.text) return settled(await act({ type: "wait", text: action.text }));
+        if (action.text || action.url || action.ref || action.target || action.settle) {
+          const { seconds: _seconds, ref, ...wait } = action;
+          return settled(await act({ ...wait, target: ref ?? action.target }));
+        }
         await new Promise((resolve) =>
           setTimeout(resolve, Math.min(action.seconds ?? 2, LONGEST_WAIT) * 1000),
         );
@@ -284,13 +309,13 @@ export async function openCapabilitySession(options: {
       const result = await call("browser_observe", { tab, screenshot: true });
       const image = result.observation?.screenshot;
       if (!image?.data) throw new Error(result.message ?? "The page could not be captured.");
-      if (result.observation) await toSnapshot(result.observation);
+      if (result.observation) await toSnapshot(result.observation, 0, result);
       screenshot = image.id;
       return image;
     },
     async reveal(ref) {
       const result = await call("browser_act", { tab, action: { type: "reveal", target: ref } });
-      if (result.observation) await toSnapshot(result.observation);
+      if (result.observation) await toSnapshot(result.observation, 0, result);
     },
     async elementAt(x, y) {
       if (!screenshot) return undefined;

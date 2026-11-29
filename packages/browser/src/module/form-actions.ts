@@ -27,7 +27,28 @@ export async function keyboardField(target: ElementHandle) {
 
 export async function selectValues(target: ElementHandle, values: string[]) {
   if (await target.evaluate((node) => node instanceof HTMLSelectElement)) {
-    await target.selectOption(values);
+    const options = await target.evaluate((node) =>
+      node instanceof HTMLSelectElement
+        ? [...node.options].map((option) => ({
+            label: option.label,
+            value: option.value,
+            disabled:
+              option.disabled ||
+              (option.parentElement instanceof HTMLOptGroupElement &&
+                option.parentElement.disabled),
+          }))
+        : [],
+    );
+    const choices = values.map(
+      (value) =>
+        options.find((option) => option.value === value) ??
+        options.find((option) => option.label === value),
+    );
+    if (choices.some((option) => !option || option.disabled))
+      throw new ActionRefused(
+        `Option was not found or is disabled. Available options: ${options.map((option) => `${JSON.stringify(option.label)} (value=${JSON.stringify(option.value)}${option.disabled ? ", disabled" : ""})`).join(", ") || "(none)"}.`,
+      );
+    await target.selectOption(choices.map((option) => ({ value: option!.value })));
     return;
   }
   try {
@@ -63,7 +84,15 @@ export async function selectValues(target: ElementHandle, values: string[]) {
         `Option "${value}" was not found. Available options: ${names.join(", ") || "(none)"}. Click it, then click the option.`,
       );
     }
-    await choice.first().click({ noWaitAfter: true });
+    if ((await choice.count()) > 1) {
+      const previews = await Promise.all(
+        (await choice.all()).slice(0, 5).map((option) => option.ariaSnapshot()),
+      );
+      throw new ActionRefused(
+        `Option ${JSON.stringify(value)} is ambiguous. Matching options: ${previews.join("; ")}. Observe and choose its ref.`,
+      );
+    }
+    await choice.click({ noWaitAfter: true });
   }
 }
 

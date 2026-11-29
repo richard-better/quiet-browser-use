@@ -50,7 +50,12 @@ import { currentObservedIdentity, sameObservedIdentity } from "./target-identity
 import { ariaEffect, partToShow } from "./observation/aria-changes";
 import { ariaObservation } from "./observation/aria-observation";
 import { keepObservedElements, observedElement } from "./observation/observed-elements";
-import { clickVerification } from "./observation/verification";
+import { waitForCondition } from "./wait-action";
+import {
+  classifyChallenge,
+  clickVerification,
+  waitOutInterstitial,
+} from "./observation/verification";
 import {
   blockedBy,
   blockedReason,
@@ -1079,14 +1084,18 @@ export class BrowserModule {
       tab.dialog = { id: randomUUID(), value };
     };
     const requested = (request: Request) => {
-      if (request.isNavigationRequest() && request.frame() === page.mainFrame())
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
         tab.network.failed.clear();
+        tab.httpStatus = undefined;
+      }
       if (!SETTLING_REQUESTS.has(request.resourceType())) return;
       tab.network.activity = performance.now();
       tab.network.pending.set(request, tab.network.activity);
     };
     const responded = (response: Response) => {
       const request = response.request();
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame())
+        tab.httpStatus = response.status();
       if (tab.network.pending.has(request)) tab.network.responded.set(request, performance.now());
       recordResponse(tab.network.failed, request, response.status(), this.scrubber);
     };
@@ -1167,7 +1176,7 @@ export class BrowserModule {
    * never longer than the cap, so a page that polls forever costs one cap rather than a hang. A
    * request already open for longer than the cap before the action is a long poll, not its effect.
    */
-  private async settle(tab: Tab, signal?: AbortSignal) {
+  private async settle(tab: Tab, signal?: AbortSignal, timeout = SETTLE_MAX_MILLISECONDS) {
     const started = performance.now();
     for (const [request, began] of tab.network.pending)
       if (
@@ -1180,8 +1189,9 @@ export class BrowserModule {
       const quiet =
         tab.network.pending.size === 0 &&
         now - Math.max(started, tab.network.activity) >= SETTLE_QUIET_MILLISECONDS;
-      if (quiet || tab.dialog || tab.page.isClosed() || signal?.aborted) return;
-      if (now - started >= SETTLE_MAX_MILLISECONDS) return;
+      if (quiet) return true;
+      if (tab.dialog || tab.page.isClosed() || signal?.aborted) return false;
+      if (now - started >= timeout) return false;
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
   }
@@ -1531,11 +1541,46 @@ export class BrowserModule {
   private current(tab: Tab, ref: string) {
     const target = tab.targets.get(ref);
     if (!target || target.revision !== tab.revision)
-      throw new BrowserFailure("Target is stale. Observe the tab again.", "stale_target");
+      throw new BrowserFailure(
+        `Target ${JSON.stringify(ref)} is stale or was not found. Observe the tab again.`,
+        "stale_target",
+      );
     return target;
   }
 
-  private async target(tab: Tab, ref: string) {
+  private async targetSuggestions(tab: Tab, query: string) {
+    const words = query
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean);
+    const candidates = [...tab.targets].filter(
+      ([, target]) => target.revision === tab.revision && target.observed,
+    );
+    const score = ([ref, target]: (typeof candidates)[number]) =>
+      words.reduce(
+        (sum, word) =>
+          sum +
+          (`${ref} ${target.observed!.role} ${target.observed!.name}`.toLowerCase().includes(word)
+            ? 1
+            : 0),
+        0,
+      );
+    candidates.sort((a, b) => score(b) - score(a));
+    const matches = candidates.filter((candidate) => score(candidate) > 0);
+    const near: typeof candidates = [];
+    for (const candidate of matches.length ? matches : candidates) {
+      try {
+        await this.target(tab, candidate[0]);
+        near.push(candidate);
+        if (near.length === 5) break;
+      } catch {}
+    }
+    return near.length
+      ? ` Current targets: ${near.map(([ref, target]) => `${target.observed!.role} ${JSON.stringify(target.observed!.name)} [ref=${ref}]`).join("; ")}.`
+      : "";
+  }
+
+  private async target(tab: Tab, ref: string, forWait = false) {
     const target = this.current(tab, ref);
     // A new document numbers its elements afresh, so an old ref could name a different one.
     if (tab.document === undefined || (await documentOf(tab.page, this.timeout)) !== tab.document) {
@@ -1544,6 +1589,15 @@ export class BrowserModule {
         "Target is stale: the page loaded anew. Observe the tab again.",
         "stale_target",
       );
+    }
+    if (forWait) {
+      // Waiting reads the observed node even while it has no accessible identity, as when hidden.
+      const element =
+        target.element ?? (target.aria ? await observedElement(tab.page, target.aria) : null);
+      if (!element)
+        throw new BrowserFailure("Target is no longer on the page. Observe again.", "stale_target");
+      target.element = element;
+      return element;
     }
     if (!target.element) {
       // An aria ref is resolved on first use from the elements the observation recorded, and then
@@ -1645,7 +1699,7 @@ export class BrowserModule {
     if ("target" in action && action.target && !verification) {
       const reference = action.target;
       target = await this.timings.measure("actionability", async () => {
-        const target = await this.target(tab, reference);
+        const target = await this.target(tab, reference, action.type === "wait");
         if (tab.targets.get(reference)?.kind === "region" && action.type !== "scroll")
           throw new BrowserFailure(
             "This reference is for inspection or scrolling. For visual controls, observe screenshot:true and use visual_click with screenshot, x and y.",
@@ -1658,6 +1712,7 @@ export class BrowserModule {
             await target.waitForElementState("enabled", { timeout: this.actionability });
           } else if (
             action.type !== "upload" &&
+            action.type !== "wait" &&
             action.type !== "scroll" &&
             action.type !== "reveal"
           )
@@ -1713,7 +1768,7 @@ export class BrowserModule {
           }
           if (link) followLink = this.destination(link);
         }
-        await this.target(tab, reference);
+        await this.target(tab, reference, action.type === "wait");
         return target;
       });
     }
@@ -1726,6 +1781,7 @@ export class BrowserModule {
       "target" in action && action.target ? tab.targets.get(action.target)?.aria : undefined;
     try {
       this.checkControl(task, tab, signal);
+      let scroll: BrowserResult["scroll"];
       let artifact: Artifact | undefined;
       if (action.type === "upload") {
         artifact = task.artifacts.get(action.artifact);
@@ -1748,7 +1804,7 @@ export class BrowserModule {
       if (revision !== tab.revision)
         throw new BrowserFailure("Page changed before dispatch. Observe again.", "stale_target");
       if ("target" in action && action.target && !verification)
-        await this.target(tab, action.target);
+        await this.target(tab, action.target, action.type === "wait");
       this.checkControl(task, tab, signal);
       const guard = () => this.checkControl(task, tab, signal);
       try {
@@ -1860,7 +1916,21 @@ export class BrowserModule {
               else await page.keyboard.press(action.key);
               break;
             case "upload":
-              await target!.setInputFiles(upload!);
+              if (
+                await target!.evaluate(
+                  (node) => node instanceof HTMLInputElement && node.type === "file",
+                )
+              )
+                await target!.setInputFiles(upload!);
+              else {
+                const chooser = page.waitForEvent("filechooser", { timeout: this.timeout });
+                // Attach a rejection handler before clicking so a refused click cannot leak a rejection.
+                void chooser.catch(() => {});
+                await target!.click({ noWaitAfter: true, timeout: this.actionability });
+                const selected = await chooser;
+                guard();
+                await selected.setFiles(upload!);
+              }
               break;
             case "visual_click":
               if (this.humanInput) await clickAt(page, action, guard, signal);
@@ -1921,18 +1991,9 @@ export class BrowserModule {
               );
               break;
             case "wait":
-              try {
-                await page
-                  .getByText(action.text, { exact: false })
-                  .first()
-                  .waitFor({ state: "visible" });
-              } catch (error) {
-                if (error instanceof errors.TimeoutError)
-                  throw new ActionRefused(
-                    `Text "${action.text}" did not appear within ${this.timeout / 1000} s. Check the page or try different text.`,
-                  );
-                throw error;
-              }
+              await waitForCondition(page, action, target, this.timeout, guard, (timeout) =>
+                this.settle(tab, signal, timeout),
+              );
               break;
           }
         };
@@ -1952,9 +2013,37 @@ export class BrowserModule {
         }
         await this.drainDownloads(task, tab, signal);
         if (observeAfter) await this.timings.measure("settle", () => this.settle(tab, signal));
+        if (action.type === "scroll") {
+          // Wheel dispatch returns before Chromium applies the scroll on its next frame.
+          if (!target)
+            await page.evaluate(
+              () =>
+                new Promise<void>((resolve) =>
+                  requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+                ),
+            );
+          const geometry = (node: Node | null) => {
+            const root =
+              (node instanceof Element ? node : null) ??
+              document.scrollingElement ??
+              document.documentElement;
+            const scrollY = root.scrollTop;
+            const scrollHeight = root.scrollHeight;
+            const viewportHeight = node instanceof Element ? root.clientHeight : innerHeight;
+            return {
+              scrollY,
+              scrollHeight,
+              viewportHeight,
+              atBottom: scrollY + viewportHeight >= scrollHeight - 1,
+            };
+          };
+          scroll = target ? await target.evaluate(geometry) : await page.evaluate(geometry, null);
+        }
         const popup = task.activeTab !== tab.id ? task.tabs.get(task.activeTab ?? "") : undefined;
         const resultTab = popup?.opener === tab.id && !tabsBefore.has(popup.id) ? popup : tab;
         if (observeAfter && resultTab !== tab) await this.settle(resultTab, signal);
+        if (!resultTab.dialog)
+          await waitOutInterstitial(resultTab.page, resultTab.httpStatus, this.timeout, guard);
         // A popup is a page of its own; on the same tab the result reads what the action changed.
         const observation = observeAfter
           ? await this.observe(
@@ -1968,6 +2057,7 @@ export class BrowserModule {
         const downloadError = task.downloadErrors.splice(0).join(" ");
         return {
           status: downloadError ? "uncertain" : "succeeded",
+          scroll,
           tab: resultTab.id,
           observation,
           artifacts: this.artifacts(task),
@@ -2057,7 +2147,12 @@ export class BrowserModule {
       }
       completed?.(result);
       const stepStatus = batchStepStatus(interruptedBeforeDispatch, result.status);
-      batch.steps[index] = { index, status: stepStatus, message: result.message };
+      batch.steps[index] = {
+        index,
+        status: stepStatus,
+        message: result.message,
+        scroll: result.scroll,
+      };
       if (stepStatus !== "succeeded") {
         status = stepStatus === "uncertain" ? "uncertain" : "failed";
         message = `Batch stopped at step ${index + 1}. ${result.message ?? "Action failed."} Later steps were not run.`;
@@ -2187,6 +2282,9 @@ export class BrowserModule {
             : "Browser action failed before dispatch. Observe current state.",
       };
     }
+    if (result.failureCode === "stale_target" && "target" in action && action.target)
+      result.message =
+        (result.message ?? "Target is stale.") + (await this.targetSuggestions(tab, action.target));
     const after = await this.progress(task, tab);
     completed?.(result);
     if (observeAfter)
@@ -2831,7 +2929,13 @@ export class BrowserModule {
     input: BrowserInput,
     signal?: AbortSignal,
   ): Promise<BrowserResult> {
-    return this.withEvidence(task, await this.dispatch(task, name, input, signal));
+    const result = await this.dispatch(task, name, input, signal);
+    const tab = result.tab ? task.tabs.get(result.tab) : undefined;
+    if (tab && tab.control === "agent" && !tab.dialog && !tab.page.isClosed()) {
+      result.httpStatus = tab.httpStatus;
+      result.challenge = await classifyChallenge(tab.page, tab.httpStatus);
+    }
+    return this.withEvidence(task, result);
   }
 
   /**

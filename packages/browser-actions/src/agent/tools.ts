@@ -10,7 +10,7 @@
  */
 import type { ToolResultPart, ToolSet } from "ai";
 import { z } from "zod";
-import type { BrowserDetails } from "@quietlabs/browser-contract";
+import { browserWaitFields, type BrowserDetails } from "@quietlabs/browser-contract";
 import { browserAction, type ActResult, type BrowserAction } from "../actions";
 import { snapshotRef } from "../page";
 import type { PageSession, Report } from "./page-session";
@@ -287,10 +287,20 @@ export function agentTools(options: {
       ({ direction, ref, pixels }) => ({ type: "scroll", direction, ref, pixels }),
       (input) => input.screenshot === true,
     ),
+    page_upload: act(
+      "page_upload",
+      "Upload a task artifact through a file input or a button that opens a file chooser.",
+      z.object({ ref: snapshotRef, artifact: z.string().min(1) }),
+      (input) => ({ type: "upload", ...input }),
+    ),
     page_wait: act(
       "page_wait",
-      "Wait for text to appear, or for a number of seconds.",
-      z.object({ text: z.string().optional(), seconds: z.number().min(0).max(10).optional() }),
+      "Wait for text (gone:true for disappearance), a URL glob (urlRegex:true for regex), ref and state, or settle:true. timeoutMs bounds the wait to at most 30000 ms. seconds pauses briefly.",
+      z.object({
+        ...browserWaitFields,
+        ref: snapshotRef.optional(),
+        seconds: z.number().min(0).max(10).optional(),
+      }),
       (input) => ({ type: "wait", ...input }),
     ),
     page_switch_tab: act(

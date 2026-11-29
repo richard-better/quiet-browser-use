@@ -27,6 +27,7 @@ export type Target = {
   kind: "control" | "region";
 };
 export type Tab = {
+  httpStatus?: number;
   detachListeners?: () => void;
   accountScope?: BrowserAccountScope;
   recovery: BrowserRecovery;

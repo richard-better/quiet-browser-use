@@ -1,0 +1,294 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium, type Browser } from "patchright";
+import { BrowserModule } from "./index";
+import { createBrowserFixture } from "../testing/fixture";
+import { testSessions } from "../testing/sessions";
+
+let browser: Browser;
+let fixture: Awaited<ReturnType<typeof createBrowserFixture>>;
+let directory: string;
+before(async () => {
+  browser = await chromium.launch({
+    channel: "chromium",
+    headless: true,
+    executablePath: process.env.QUIET_TEST_CHROME,
+  });
+  fixture = await createBrowserFixture();
+  directory = await mkdtemp(join(tmpdir(), "quiet-effect-"));
+});
+after(async () => {
+  await browser?.close();
+  await fixture?.close();
+  if (directory) await rm(directory, { recursive: true, force: true });
+});
+async function setup(html: string, timeoutMs = 1500) {
+  const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
+  const module = new BrowserModule({
+    sessions: testSessions({
+      contexts: { owner: context },
+      temporaryContext: () => browser.newContext(),
+    }),
+    credentials: fixture.credentials,
+    artifactDirectory: directory,
+    timeoutMs,
+    humanInput: false,
+    onHandoff: async () => {},
+  });
+  const task = crypto.randomUUID();
+  const capability = module.bind(task, ["owner"]);
+  const opened = await capability.execute("browser_open", {
+    url: fixture.origin,
+    identity: "owner",
+  });
+  assert.equal(opened.status, "succeeded");
+  const page = context.pages()[0]!;
+  await page.setContent(html);
+  return {
+    capability,
+    page,
+    tab: opened.tab!,
+    task,
+    module,
+    close: async () => {
+      await module.close();
+      await context.close();
+    },
+  };
+}
+
+/** The ref on the first snapshot line matching `line`. */
+function refAt(text: string, line: RegExp) {
+  const ref = /\[ref=([^\]]+)\]/.exec(text.split("\n").find((item) => line.test(item)) ?? "")?.[1];
+  assert.ok(ref, `No ref on a line matching ${line} in:\n${text}`);
+  return ref;
+}
+
+test("waits cover text disappearance, URL glob and regex, element state, settle and timeout", async () => {
+  const s = await setup(
+    '<p id="loading">Loading</p><button disabled>Continue</button><input type="checkbox" aria-label="Ready">',
+  );
+  try {
+    const seen = await s.capability.execute("browser_observe", { tab: s.tab });
+    const button = refAt(seen.observation!.text, /button "Continue"/);
+    const checkbox = refAt(seen.observation!.text, /checkbox "Ready"/);
+    const act = (action: Record<string, string | boolean | number>) =>
+      s.capability.execute("browser_act", { tab: s.tab, action });
+    await s.page.evaluate(() => {
+      setTimeout(() => document.querySelector("button")!.removeAttribute("disabled"), 100);
+    });
+    assert.equal(
+      (await act({ type: "wait", target: button, state: "enabled" })).status,
+      "succeeded",
+    );
+    await s.page.evaluate(() => {
+      setTimeout(() => document.querySelector("#loading")!.remove(), 100);
+    });
+    assert.equal((await act({ type: "wait", text: "Loading", gone: true })).status, "succeeded");
+    await s.page.evaluate(() => {
+      setTimeout(() => {
+        (document.querySelector("input") as HTMLInputElement).checked = true;
+      }, 100);
+    });
+    assert.equal(
+      (await act({ type: "wait", target: checkbox, state: "checked" })).status,
+      "succeeded",
+    );
+    await s.page.evaluate(() => {
+      setTimeout(() => {
+        document.querySelector("button")!.style.display = "none";
+      }, 100);
+    });
+    assert.equal(
+      (await act({ type: "wait", target: button, state: "hidden" })).status,
+      "succeeded",
+    );
+    await s.page.evaluate(() => {
+      document.querySelector("button")!.style.display = "";
+    });
+    const visible = await s.capability.execute("browser_observe", { tab: s.tab });
+    const freshButton = refAt(visible.observation!.text, /button "Continue"/);
+    await s.page.evaluate(() => {
+      document.querySelector("button")!.style.display = "none";
+      setTimeout(() => {
+        document.querySelector("button")!.style.display = "";
+      }, 100);
+    });
+    const appeared = await act({ type: "wait", target: freshButton, state: "visible" });
+    assert.equal(appeared.status, "succeeded", appeared.message);
+    assert.equal((await act({ type: "wait", text: "Continue" })).status, "succeeded");
+    await s.page.evaluate(() => history.pushState({}, "", "/done"));
+    assert.equal((await act({ type: "wait", url: "**/done" })).status, "succeeded");
+    assert.equal((await act({ type: "wait", url: "/done$", urlRegex: true })).status, "succeeded");
+    assert.equal((await act({ type: "wait", settle: true, timeoutMs: 1500 })).status, "succeeded");
+    assert.equal((await act({ type: "wait", text: "Loading", gone: true })).status, "succeeded");
+    const failed = await act({ type: "wait", text: "Never appears", timeoutMs: 30 });
+    assert.equal(failed.status, "failed");
+    assert.match(failed.message!, /30 ms/);
+    assert.equal((await act({ type: "wait", url: "[", urlRegex: true })).status, "failed");
+    assert.equal((await act({ type: "wait" })).status, "failed");
+  } finally {
+    await s.close();
+  }
+});
+
+test("scroll reports page and region geometry, including the end", async () => {
+  const s = await setup(
+    '<div role="region" aria-label="Items" style="height:100px;overflow:auto"><div style="height:1000px">Items</div></div><div style="height:3000px">Long page</div>',
+  );
+  try {
+    const seen = await s.capability.execute("browser_observe", { tab: s.tab });
+    const region = refAt(seen.observation!.text, /region "Items"/);
+    const scroll = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "scroll", target: region, direction: "down", pixels: 5000 },
+    });
+    assert.deepEqual(scroll.scroll, {
+      scrollY: 900,
+      scrollHeight: 1000,
+      viewportHeight: 100,
+      atBottom: true,
+    });
+    const page = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "scroll", direction: "down", pixels: 5000 },
+    });
+    assert.equal(page.scroll?.atBottom, true);
+    assert.ok(page.scroll!.scrollY > 0);
+    const batch = await s.capability.execute("browser_batch", {
+      tab: s.tab,
+      actions: [
+        { type: "scroll", direction: "up", pixels: 5000 },
+        { type: "wait", settle: true },
+      ],
+    });
+    assert.equal(batch.status, "succeeded", batch.message);
+    assert.equal(batch.batch?.steps[0]?.scroll?.scrollY, 0);
+    assert.equal(batch.batch?.steps[0]?.scroll?.atBottom, false);
+  } finally {
+    await s.close();
+  }
+});
+
+test("native selection lists values on a miss and accepts labels", async () => {
+  const s = await setup(
+    '<select aria-label="Country"><option value="fr">France</option><option value="hu">Hungary</option></select>',
+  );
+  try {
+    const seen = await s.capability.execute("browser_observe", { tab: s.tab });
+    const select = refAt(seen.observation!.text, /combobox "Country"/);
+    const failed = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "select", target: select, values: ["Missing"] },
+    });
+    assert.equal(failed.status, "failed");
+    assert.match(failed.message!, /France.*fr.*Hungary.*hu/);
+    const next = await s.capability.execute("browser_observe", { tab: s.tab });
+    const chosen = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: {
+        type: "select",
+        target: refAt(next.observation!.text, /combobox "Country"/),
+        values: ["Hungary"],
+      },
+    });
+    assert.equal(chosen.status, "succeeded");
+    assert.equal(await s.page.locator("select").inputValue(), "hu");
+  } finally {
+    await s.close();
+  }
+});
+
+test("upload can click a chooser button and still fill a file input directly", async () => {
+  const s = await setup(
+    '<button onclick="document.querySelector(\'input\').click()">Attach</button><input type="file" aria-label="File">',
+  );
+  try {
+    const artifact = await s.module.importArtifact(s.task, {
+      id: crypto.randomUUID(),
+      name: "hello.txt",
+      bytes: Buffer.from("hello"),
+    });
+    for (const pattern of [/button "Attach"/, /button "File"/]) {
+      const seen = await s.capability.execute("browser_observe", { tab: s.tab });
+      const target = refAt(seen.observation!.text, pattern);
+      const result = await s.capability.execute("browser_act", {
+        tab: s.tab,
+        action: { type: "upload", target, artifact: artifact.id },
+      });
+      assert.equal(result.status, "succeeded", result.message);
+      assert.equal(
+        await s.page
+          .locator("input")
+          .evaluate((node) => (node as HTMLInputElement).files?.[0]?.name),
+        "hello.txt",
+      );
+    }
+  } finally {
+    await s.close();
+  }
+});
+
+test("navigation reports HTTP status and waits out passive challenges", async () => {
+  const s = await setup("<p>Start</p>");
+  try {
+    await s.page.route("**/passive", (route) =>
+      route.fulfill({
+        status: 503,
+        contentType: "text/html",
+        body: '<title>Just a moment</title><p>Checking your browser</p><script>setTimeout(()=>{document.title="Ready";document.body.innerHTML="<h1>Ready now</h1>"},200)</script>',
+      }),
+    );
+    const ready = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "navigate", url: `${fixture.origin}/passive` },
+    });
+    assert.equal(ready.httpStatus, 503);
+    assert.equal(ready.challenge, undefined);
+    assert.match(ready.observation!.text, /Ready now/);
+    await s.page.route("**/blocked", (route) =>
+      route.fulfill({ status: 403, contentType: "text/html", body: "<h1>Access denied</h1>" }),
+    );
+    const blocked = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "navigate", url: `${fixture.origin}/blocked` },
+    });
+    assert.equal(blocked.httpStatus, 403);
+    assert.equal(blocked.challenge, "blocked");
+    await s.page.route("**/interactive", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: "<h1>Verify you are human</h1><button>Verify</button>",
+      }),
+    );
+    const interactive = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "navigate", url: `${fixture.origin}/interactive` },
+    });
+    assert.equal(interactive.challenge, "interactive");
+    assert.match(interactive.observation!.text, /button "Verify" \[ref=/);
+  } finally {
+    await s.close();
+  }
+});
+
+test("missing refs suggest current targets without changing the failure code", async () => {
+  const s = await setup("<button>Save changes</button>");
+  try {
+    const seen = await s.capability.execute("browser_observe", { tab: s.tab });
+    const ref = refAt(seen.observation!.text, /button "Save changes"/);
+    const missing = ref.replace(/e[0-9]+$/, "e9999");
+    const result = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "click", target: missing },
+    });
+    assert.equal(result.status, "failed");
+    assert.equal(result.failureCode, "stale_target");
+    assert.ok(result.message?.includes(`Save changes" [ref=${ref}]`), result.message);
+  } finally {
+    await s.close();
+  }
+});

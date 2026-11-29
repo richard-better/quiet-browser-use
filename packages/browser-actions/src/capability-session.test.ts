@@ -481,3 +481,49 @@ test("following a popup keeps the host's successful action message", async () =>
   assert.match(result.message!, /followed the new tab/);
   assert.match(renderActResult(result), /^Done\. Opened and followed the new tab\./);
 });
+
+test("rich waits and chooser uploads reach the service and scroll facts reach the agent", async () => {
+  const calls: unknown[] = [];
+  const observation = {
+    id: "observed",
+    url: "https://example.test/",
+    title: "Page",
+    text: "Page",
+    elements: [],
+  };
+  const session = await openCapabilitySession({
+    start: { url: observation.url },
+    capability: {
+      async execute(name, input) {
+        if (name === "browser_tabs") return { status: "succeeded", tabs: [] };
+        if (name === "browser_act") calls.push(input);
+        return {
+          status: "succeeded",
+          tab: "tab",
+          observation,
+          httpStatus: 403,
+          challenge: "interactive",
+          scroll:
+            name === "browser_act"
+              ? { scrollY: 400, scrollHeight: 1000, viewportHeight: 600, atBottom: true }
+              : undefined,
+        };
+      },
+    },
+  });
+  assert.match((await session.snapshot()).text, /HTTP 403; challenge: interactive/);
+  await session.act({ type: "wait", ref: "k1:e4", state: "enabled", timeoutMs: 100 });
+  await session.act({ type: "wait", text: "Loading", gone: true });
+  await session.act({ type: "wait", url: "**/done" });
+  await session.act({ type: "wait", settle: true });
+  await session.act({ type: "upload", ref: "k1:e4", artifact: "artifact-id" });
+  assert.deepEqual(calls, [
+    { tab: "tab", action: { type: "wait", target: "k1:e4", state: "enabled", timeoutMs: 100 } },
+    { tab: "tab", action: { type: "wait", text: "Loading", gone: true, target: undefined } },
+    { tab: "tab", action: { type: "wait", url: "**/done", target: undefined } },
+    { tab: "tab", action: { type: "wait", settle: true, target: undefined } },
+    { tab: "tab", action: { type: "upload", target: "k1:e4", artifact: "artifact-id" } },
+  ]);
+  const scroll = await session.act({ type: "scroll", direction: "down" });
+  assert.match(scroll.message!, /"atBottom":true/);
+});

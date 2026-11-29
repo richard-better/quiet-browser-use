@@ -8,6 +8,7 @@ export {
   browserModelTools,
   browserModelToolsFor,
   browserTools,
+  browserWaitFields,
   resolveBrowserModelCall,
 } from "./tools";
 export type {

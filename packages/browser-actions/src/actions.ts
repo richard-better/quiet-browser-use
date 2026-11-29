@@ -4,6 +4,7 @@
  * browser.
  */
 import {
+  browserWaitFields,
   SNAPSHOT_REF,
   SNAPSHOT_REF_HINT,
   type BrowserDetails,
@@ -27,6 +28,7 @@ export const browserAction = z.discriminatedUnion("type", [
   z.object({ type: z.literal("select"), ref, values: z.array(z.string()).min(1) }),
   z.object({ type: z.literal("check"), ref, checked: z.boolean() }),
   z.object({ type: z.literal("hover"), ref }),
+  z.object({ type: z.literal("upload"), ref, artifact: z.string().min(1) }),
   z.object({ type: z.literal("press"), key: z.string().min(1) }),
   /**
    * With `ref`, scrolls inside that element, such as a list that scrolls within the page; `pixels`
@@ -40,7 +42,8 @@ export const browserAction = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("wait"),
-    text: z.string().optional(),
+    ...browserWaitFields,
+    ref: ref.optional(),
     seconds: z.number().min(0).max(10).optional(),
   }),
   z.object({ type: z.literal("tab"), index: z.number().int().nonnegative() }),

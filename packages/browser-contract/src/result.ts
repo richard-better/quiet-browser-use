@@ -45,12 +45,19 @@ export const browserTimingSchema = z
     ),
   );
 export type BrowserTiming = z.infer<typeof browserTimingSchema>;
+const scrollGeometrySchema = z.object({
+  scrollY: z.number(),
+  scrollHeight: z.number(),
+  viewportHeight: z.number(),
+  atBottom: z.boolean(),
+});
 const batchReceiptSchema = z.object({
   completed: z.number().int().min(0).max(20),
   steps: z
     .array(
       z.object({
         index: z.number().int().min(0).max(19),
+        scroll: scrollGeometrySchema.optional(),
         status: z.enum(["succeeded", "failed", "uncertain", "not_run"]),
         message: z.string().optional(),
       }),
@@ -89,6 +96,9 @@ export const browserMilestoneSchema = z.object({
 export type BrowserMilestone = z.infer<typeof browserMilestoneSchema>;
 
 export type BrowserResult = {
+  scroll?: { scrollY: number; scrollHeight: number; viewportHeight: number; atBottom: boolean };
+  httpStatus?: number;
+  challenge?: "interstitial" | "interactive" | "blocked";
   milestone?: BrowserMilestone;
   code?: z.infer<typeof codeReceiptSchema>;
   batch?: z.infer<typeof batchReceiptSchema>;
@@ -210,6 +220,9 @@ export type BrowserLoginTarget = {
 };
 
 export const browserResultSchema: z.ZodType<BrowserResult> = z.object({
+  scroll: scrollGeometrySchema.optional(),
+  httpStatus: z.number().int().min(100).max(599).optional(),
+  challenge: z.enum(["interstitial", "interactive", "blocked"]).optional(),
   code: codeReceiptSchema.optional(),
   batch: batchReceiptSchema.optional(),
   procedure: procedureResultSchema.optional(),
