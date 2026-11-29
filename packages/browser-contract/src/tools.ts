@@ -209,7 +209,7 @@ export function browserModelToolsFor(identities: readonly BrowserIdentity[]) {
     browser_observe: {
       schema: browserTools.browser_observe.schema,
       description:
-        'Read page text and grounded refs. Use search, target or page for focused reads; full:true recovers suppressed text, baseline requests changes. screenshot:true returns a grounded image, which shows what text cannot, such as an open sheet or a highlighted choice. [column=3/7 "Wed"] gives an element\'s layout column where reading order would misplace it; [offscreen] marks an element laid out outside the page, as a closed drawer or filter sheet is, until the control that shows it is used. Refs expire after actions, navigation or handoff.',
+        'Read page text and grounded refs. Use search, target or page for focused reads; full:true recovers suppressed text, baseline requests changes. screenshot:true returns a grounded image, which shows what text cannot, such as an open sheet or a highlighted choice. [column=3/7 "Wed"] gives an element\'s layout column where reading order would misplace it; [offscreen] marks an element laid out outside the page, as a closed drawer or filter sheet is, until the control that shows it is used. A ref lasts until the page loads a new document or a handoff; one whose element changed is refused.',
     },
     browser_manage: {
       schema: z
