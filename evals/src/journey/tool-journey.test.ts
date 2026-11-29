@@ -143,3 +143,17 @@ test("only the newest two screenshots stay in the request", async () => {
   );
   assert.deepEqual(parts, ["result", "left out", "result", "BBBB", "result", "CCCC"]);
 });
+
+test("navigation text in extracted data does not stop Quiet's next call", async () => {
+  const { call, dispatched } = harness();
+  await call("browser_run", { tab: "tab-1", code: 'return "navigate the menu";' });
+  await call("browser_observe", { tab: "tab-1" });
+  assert.equal(dispatched.length, 2);
+});
+
+test("page.goto stops Quiet's later calls in the same turn", async () => {
+  const { call, dispatched } = harness();
+  await call("browser_run", { tab: "tab-1", code: 'await page.goto("https://example.com");' });
+  await call("browser_observe", { tab: "tab-1" });
+  assert.equal(dispatched.length, 1);
+});

@@ -1,26 +1,5 @@
-/**
- * The generating journey, for any model the gateway serves. `runGeminiJourney` speaks Google's
- * REST API directly - thought signatures, `functionDeclarations`, inline image parts - so it can
- * never run a second model, and a comparison that changes both the loop and the provider at once
- * proves nothing. This runs the same three tools, the same system prompt and the same guard
- * through the AI SDK, so the only difference between two runs of it is the model id.
- *
- * A screenshot reaches the model as Quiet's runtime sends it (`browserToolResult` in
- * `packages/runtime/src/features/browser/result.ts`): the presented result as text, and the image
- * beside it as a native image part, which the AI SDK encodes for each provider. Only the newest
- * `SCREENSHOTS_IN_CONTEXT` stay in the request; older ones become a line saying so, so a run that
- * takes many screenshots does not resend them all on every call. A page's text leaves the
- * request once a later observation of its tab supersedes it (`collapseSupersededPages`), so a
- * request carries one page per tab, as the competitors' agents carry the slices they printed.
- */
-import {
-  generateText,
-  stepCountIs,
-  type LanguageModel,
-  type ModelMessage,
-  type ToolResultPart,
-  type ToolSet,
-} from "ai";
+/** Quiet's three-tool adapter for the shared benchmark tool loop. */
+import { type LanguageModel, type ToolResultPart, type ToolSet } from "ai";
 import { z } from "zod";
 import {
   BrowserModelContext,
@@ -31,16 +10,33 @@ import {
   type BrowserInput,
   type BrowserResult,
 } from "@quietlabs/browser-contract";
-import { journeySystemPrompt, type JourneyTrace } from "./prompt";
+import { codeGuidance, type JourneyTrace } from "./prompt";
 import { collapseSupersededPages } from "./page-history";
+import { runSurfaceJourney } from "./surface-journey";
+export {
+  runSurfaceJourney,
+  keepNewestScreenshots,
+  SCREENSHOTS_IN_CONTEXT,
+  type ToolSurface,
+} from "./surface-journey";
+
+/** Quiet's turn guard follows navigation calls, not words in extracted values. */
+export function quietChangedPage(name: string, input: BrowserInput, result: BrowserResult) {
+  const call = input && typeof input === "object" && !Array.isArray(input) ? input : {};
+  return (
+    result.observation?.dialog !== undefined ||
+    result.status !== "succeeded" ||
+    (name === "browser_manage" && call.operation === "open") ||
+    (name === "browser_run" &&
+      typeof call.code === "string" &&
+      /(?:type\s*:\s*["']navigate["']|\.goto\s*\()/.test(call.code))
+  );
+}
 
 const presentationOptions = z.object({
   full: z.boolean().optional(),
   includeObservation: z.boolean().optional(),
 });
-
-/** Enough to compare the page before and after a visual action. */
-export const SCREENSHOTS_IN_CONTEXT = 2;
 
 /** A tool call's result as the model gets it: the presented result, and its screenshot if any. */
 type ModelFacing = {
@@ -57,45 +53,6 @@ function modelOutput({ presented, image }: ModelFacing): ToolResultPart["output"
       { type: "file", mediaType: image.mediaType, data: { type: "data", data: image.data } },
     ],
   };
-}
-
-const isImage = (part: { type: string; mediaType?: string }) =>
-  part.type === "file" && part.mediaType?.startsWith("image/") === true;
-
-/**
- * `messages` with every screenshot but the newest `keep` replaced by a line saying it was left
- * out, the way the runtime keeps the newest images when a request would carry too many.
- */
-export function keepNewestScreenshots(messages: ModelMessage[], keep = SCREENSHOTS_IN_CONTEXT) {
-  let kept = 0;
-  return messages
-    .toReversed()
-    .map((message): ModelMessage => {
-      if (message.role !== "tool") return message;
-      return {
-        ...message,
-        content: message.content.map((part) => {
-          if (part.type !== "tool-result" || part.output.type !== "content") return part;
-          const { value } = part.output;
-          if (!value.some(isImage)) return part;
-          return {
-            ...part,
-            output: {
-              ...part.output,
-              value: value.map((item) => {
-                if (!isImage(item)) return item;
-                if (kept++ < keep) return item;
-                return {
-                  type: "text" as const,
-                  text: `[Screenshot from this ${part.toolName} result left out to keep the request small. Take a new screenshot to see the page.]`,
-                };
-              }),
-            },
-          };
-        }),
-      };
-    })
-    .toReversed();
 }
 
 /**
@@ -154,13 +111,7 @@ export function browserToolSet(options: {
               presentation.success &&
               presentation.data.includeObservation === true,
           });
-          if (
-            result.observation?.dialog !== undefined ||
-            result.status !== "succeeded" ||
-            JSON.stringify(input).includes("navigate") ||
-            (name === "browser_manage" && JSON.stringify(input).includes('"open"'))
-          )
-            stopped = true;
+          if (quietChangedPage(name, input, result)) stopped = true;
           // Code's own screenshots carry no data; the result's observation keeps the image.
           const screenshot = result.observation?.screenshot;
           return {
@@ -175,6 +126,8 @@ export function browserToolSet(options: {
   );
   return {
     tools,
+    guidance: codeGuidance,
+    trimHistory: collapseSupersededPages,
     endTurn: () => {
       stopped = false;
     },
@@ -201,13 +154,12 @@ export async function runToolJourney(options: {
 }) {
   const started = Date.now();
   const modelId = options.modelId;
-  const redact = options.redact ?? ((text: string) => text);
   const trace: JourneyTrace[] = [];
   let phase = "browser-admission";
   // Summed per finished step, so a run that fails partway still reports what it spent.
   const spent = { input: 0, cached: 0, output: 0, total: 0 };
   try {
-    const { tools, endTurn } = browserToolSet({
+    const surface = browserToolSet({
       browser: options.browser,
       identities: await options.browser.identities(options.signal),
       trace,
@@ -218,40 +170,7 @@ export async function runToolJourney(options: {
       signal: options.signal,
     });
     phase = "model-call";
-    const result = await generateText({
-      model: options.model,
-      system: journeySystemPrompt("guarded"),
-      prompt: options.prompt,
-      tools,
-      stopWhen: stepCountIs(options.maxTurns ?? 25),
-      prepareStep: ({ messages }) => ({
-        messages: collapseSupersededPages(keepNewestScreenshots(messages)),
-      }),
-      maxRetries: options.maxRetries ?? 2,
-      abortSignal: options.signal,
-      onStepFinish(step) {
-        spent.input += step.usage.inputTokens ?? 0;
-        spent.cached += step.usage.inputTokenDetails.cacheReadTokens ?? 0;
-        spent.output += step.usage.outputTokens ?? 0;
-        spent.total += step.usage.totalTokens ?? 0;
-        endTurn();
-      },
-    });
-    return {
-      configuredModel: modelId,
-      modelVersion: modelId,
-      usage: {
-        input: result.totalUsage.inputTokens ?? 0,
-        cached: result.totalUsage.inputTokenDetails.cacheReadTokens ?? 0,
-        output: result.totalUsage.outputTokens ?? 0,
-        total: result.totalUsage.totalTokens ?? 0,
-      },
-      cost: null,
-      trace,
-      final: result.text,
-      milliseconds: Date.now() - started,
-      steps: result.steps.length,
-    };
+    return await runSurfaceJourney({ ...options, surface, trace, phase: () => phase, started });
   } catch (error) {
     return {
       configuredModel: modelId,
@@ -260,10 +179,8 @@ export async function runToolJourney(options: {
       cost: null,
       trace,
       final: "",
-      failure: options.signal?.aborted
-        ? "interrupted"
-        : `${phase === "model-call" ? "provider" : phase}-failure`,
-      error: redact(String(error)),
+      failure: options.signal?.aborted ? "interrupted" : `${phase}-failure`,
+      error: (options.redact ?? String)(String(error)),
       milliseconds: Date.now() - started,
       steps: trace.length,
     };
