@@ -254,8 +254,8 @@ const readText =
  * function": the supported way to do the same thing.
  */
 const unsupportedHints = {
-  waitForSelector: waitForText,
-  waitForNavigation: waitForText,
+  waitForSelector: "Use await page.locator(selector).waitFor().",
+  waitForNavigation: "Wait for the destination with await page.waitForURL(url).",
   waitForResponse: waitForText,
   waitForFunction: waitForText,
   evaluate: readText,

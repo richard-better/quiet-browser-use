@@ -133,7 +133,7 @@ test("page facade waits a bounded time between actions", async () => {
 for (const [code, message] of [
   [
     `page.waitForSelector('#done')`,
-    /page\.waitForSelector is not available in browser_run\. Wait for text with await browser\.act\(\{type:'wait', text\}\)\. page supports .*waitForTimeout/,
+    /page\.waitForSelector is not available in browser_run\. Use await page\.locator\(selector\)\.waitFor\(\)\. page supports .*waitForTimeout/,
   ],
   [`page.evaluate(() => document.title)`, /page\.evaluate is not available.*textContent\(\)/],
 ] as const) {
