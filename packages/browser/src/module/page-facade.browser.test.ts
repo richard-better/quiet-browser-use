@@ -135,7 +135,6 @@ for (const [code, message] of [
     `page.waitForSelector('#done')`,
     /page\.waitForSelector is not available in browser_run\. Wait for text with await browser\.act\(\{type:'wait', text\}\)\. page supports .*waitForTimeout/,
   ],
-  [`page.getByRole('listitem').first().click()`, /locator\.first is not available.*act on a ref/],
   [`page.evaluate(() => document.title)`, /page\.evaluate is not available.*textContent\(\)/],
 ] as const) {
   test(`page facade names an unsupported member and its alternative: ${code}`, async () => {
@@ -204,13 +203,21 @@ test("page facade redacts known secrets in all text read methods", async () => {
       account: "work-account",
     });
     assert.equal(authenticated.status, "succeeded", authenticated.message);
-    await s.page.setContent("<p>fixture-work-9x</p><p>public</p>");
+    await s.page.setContent(
+      '<p>fixture-work-9x</p><p>public</p><input value="fixture-work-9x" data-secret="fixture-work-9x">',
+    );
     const result = await s.capability.execute("browser_run", {
       tab: s.tab,
-      code: `return {one:await page.getByText('fixture-work-9x',{exact:true}).textContent(),all:await page.locator('p').allTextContents()};`,
+      code: `return {one:await page.getByText('fixture-work-9x',{exact:true}).textContent(),all:await page.locator('p').allTextContents(),inner:await page.locator('p').allInnerTexts(),value:await page.locator('input').inputValue(),attribute:await page.locator('input').getAttribute('data-secret')};`,
     });
     assert.equal(result.status, "succeeded", result.message);
-    assert.deepEqual(result.code!.output, { one: "[redacted]", all: ["[redacted]", "public"] });
+    assert.deepEqual(result.code!.output, {
+      one: "[redacted]",
+      all: ["[redacted]", "public"],
+      inner: ["[redacted]", "public"],
+      value: "[redacted]",
+      attribute: "[redacted]",
+    });
   } finally {
     await s.close();
   }
@@ -423,6 +430,143 @@ test("page.url() follows goto, script navigation and history without awaiting", 
       ],
       title: "Submission guide",
     });
+  } finally {
+    await s.close();
+  }
+});
+
+test("facade filters repeated cards by text and descendants, with regex and positional reads", async () => {
+  const s = await setup(
+    `<ul><li>Alpha <button>Choose A</button></li><li>Beta <button onclick="document.body.dataset.chosen='B'">Choose B</button></li><li>Gamma</li></ul>`,
+  );
+  try {
+    const result = await s.capability.execute("browser_run", {
+      tab: s.tab,
+      code: `const cards = page.getByRole('listitem');
+      await cards.filter({hasText:/beta/i}).getByRole('button').click();
+      return {
+        first: await cards.first().textContent(), last: await cards.last().textContent(),
+        second: await cards.nth(1).textContent(),
+        text: await cards.filter({hasText:/beta/i,hasNotText:/alpha/i}).allInnerTexts(),
+        child: await cards.filter({has:page.getByRole('button',{name:/Choose B/})}).allTextContents(),
+        label: await page.getByText(/Gamma/).count(), chosen:await page.locator('body').getAttribute('data-chosen')
+      };`,
+    });
+    assert.equal(result.status, "succeeded", result.message);
+    assert.deepEqual(result.code!.output, {
+      first: "Alpha Choose A",
+      last: "Gamma",
+      second: "Beta Choose B",
+      text: ["Beta Choose B"],
+      child: ["Beta Choose B"],
+      label: 1,
+      chosen: "B",
+    });
+  } finally {
+    await s.close();
+  }
+});
+
+test("facade field and geometry reads retain redaction and single-match semantics", async () => {
+  const s = await setup(
+    `<label>Name<input value="Ada" data-kind="person"></label><input type="checkbox" checked><button disabled>Save</button><p hidden>Hidden</p>`,
+  );
+  try {
+    const result = await s.capability.execute("browser_run", {
+      tab: s.tab,
+      code: `const name = page.getByLabel(/name/i);
+      return {value:await name.inputValue(), attribute:await name.getAttribute('data-kind'), missing:await name.getAttribute('missing'), checked:await page.getByRole('checkbox').isChecked(), enabled:await page.getByRole('button').isEnabled(), visible:await page.locator('p').isVisible(), absent:await page.locator('.absent').isVisible(), box:await name.boundingBox()};`,
+    });
+    assert.equal(result.status, "succeeded", result.message);
+    const output = result.code!.output as Record<string, unknown>;
+    assert.deepEqual(
+      { ...output, box: null },
+      {
+        value: "Ada",
+        attribute: "person",
+        missing: null,
+        checked: true,
+        enabled: false,
+        visible: false,
+        absent: false,
+        box: null,
+      },
+    );
+    assert.ok((output.box as { width: number }).width > 0);
+    const ambiguous = await s.capability.execute("browser_run", {
+      tab: s.tab,
+      code: `return await page.locator('input').inputValue();`,
+    });
+    assert.equal(ambiguous.status, "failed");
+  } finally {
+    await s.close();
+  }
+});
+
+test("facade waits for late content, disappearance, URL and load state within bounded reads", async () => {
+  const s = await setup(
+    `<p id="loading">Loading</p><script>setTimeout(() => {document.querySelector('p').remove();document.body.insertAdjacentHTML('beforeend','<button>Ready</button>');history.pushState({},'', '/ready');},500)</script>`,
+  );
+  try {
+    const result = await s.capability.execute("browser_run", {
+      tab: s.tab,
+      code: `await page.getByRole('button',{name:'Ready'}).waitFor({state:'visible'});
+      await page.locator('#loading').waitFor({state:'detached'});
+      await page.waitForURL('**/ready'); await page.waitForURL(/ready$/);
+      await page.waitForLoadState('domcontentloaded'); return await page.getByRole('button').isVisible();`,
+    });
+    assert.equal(result.status, "succeeded", result.message);
+    assert.equal(result.code!.output, true);
+    const bounded = await s.capability.execute("browser_run", {
+      tab: s.tab,
+      code: `await page.locator('.absent').waitFor({timeout:10001});`,
+    });
+    assert.equal(bounded.status, "failed");
+    const timeout = await s.capability.execute("browser_run", {
+      tab: s.tab,
+      code: `await page.locator('.absent').waitFor({timeout:50});`,
+    });
+    assert.equal(timeout.status, "failed");
+    assert.match(timeout.message ?? "", /Timeout/);
+  } finally {
+    await s.close();
+  }
+});
+
+test("facade sequential typing and repeated presses dispatch grounded keys and enforce action limits", async () => {
+  const s = await setup(
+    `<label>Name<input onkeydown="document.querySelector('output').textContent += event.key + ','"></label><output></output>`,
+  );
+  try {
+    const result = await s.capability.execute("browser_run", {
+      tab: s.tab,
+      code: `const name=page.getByLabel('Name'); await name.pressSequentially('Ada'); await name.press('Backspace',{count:2}); return {value:await name.inputValue(),keys:await page.locator('output').textContent()};`,
+    });
+    assert.equal(result.status, "succeeded", result.message);
+    assert.deepEqual(result.code!.output, { value: "A", keys: "A,d,a,Backspace,Backspace," });
+    assert.equal(result.code!.calls.length, 7);
+    const limited = await s.capability.execute("browser_run", {
+      tab: s.tab,
+      code: `await page.getByLabel('Name').press('x',{count:20}); await page.getByLabel('Name').press('y');`,
+    });
+    assert.equal(limited.status, "failed");
+    assert.match(limited.message ?? "", /20-action budget/);
+    assert.equal(await s.page.getByLabel("Name").inputValue(), "A" + "x".repeat(20));
+  } finally {
+    await s.close();
+  }
+});
+
+test("new facade reads share the read limit", async () => {
+  const s = await setup("<p>Item</p>");
+  try {
+    const repeated = await s.capability.execute("browser_run", {
+      tab: s.tab,
+      code: `for(let i=0;i<41;i++) await page.locator('p').isVisible();`,
+    });
+    assert.equal(repeated.status, "failed");
+    assert.match(repeated.message ?? "", /40-read budget/);
+    assert.equal(repeated.code!.calls.length, 40);
   } finally {
     await s.close();
   }

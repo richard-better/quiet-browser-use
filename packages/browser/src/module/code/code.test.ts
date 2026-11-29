@@ -320,3 +320,42 @@ test("large screenshot bytes stay in the outer receipt while guest code receives
   assert.equal(original.observation!.screenshot!.data.length, 1_600_000);
   assert.equal(original.observation!.screenshot, screenshot);
 });
+
+test("facade preserves regex and nested locator filters across the sandbox boundary", async () => {
+  const runner = new BrowserCode();
+  const calls: BrowserInput[] = [];
+  const result = await runner.run(
+    "a",
+    `
+    const button = page.getByRole('button', {name:/choose/i});
+    return await page.locator('li').filter({hasText:/blue/i,hasNotText:'sold',has:button}).last().getAttribute('data-id');
+  `,
+    async (_name, input) => {
+      calls.push(input);
+      return { status: "succeeded", code: { output: "blue-2", calls: [] } };
+    },
+  );
+  assert.deepEqual(result, { output: "blue-2" });
+  assert.deepEqual(calls, [
+    {
+      method: "getAttribute",
+      name: "data-id",
+      selectors: [
+        { kind: "selector", selector: "li" },
+        {
+          kind: "filter",
+          hasText: { source: "blue", flags: "i" },
+          hasNotText: "sold",
+          has: [{ kind: "role", role: "button", name: { source: "choose", flags: "i" } }],
+        },
+        { kind: "nth", index: -1 },
+      ],
+    },
+  ]);
+  const invalid = await runner.run(
+    "a",
+    `return page.locator('li').filter({has:{}});`,
+    async () => receipt,
+  );
+  assert.match(invalid.message ?? "", /filter.has requires a locator/);
+});

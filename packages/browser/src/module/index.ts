@@ -29,6 +29,7 @@ import { BrowserCode } from "./code/code";
 import {
   codeLocatorSchema,
   locatorReads,
+  codeMatcher,
   resolveCodeLocator,
   type CodeLocatorRequest,
 } from "./code/code-locators";
@@ -2288,6 +2289,14 @@ export class BrowserModule {
         "Resolve the observed dialog with browser.act({type:'dialog'}) before further page calls.",
       );
     if (request.method === "title") return read(this.redact(task, await tab.page.title()));
+    if (request.method === "waitForURL") {
+      await tab.page.waitForURL(codeMatcher(request.url), { timeout: request.timeout });
+      return read(null);
+    }
+    if (request.method === "waitForLoadState") {
+      await tab.page.waitForLoadState(request.state, { timeout: request.timeout });
+      return read(null);
+    }
     if (!("selectors" in request)) {
       let action: BrowserAction;
       if (request.method === "goto") action = { type: "navigate", url: request.url };
@@ -2306,18 +2315,44 @@ export class BrowserModule {
       return { result, changed: before !== tab.page.url() };
     }
     const locator = resolveCodeLocator(tab.page, request.selectors);
+    if (request.method === "waitFor") {
+      await locator.waitFor({ state: request.state, timeout: request.timeout });
+      return read(null);
+    }
     const count = await locator.count();
     this.checkControl(task, tab, signal);
     if (request.method === "count") return read(count);
-    if (request.method === "allTextContents") {
+    if (request.method === "allTextContents" || request.method === "allInnerTexts") {
       if (count > 2000)
         throw new BrowserFailure("Narrow this locator before reading more than 2000 elements.");
-      return read(task.secrets.redactParts(await locator.allTextContents()));
+      return read(task.secrets.redactParts(await locator[request.method]()));
     }
     if (request.method === "textContent") {
       if (count !== 1) throw new BrowserFailure(notOneMatch(count));
       const value = await locator.textContent();
       return read(value === null ? null : this.redact(task, value));
+    }
+    if (request.method === "isVisible") return read(await locator.isVisible());
+    if (
+      ["inputValue", "getAttribute", "isChecked", "isEnabled", "boundingBox"].includes(
+        request.method,
+      )
+    ) {
+      if (count !== 1) throw new BrowserFailure(notOneMatch(count));
+      switch (request.method) {
+        case "inputValue":
+          return read(this.redact(task, await locator.inputValue()));
+        case "getAttribute": {
+          const value = await locator.getAttribute(request.name);
+          return read(value === null ? null : this.redact(task, value));
+        }
+        case "isChecked":
+          return read(await locator.isChecked());
+        case "isEnabled":
+          return read(await locator.isEnabled());
+        case "boundingBox":
+          return read(await locator.boundingBox());
+      }
     }
     const first = await this.locatorAction(task, tab, request, locator, signal);
     // A locator names what to act on, not one element: when the element it found went away
