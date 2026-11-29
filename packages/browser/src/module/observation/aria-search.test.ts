@@ -5,7 +5,7 @@ import { searchSnapshot } from "./aria-search";
 const page = (...lines: string[]) => lines.join("\n");
 
 describe("searchSnapshot", () => {
-  test("a match shows in its card, under the ancestors that say where it is", () => {
+  test("a match shows in its card, under the ancestors that say where it is", async () => {
     const snapshot = page(
       "- generic [ref=e1]:",
       '  - dialog "Choose a plan" [ref=e2]:',
@@ -21,7 +21,7 @@ describe("searchSnapshot", () => {
       '          - button "Choose Pro" [ref=e8]',
     );
     assert.equal(
-      searchSnapshot(snapshot, "$12"),
+      await searchSnapshot(snapshot, "$12"),
       page(
         '  - dialog "Choose a plan" [ref=e2]:',
         '      - region "Plans" [ref=e4]:',
@@ -33,7 +33,7 @@ describe("searchSnapshot", () => {
     );
   });
 
-  test("a table row shows with its table's header row", () => {
+  test("a table row shows with its table's header row", async () => {
     const snapshot = page(
       '- table "Invoices" [ref=e1]:',
       "  - row [ref=e2]:",
@@ -48,7 +48,7 @@ describe("searchSnapshot", () => {
       ),
     );
     assert.equal(
-      searchSnapshot(snapshot, "€31.00"),
+      await searchSnapshot(snapshot, "€31.00"),
       page(
         '- table "Invoices" [ref=e1]:',
         "  - row [ref=e2]:",
@@ -61,23 +61,40 @@ describe("searchSnapshot", () => {
     );
     // The header row itself is a match like any other.
     assert.match(
-      searchSnapshot(snapshot, '"Total"'),
+      await searchSnapshot(snapshot, '"Total"'),
       /^- table "Invoices"[^\n]*\n  - row \[ref=e2\]/,
     );
   });
 
-  test("/pattern/flags searches by regular expression, and text without regard to case", () => {
+  test("/pattern/flags searches by regular expression, and text without regard to case", async () => {
     const snapshot = page(
       "- paragraph [ref=e1]: Subtotal $40",
       "- paragraph [ref=e2]: Shipping $5",
       "- paragraph [ref=e3]: Total $45",
     );
     assert.equal(
-      searchSnapshot(snapshot, "/^- paragraph \\[ref=e\\d\\]: (sub)?total/i"),
+      await searchSnapshot(snapshot, "/^- paragraph \\[ref=e\\d\\]: (sub)?total/i"),
       page("- paragraph [ref=e1]: Subtotal $40", "---", "- paragraph [ref=e3]: Total $45"),
     );
-    assert.equal(searchSnapshot(snapshot, "SHIPPING"), "- paragraph [ref=e2]: Shipping $5");
-    assert.equal(searchSnapshot(snapshot, "/^Total/"), "No line matches /^Total/.");
-    assert.equal(searchSnapshot(snapshot, "Refund"), 'No line matches "Refund".');
+    assert.equal(await searchSnapshot(snapshot, "SHIPPING"), "- paragraph [ref=e2]: Shipping $5");
+    assert.equal(await searchSnapshot(snapshot, "/^Total/"), "No line matches /^Total/.");
+    assert.equal(await searchSnapshot(snapshot, "Refund"), 'No line matches "Refund".');
+  });
+
+  test("a pattern that backtracks without end is stopped, and the page says so", async () => {
+    const snapshot = page(`- paragraph [ref=e1]: ${"a".repeat(40)}!`);
+    const pattern = "/^- paragraph \\[ref=e1\\]: (a+)+$/";
+    const started = performance.now();
+    const found = await searchSnapshot(snapshot, pattern);
+    assert.ok(performance.now() - started < 5_000);
+    // V8 backtracks until stopped; Bun's JavaScriptCore gives up on its own and finds nothing.
+    assert.ok(
+      [
+        `Searching for ${pattern} took too long. Search for text or a simpler pattern.`,
+        `No line matches ${pattern}.`,
+      ].includes(found),
+      found,
+    );
+    if (typeof Bun === "undefined") assert.match(found, /took too long/);
   });
 });

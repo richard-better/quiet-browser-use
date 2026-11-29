@@ -4,10 +4,13 @@
  * whose cells name the row's values. Keeping the header follows OpenCode Browse's `find`
  * (`rust/crates/browse-page/src/snapshot.rs`, MIT).
  */
+import { Worker } from "node:worker_threads";
 import { parseAriaLine, snapshotSearch } from "@quietlabs/browser-contract";
 
 const SEARCH_HITS = 30;
 const SEARCH_BLOCK_LINES = 30;
+/** How long a regular expression may search the page. */
+const REGEX_MILLISECONDS = 2_000;
 /** Lines of a header row shown with a matched row: the row and its cells. */
 const HEADER_LINES = 12;
 /** A wrapper that says nothing about where on the page a line is. */
@@ -22,13 +25,21 @@ const roleOf = (line: string) => parseAriaLine(line)?.role;
  * `SEARCH_BLOCK_LINES`, such as a listing's whole card, so one search reads what goes with a
  * match. A line in an element larger than that shows with the line before and after.
  */
-export function searchSnapshot(snapshot: string, query: string) {
+export async function searchSnapshot(snapshot: string, query: string) {
   const lines = snapshot.split("\n");
   const search = snapshotSearch(query);
+  const matched =
+    "text" in search
+      ? new Set(
+          range(0, lines.length).filter((at) => lines[at]!.toLowerCase().includes(search.text)),
+        )
+      : await regexMatches(lines, search.source, search.flags);
+  if (matched === undefined)
+    return `Searching for ${search.shown} took too long. Search for text or a simpler pattern.`;
   const hits: string[] = [];
   let shown = -1;
   for (let index = 0; index < lines.length && hits.length < SEARCH_HITS; index++) {
-    if (index <= shown || !search.matches(lines[index]!)) continue;
+    if (index <= shown || !matched.has(index)) continue;
     const [start, end] = searchBlock(lines, index, shown);
     const shownLines = new Set([
       ...ancestors(lines, start),
@@ -44,6 +55,30 @@ export function searchSnapshot(snapshot: string, query: string) {
     shown = end - 1;
   }
   return hits.length ? hits.join("\n---\n") : `No line matches ${search.shown}.`;
+}
+
+/**
+ * The lines a model's regular expression matches, found in a worker that is stopped after
+ * `REGEX_MILLISECONDS`: a pattern such as `/(a+)+$/` backtracks for longer than any page is
+ * worth, and on the service's own thread it would hold up every task. Undefined when stopped.
+ */
+async function regexMatches(lines: string[], source: string, flags: string) {
+  const worker = new Worker(
+    `const { parentPort, workerData } = require("node:worker_threads");
+const pattern = new RegExp(workerData.source, workerData.flags);
+parentPort.postMessage(workerData.lines.flatMap((line, at) => (pattern.test(line) ? [at] : [])));`,
+    { eval: true, workerData: { lines, source, flags } },
+  );
+  const stopped = AbortSignal.timeout(REGEX_MILLISECONDS);
+  try {
+    return await new Promise<Set<number> | undefined>((resolve, reject) => {
+      worker.once("message", (found: number[]) => resolve(new Set(found)));
+      worker.once("error", reject);
+      stopped.addEventListener("abort", () => resolve(undefined), { once: true });
+    });
+  } finally {
+    await worker.terminate();
+  }
 }
 
 const range = (from: number, to: number) =>

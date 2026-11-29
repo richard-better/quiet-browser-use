@@ -114,7 +114,7 @@ export async function ariaObservation(
   const view = options.full ? snapshot : compact;
   const scoped = root === undefined ? view : ariaSubtree(view, root);
   if (scoped === undefined) throw new Error("The target is no longer on the page.");
-  const text = options.search ? searchSnapshot(scoped, options.search) : scoped;
+  const text = options.search ? await searchSnapshot(scoped, options.search) : scoped;
   const pages = paginate(text);
   // An action's result is a whole compact read, whose parts are the compact page's.
   const whole = !options.search && root === undefined && !options.full;

@@ -119,14 +119,16 @@ export function ariaElements(snapshot: string): AriaElement[] {
 
 /**
  * What a snapshot search looks for: text, matched without regard to case, or a regular expression
- * written `/pattern/flags`, such as `/total|subtotal/i`. Throws on an invalid expression.
+ * written `/pattern/flags`, such as `/total|subtotal/i`. Throws on an expression that does not
+ * compile.
  */
-export function snapshotSearch(query: string): { matches(line: string): boolean; shown: string } {
+export function snapshotSearch(
+  query: string,
+): { shown: string } & ({ text: string } | { source: string; flags: string }) {
   const regex = /^\/(.+)\/([imsu]*)$/su.exec(query);
-  if (regex) {
-    const pattern = new RegExp(regex[1]!, regex[2]);
-    return { matches: (line) => pattern.test(line), shown: query };
-  }
-  const needle = query.toLowerCase();
-  return { matches: (line) => line.toLowerCase().includes(needle), shown: JSON.stringify(query) };
+  if (!regex) return { text: query.toLowerCase(), shown: JSON.stringify(query) };
+  const [, source, flags] = regex;
+  // Compiled only to refuse one that does not compile; the search runs it where it can be stopped.
+  new RegExp(source!, flags);
+  return { source: source!, flags: flags!, shown: query };
 }
