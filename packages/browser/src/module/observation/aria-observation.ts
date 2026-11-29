@@ -4,7 +4,8 @@ import { redactAria } from "./aria-redaction";
  * Playwright MCP shows its model, with refs (`e12`, `f7e42` inside iframes) that act and batch
  * resolve through `aria-ref=` locators. It covers the whole page, iframes inline, and pages
  * through long snapshots instead of cutting them. A model reads it without bare wrappers
- * (`aria-compact.ts`) unless it asks for `full`.
+ * (`aria-compact.ts`) and with a dialog that covers the page first (`aria-modal.ts`), unless it
+ * asks for `full`.
  */
 import {
   ariaElements,
@@ -17,6 +18,7 @@ import { annotateColumns } from "./aria-columns";
 import { compactAria, CONTROL_ROLES, scrollingRefs } from "./aria-compact";
 import { annotateImages } from "./aria-images";
 import { annotateLinks } from "./aria-links";
+import { annotateModals, modalFirst } from "./aria-modal";
 import { annotateOffscreen } from "./aria-offscreen";
 import { detectVerification, EMPTY_VERIFICATION, type VerificationElement } from "./verification";
 
@@ -83,11 +85,14 @@ export async function ariaObservation(
    */
   choose?: (whole: string, starts: number[]) => number,
 ): Promise<AriaObservation> {
-  const read = await annotateImages(
+  const read = await annotateModals(
     page,
-    await annotateLinks(
+    await annotateImages(
       page,
-      await annotateOffscreen(page, await annotateColumns(page, await pageSnapshot(page))),
+      await annotateLinks(
+        page,
+        await annotateOffscreen(page, await annotateColumns(page, await pageSnapshot(page))),
+      ),
     ),
   );
   // A subtree read is of one element; a verification widget belongs to the page.
@@ -104,7 +109,9 @@ export async function ariaObservation(
   );
   if (root !== undefined) keep.add(root);
   const origin = new URL(page.url()).origin;
-  const compact = compactAria(snapshot, { keep, origin: origin === "null" ? undefined : origin });
+  const compact = modalFirst(
+    compactAria(snapshot, { keep, origin: origin === "null" ? undefined : origin }),
+  );
   const view = options.full ? snapshot : compact;
   const scoped = root === undefined ? view : ariaSubtree(view, root);
   if (scoped === undefined) throw new Error("The target is no longer on the page.");

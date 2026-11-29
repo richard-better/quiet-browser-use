@@ -113,3 +113,76 @@ test("the default view leaves out bare wrappers, and every ref of the page still
     await s.close();
   }
 });
+
+const article = `<h1>News</h1>${"<p>A story about the day's events, told at some length.</p>".repeat(1200)}`;
+
+test("a popup that covers the page comes first, marked modal", async () => {
+  const s = await setup(`
+    <style>#where{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center}#where>div{background:#fff;padding:24px}</style>
+    ${article}
+    <div id="where" role="dialog" aria-label="Choose your location"><div><h2>Choose your location</h2><button onclick="document.getElementById('where').remove()">Continue</button></div></div>
+  `);
+  try {
+    const opened = await s.capability.execute("browser_observe", { tab: s.tab });
+    const text = textOf(opened);
+    assert.notEqual(opened.observation!.nextPage, undefined);
+    assert.match(text, /^- dialog "Choose your location" \[ref=[^\]]+\] \[modal\]:\n/);
+    // The full view keeps document order and the mark.
+    const full = textOf(await s.capability.execute("browser_observe", { tab: s.tab, full: true }));
+    assert.match(full, /^- generic/);
+    assert.doesNotMatch(full, /dialog/);
+    const marked = textOf(
+      await s.capability.execute("browser_observe", {
+        tab: s.tab,
+        full: true,
+        search: "Choose your location",
+      }),
+    );
+    assert.match(marked, /dialog "Choose your location" \[ref=[^\]]+\] \[modal\]/);
+    const closed = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "click", target: refOn(text, /button "Continue"/) },
+    });
+    assert.equal(closed.status, "succeeded", closed.message);
+    assert.doesNotMatch(textOf(closed), /\[modal\]/);
+    assert.ok(
+      closed.observation!.effect?.removed?.some((line) => /Choose your location/.test(line)),
+    );
+  } finally {
+    await s.close();
+  }
+});
+
+test("a consent frame in a fixed overlay comes first, and a search of the first part finds it", async () => {
+  const s = await setup(`
+    ${article}
+    <div style="position:fixed;inset:0;background:rgba(0,0,0,.4)"><iframe title="Consent" style="position:absolute;left:100px;top:100px;width:600px;height:300px" srcdoc="<p>We use cookies.</p><button>I agree</button><button>Manage options</button>"></iframe></div>
+  `);
+  try {
+    const opened = await s.capability.execute("browser_observe", { tab: s.tab });
+    const text = textOf(opened);
+    const first = text.split("\n")[0]!;
+    assert.match(first, /\[modal\]/);
+    assert.ok(text.indexOf('button "I agree"') < text.indexOf("A story about"));
+    const found = textOf(
+      await s.capability.execute("browser_observe", { tab: s.tab, search: "agree" }),
+    );
+    assert.match(found, /button "I agree"/);
+  } finally {
+    await s.close();
+  }
+});
+
+test("neither a dialog beside the page nor an app laid out in one fixed box is marked modal", async () => {
+  const s = await setup(`
+    <div style="position:fixed;inset:0;overflow:auto"><h1>Inbox</h1><ul>${Array.from({ length: 30 }, (_, index) => `<li><a href="/m/${index}">Message ${index}</a></li>`).join("")}</ul>
+    <div role="dialog" aria-label="Chat" style="position:fixed;right:0;bottom:0;width:200px;height:120px"><button>Start chat</button></div></div>
+  `);
+  try {
+    const text = textOf(await s.capability.execute("browser_observe", { tab: s.tab }));
+    assert.doesNotMatch(text, /\[modal\]/);
+    assert.match(text, /^- generic/);
+  } finally {
+    await s.close();
+  }
+});
