@@ -56,3 +56,21 @@ test("a PerimeterX wall with only Press & Hold says to hand the tab over", async
     assert.match(lines.join("\n"), /hand the tab to the owner with page_handoff/);
   });
 });
+
+test("challenge classification distinguishes passive checks, interactive widgets and blocks", async () => {
+  const { classifyChallenge, waitOutInterstitial } = await import("./verification");
+  await withWall("", async (page) => {
+    await page.goto("about:blank");
+    await page.setContent("<title>Just a moment</title><p>Checking your browser</p>");
+    assert.equal(await classifyChallenge(page, 503), "interstitial");
+    const began = performance.now();
+    await waitOutInterstitial(page, 503, 30, () => {});
+    assert.ok(performance.now() - began < 1500, "a passive check has a bounded wait");
+    await page.setContent("<h1>Verify you are human</h1><button>Verify</button>");
+    assert.equal(await classifyChallenge(page), "interactive");
+    await page.setContent("<h1>Access denied</h1>");
+    assert.equal(await classifyChallenge(page, 403), "blocked");
+    await page.setContent("<p>A guide to captcha widgets</p>");
+    assert.equal(await classifyChallenge(page), undefined);
+  });
+});

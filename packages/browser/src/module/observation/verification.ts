@@ -142,3 +142,59 @@ export async function clickVerification(page: Page, provider: VerificationProvid
   await page.mouse.click(x, y);
   return true;
 }
+
+/** Classify walls without treating an ordinary page containing the word captcha as blocked. */
+export async function classifyChallenge(page: Page, status?: number) {
+  const text = (
+    await page
+      .locator("body")
+      .innerText({ timeout: FRAME_READ_TIMEOUT })
+      .catch(() => "")
+  ).slice(0, 4000);
+  const title = await page.title().catch(() => "");
+  if (
+    /access denied|request blocked|you have been blocked|sorry, you have been blocked/i.test(
+      title + "\n" + text,
+    ) ||
+    ((status === 403 || status === 429) && /forbidden|too many requests|rate limit/i.test(text))
+  )
+    return "blocked" as const;
+  if (
+    page
+      .frames()
+      .some(
+        (frame) =>
+          PROVIDERS.some((provider) => provider.frame.test(frame.url())) ||
+          PERIMETERX_FRAME.test(frame.url()),
+      ) ||
+    /verify (?:that )?you are human|press & hold|complete the (?:captcha|security check)/i.test(
+      text,
+    )
+  )
+    return "interactive" as const;
+  if (
+    /checking (?:your browser|if the site connection is secure)|performing security verification/i.test(
+      text,
+    ) ||
+    /just a moment/i.test(title)
+  )
+    return "interstitial" as const;
+  return undefined;
+}
+
+/** Only passive checks are waited out; interactive controls remain available to the agent. */
+export async function waitOutInterstitial(
+  page: Page,
+  status: number | undefined,
+  timeout: number,
+  guard: () => void,
+) {
+  const deadline = performance.now() + Math.min(timeout, 10_000);
+  while ((await classifyChallenge(page, status)) === "interstitial") {
+    guard();
+    if (performance.now() >= deadline) return;
+    await new Promise((resolve) =>
+      setTimeout(resolve, Math.min(200, Math.max(0, deadline - performance.now()))),
+    );
+  }
+}
