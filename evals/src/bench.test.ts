@@ -28,6 +28,8 @@ async function bench(...args: string[]) {
       // The competitors speak only the Responses API, which the Codex fake serves.
       "--model=gpt-6.1-sol",
       "--reps=1",
+      // Host-load admission is tested in pool.test.ts; unrelated work must not stall these tests.
+      "--max-load=1000",
       // One run at a time unless a test asks for more; a later --concurrency wins.
       "--concurrency=1",
       // The machine's other work must not hold back the run starts the tests time.
@@ -459,6 +461,7 @@ for (const signal of ["SIGTERM", "SIGINT"] as const)
         // The competitors speak only the Responses API, which the Codex fake serves.
         "--model=gpt-6.1-sol",
         "--reps=1",
+        "--max-load=1000",
         "--concurrency=1",
         "--scenarios=invoice-table",
         "--max-spend-usd=5",
@@ -543,6 +546,7 @@ test("SIGTERM at four runs at a time stops every run in progress and starts no o
       // The competitors speak only the Responses API, which the Codex fake serves.
       "--model=gpt-6.1-sol",
       "--reps=1",
+      "--max-load=1000",
       "--scenarios=invoice-table,shadow-form,recipe,dialog",
       "--concurrency=4",
       "--max-spend-usd=5",
