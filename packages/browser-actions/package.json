@@ -13,8 +13,9 @@
     "test:file": "node --import tsx --test"
   },
   "dependencies": {
+    "@earendil-works/pi-agent-core": "1.6.0",
+    "@earendil-works/pi-ai": "1.6.0",
     "@quietlabs/browser-contract": "workspace:*",
-    "ai": "7.0.161",
     "zod": "catalog:"
   },
   "devDependencies": {

@@ -393,7 +393,9 @@ test("GLM-5.3-Flash runs both Quiet arms over Chat Completions on the fake backe
   const sent = join(forks, forked!, "sample-1", "model");
   const [sentName] = await readdir(sent);
   const resent = JSON.parse(await readFile(join(sent, sentName!), "utf8"));
-  expect(resent).toEqual({ ...request, stream: false });
+  // Asked whole, without the stream's options.
+  const { stream_options: _streamOptions, ...whole } = request;
+  expect(resent).toEqual({ ...whole, stream: false });
 }, 120_000);
 
 test("a Chat Completions model refuses the competitors before anything runs", async () => {

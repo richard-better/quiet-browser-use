@@ -19,7 +19,7 @@ import { z } from "zod";
 import { createBrowserAgent } from "@quietlabs/browser-actions/agent";
 import { startTestBrowserService } from "@quietlabs/browser/testing/service";
 import { approveOn, authorizedOrigin } from "./arms/quiet-agent";
-import { quietModel } from "./arms/quiet";
+import { quietAgentModel } from "./arms/agent-model";
 import { ChatReply, chatRequest, dialectOf, OPENCODE_GO_BASE_URL } from "./chat/protocol";
 import type { ChatRequest } from "./chat/protocol";
 import { startFakeCodex } from "./fake-codex/server";
@@ -50,18 +50,47 @@ export async function agentRequests(run: string) {
   return requests;
 }
 
-/** What one reply decided: its tool calls as `name args`, or its text when it called none. */
-export function decisionOf(text: string) {
+/**
+ * What one reply decided: its tool calls as `name args`, or its text when it called none. A
+ * streamed reply (the agent's own, recorded as `.sse`) is read from its chunks, a whole one (a
+ * fork's) from its message.
+ */
+export function decisionOf(text: string, streamed = false) {
   const reply = new ChatReply();
-  reply.whole(text);
+  if (streamed) {
+    reply.push(new TextEncoder().encode(text));
+    reply.end();
+  } else reply.whole(text);
   const calls = reply.toolCalls();
   if (calls.length) return calls;
-  const content = z
-    .object({
-      choices: z.array(z.object({ message: z.object({ content: z.string().nullish() }) })),
-    })
-    .safeParse(JSON.parse(text)).data?.choices[0]?.message.content;
+  const content = streamed
+    ? text
+        .split("\n")
+        .flatMap((line) => {
+          if (!line.startsWith("data: {")) return [];
+          const delta = z
+            .object({
+              choices: z.array(z.object({ delta: z.object({ content: z.string().nullish() }) })),
+            })
+            .safeParse(JSON.parse(line.slice(6))).data?.choices[0]?.delta.content;
+          return delta ? [delta] : [];
+        })
+        .join("")
+    : z
+        .object({
+          choices: z.array(z.object({ message: z.object({ content: z.string().nullish() }) })),
+        })
+        .safeParse(JSON.parse(text)).data?.choices[0]?.message.content;
   return [`(text) ${content ?? ""}`.trim()];
+}
+
+/** The decision a run's recorded reply to request `number` made, streamed or whole. */
+async function recordedDecision(run: string, number: number) {
+  const base = join(run, "model", `${number}-response`);
+  const streamed = await readFile(`${base}.sse`, "utf8").catch(() => undefined);
+  return streamed === undefined
+    ? decisionOf(await readFile(`${base}.json`, "utf8"))
+    : decisionOf(streamed, true);
 }
 
 /**
@@ -86,7 +115,7 @@ export async function currentPrompt(options: { task: string; model: string; maxS
   });
   try {
     const origin = authorizedOrigin(options.task);
-    const model = quietModel({
+    const model = quietAgentModel({
       apiUrl: "http://capture.invalid/v1",
       token: "capture",
       model: options.model,
@@ -165,9 +194,7 @@ async function main() {
     .max(requests.length)
     .parse(values.step ?? requests.length);
   const forked = requests[step - 1]!;
-  const recorded = decisionOf(
-    await readFile(join(run, "model", `${forked.number}-response.json`), "utf8"),
-  );
+  const recorded = await recordedDecision(run, forked.number);
   const body =
     promptSource === "current"
       ? withPrompt(
@@ -179,7 +206,11 @@ async function main() {
           }),
         )
       : forked.body;
-  const text = JSON.stringify({ ...body, stream: false });
+  // Asked whole, which a stream's options do not apply to.
+  const { stream_options: _streamOptions, ...whole } = body as ChatRequest & {
+    stream_options?: unknown;
+  };
+  const text = JSON.stringify({ ...whole, stream: false });
   let spendSummary = () => "No model calls were made.";
 
   const paidRun = startPaidRun({

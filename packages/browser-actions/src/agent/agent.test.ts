@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MockLanguageModelV4 } from "ai/test";
+import type { StreamFn } from "@earendil-works/pi-agent-core";
+import {
+  createAssistantMessageEventStream,
+  getCurrentTools,
+  type AssistantMessage,
+  type JsonObject,
+} from "@earendil-works/pi-ai";
 import type {
   BrowserCapability,
   BrowserObservation,
@@ -8,7 +14,7 @@ import type {
   BrowserToolName,
 } from "@quietlabs/browser-contract";
 import type { PageChecks } from "../page-checks";
-import { createBrowserAgent, type BrowserAgentOptions } from "./agent";
+import { createBrowserAgent, type BrowserAgentModel, type BrowserAgentOptions } from "./agent";
 
 /**
  * A shop of two pages behind a fake capability: the start page, with a detail link, a reference
@@ -135,7 +141,6 @@ type View = {
   results: string[];
   prompt: string;
   requests: number;
-  toolChoice: unknown;
   tools: string[];
 };
 
@@ -143,47 +148,64 @@ type View = {
 function scripted(turns: ((view: View) => Turn)[]) {
   const prompts: string[] = [];
   let ids = 0;
-  const model = new MockLanguageModelV4({
-    doGenerate: async (options) => {
-      const prompt = JSON.stringify(options.prompt);
-      prompts.push(prompt);
-      const results = options.prompt.flatMap((message) =>
-        message.role === "tool"
-          ? message.content.flatMap((part) =>
-              part.type === "tool-result" ? [JSON.stringify(part.output)] : [],
-            )
-          : [],
-      );
-      const turn = turns[prompts.length - 1]?.({
-        results,
-        prompt,
-        requests: prompts.length,
-        toolChoice: options.toolChoice,
-        tools: options.tools?.map((tool) => tool.name) ?? [],
-      }) ?? {
-        text: "Out of script.",
-      };
-      return {
-        content: [
-          ...(turn.text ? [{ type: "text" as const, text: turn.text }] : []),
-          ...(turn.calls ?? []).map((call) => ({
-            type: "tool-call" as const,
-            toolCallId: `call-${++ids}`,
-            toolName: call.name,
-            input: JSON.stringify(call.input),
-          })),
-        ],
-        finishReason: turn.calls?.length
-          ? { unified: "tool-calls" as const, raw: "tool_calls" }
-          : { unified: "stop" as const, raw: "stop" },
-        warnings: [],
-        usage: {
-          inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
-          outputTokens: { total: 1, text: 1, reasoning: 0 },
-        },
-      };
+  const streamFn: StreamFn = (model, context) => {
+    const prompt = JSON.stringify(context.messages);
+    prompts.push(prompt);
+    const results = context.messages.flatMap((message) =>
+      message.role === "toolResult" ? [JSON.stringify(message.content)] : [],
+    );
+    const turn = turns[prompts.length - 1]?.({
+      results,
+      prompt,
+      requests: prompts.length,
+      tools: getCurrentTools(context.messages).map((tool) => tool.name),
+    }) ?? { text: "Out of script." };
+    const stream = createAssistantMessageEventStream();
+    const message: AssistantMessage = {
+      role: "assistant",
+      content: [
+        ...(turn.text ? [{ type: "text" as const, text: turn.text }] : []),
+        ...(turn.calls ?? []).map((call) => ({
+          type: "toolCall" as const,
+          id: `call-${++ids}`,
+          name: call.name,
+          arguments: call.input as JsonObject,
+        })),
+      ],
+      api: model.api,
+      provider: model.provider,
+      model: model.id,
+      usage: {
+        input: 10,
+        output: 1,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 11,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      stopReason: turn.calls?.length ? "toolUse" : "stop",
+      timestamp: Date.now(),
+    };
+    queueMicrotask(() =>
+      stream.push({ type: "done", reason: message.stopReason as "stop" | "toolUse", message }),
+    );
+    return stream;
+  };
+  const model: BrowserAgentModel = {
+    model: {
+      id: "scripted",
+      name: "Scripted",
+      api: "openai-completions",
+      provider: "test",
+      baseUrl: "http://model.invalid",
+      input: ["text", "image"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      reasoning: false,
+      contextWindow: 200_000,
+      maxTokens: 8_000,
     },
-  });
+    streamFn,
+  };
   return { model, prompts };
 }
 
@@ -223,7 +245,7 @@ const report = (answer: string, refs: string[] = [], status = "done") =>
 
 function agent(
   options: Omit<Partial<BrowserAgentOptions>, "model" | "browser"> & {
-    model: MockLanguageModelV4;
+    model: BrowserAgentModel;
     browser: BrowserCapability;
   },
 ) {
@@ -461,7 +483,7 @@ test("a screenshot reaches the model as an image, and a point of it is clicked b
     access: "owner",
     approveStep: async () => {},
   }).run().result;
-  assert.match(prompts[2]!, /"mediaType":"image\/jpeg"/u);
+  assert.match(prompts[2]!, /"type":"image","mimeType":"image\/jpeg"/u);
   assert.deepEqual(site.acts().at(-1)?.input, {
     tab: "k1",
     action: { type: "visual_click", screenshot: "shot-1", x: 120, y: 40 },
@@ -558,12 +580,18 @@ test("a click at a point, and a scroll that asks, return the next screenshot wit
     approveStep: async () => {},
   }).run().result;
   // The click's result and the asking scroll's carry an image; the plain scroll's does not.
-  assert.match(prompts[3]!, /"mediaType":"image\/jpeg"/u);
+  assert.match(prompts[3]!, /"type":"image","mimeType":"image\/jpeg"/u);
   const shots = site.calls.filter(
     (entry) => entry.name === "browser_observe" && entry.input.screenshot,
   );
   assert.equal(shots.length, 3);
-  assert.match(prompts[5]!, /"toolName":"page_scroll","output":\{"type":"text"/u);
+  const plain = (JSON.parse(prompts[5]!) as { role: string; content: { type: string }[] }[])
+    .filter((message) => message.role === "toolResult")
+    .at(-1)!;
+  assert.deepEqual(
+    plain.content.map((part) => part.type),
+    ["text"],
+  );
   assert.deepEqual(
     site.acts().map((entry) => (entry.input.action as { type: string }).type),
     ["visual_click", "scroll", "scroll"],
@@ -695,20 +723,26 @@ for (const remaining of [1, 2, 3, 4]) {
   });
 }
 
-test("the last quarter counts turns and the final turn forces a report", async () => {
+test("the last quarter counts turns and the final turn may only report", async () => {
   const site = shop();
   const { model } = scripted([
     () => ({ calls: [open] }),
     () => ({ calls: [call("page_read")] }),
     () => ({ calls: [call("page_read")] }),
-    ({ results, prompt, toolChoice }) => {
+    ({ results, prompt }) => {
       assert.match(results.at(-1)!, /Turn 3 of 4/u);
       assert.match(prompt, /final turn.*what you found so far/u);
-      assert.deepEqual(toolChoice, { type: "tool", toolName: "report" });
-      return { calls: [report("Partial findings", [], "blocked")] };
+      return { calls: [call("page_read"), report("Partial findings", [], "blocked")] };
     },
   ]);
-  const result = await agent({ model, browser: site.capability, maxSteps: 4 }).run().result;
+  const subject = agent({ model, browser: site.capability, maxSteps: 4 });
+  const result = await subject.run().result;
+  // The final turn's read was refused; its report ran.
+  const refused = subject
+    .history()
+    .filter((message) => message.role === "toolResult" && message.toolName === "page_read")
+    .at(-1);
+  assert.match(JSON.stringify(refused), /Not run: This is your final turn/u);
   assert.equal(result.steps, 4);
   assert.equal(result.findings, "Partial findings");
   assert.equal(result.failure, undefined, result.error);
@@ -803,7 +837,7 @@ test("historical selections follow the status and are sent only on change or URL
     () => ({ calls: [call("page_type", { ref: "k1:e2", text: "Chosen" })] }),
     () => ({ calls: [call("page_click", { ref: "k1:e1" })] }),
     ({ results }) => {
-      assert.match(JSON.parse(results.at(-1)!).value, /Done\.\n\nHistorical form selections/u);
+      assert.match(JSON.parse(results.at(-1)!)[0].text, /Done\.\n\nHistorical form selections/u);
       assert.match(results.at(-1)!, /Chosen/u);
       return { calls: [call("page_read")] };
     },
@@ -812,7 +846,7 @@ test("historical selections follow the status and are sent only on change or URL
       return { calls: [call("page_navigate", { url: "https://shop.test/other" })] };
     },
     ({ results }) => {
-      assert.match(JSON.parse(results.at(-1)!).value, /Done\.\n\nHistorical form selections/u);
+      assert.match(JSON.parse(results.at(-1)!)[0].text, /Done\.\n\nHistorical form selections/u);
       return { calls: [report("Partial", [], "blocked")] };
     },
   ]);
@@ -1008,7 +1042,7 @@ test("a repeated failure without a covering element does not suggest clicking on
 });
 
 for (const tool of ["page_click", "page_select"]) {
-  test(`two consecutive refusals hide ${tool} for one turn`, async () => {
+  test(`two consecutive refusals hold ${tool} back for one turn`, async () => {
     const site = shop();
     const browser: BrowserCapability = {
       execute: (name, input, signal) =>
@@ -1019,27 +1053,26 @@ for (const tool of ["page_click", "page_select"]) {
     const input = tool === "page_click" ? { ref: "k1:e1" } : { ref: "k1:e1", values: ["Itemized"] };
     const { model } = scripted([
       () => ({ calls: [open] }),
-      ({ tools }) => {
+      () => ({ calls: [call(tool, input)] }),
+      ({ prompt }) => {
+        assert.doesNotMatch(prompt, /is not available this turn/u);
+        return { calls: [call(tool, input)] };
+      },
+      ({ prompt, tools }) => {
+        assert.match(prompt, new RegExp(`${tool} is not available this turn`, "u"));
+        // The tool stays declared, so the provider's prompt cache holds; a call of it is refused.
         assert.ok(tools.includes(tool));
         return { calls: [call(tool, input)] };
       },
-      ({ tools }) => {
-        assert.ok(tools.includes(tool));
-        return { calls: [call(tool, input)] };
-      },
-      ({ tools }) => {
-        assert.ok(!tools.includes(tool), `${tool} must cool down after two refusals`);
-        assert.ok(tools.includes("page_read"));
-        assert.ok(tools.includes("report"));
-        return { calls: [call("page_read")] };
-      },
-      ({ tools }) => {
-        assert.ok(tools.includes(tool), `${tool} must return after one turn`);
+      ({ prompt, results }) => {
+        assert.match(results.at(-1)!, /Not run: .*refused twice in a row/u);
+        assert.doesNotMatch(prompt, /is not available this turn/u);
         return { calls: [report("Blocked", [], "blocked")] };
       },
     ]);
     const result = await agent({ model, browser }).run().result;
     assert.equal(result.failure, undefined, result.error);
+    assert.equal(site.calls.filter((entry) => entry.name === "browser_act").length, 0);
     assert.equal(result.steps, 5);
   });
 }

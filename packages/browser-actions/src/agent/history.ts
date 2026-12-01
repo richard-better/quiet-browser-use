@@ -12,7 +12,8 @@
  * stale pages in every request and rewrote the request from its first page at every cut. The
  * benchmark's tool loop cut each as soon as it was superseded (round 5), and this does the same.
  */
-import type { ModelMessage, ToolResultPart } from "ai";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { EFFECT_LINES, SNAPSHOT_MARKER, SUPERSEDED } from "../page";
 
 /** A superseded snapshot of at most this many characters stays: it costs little. */
@@ -21,18 +22,11 @@ export const KEPT_SNAPSHOT = 4_000;
 /** Enough to compare the page before and after a visual action. */
 export const SCREENSHOTS_IN_CONTEXT = 2;
 
-type Part = { type: string; text?: string; mediaType?: string };
+/** A text in the history: the message it is in, and its part (-1 for a plain string content). */
+type Located = { message: number; part: number; text: string };
 
-/** The text a tool result or user part carries, and how to put an edited one back. */
-type Located = {
-  message: number;
-  part: number;
-  item?: number;
-  text: string;
-};
-
-/** Every text in the history that carries a page snapshot, oldest first. */
-function snapshotsIn(messages: readonly ModelMessage[]): Located[] {
+/** Every text in the history that carries a page snapshot or a page_find result, oldest first. */
+function snapshotsIn(messages: readonly AgentMessage[]): Located[] {
   const found: Located[] = [];
   messages.forEach((message, index) => {
     if (message.role === "user") {
@@ -47,20 +41,13 @@ function snapshotsIn(messages: readonly ModelMessage[]): Located[] {
       });
       return;
     }
-    if (message.role !== "tool") return;
+    if (message.role !== "toolResult") return;
     message.content.forEach((part, at) => {
-      if (part.type !== "tool-result") return;
-      const { output } = part;
       if (
-        output.type === "text" &&
-        (output.value.includes(SNAPSHOT_MARKER) || part.toolName === "page_find")
+        part.type === "text" &&
+        (part.text.includes(SNAPSHOT_MARKER) || message.toolName === "page_find")
       )
-        found.push({ message: index, part: at, text: output.value });
-      if (output.type === "content")
-        output.value.forEach((item, position) => {
-          if (item.type === "text" && item.text.includes(SNAPSHOT_MARKER))
-            found.push({ message: index, part: at, item: position, text: item.text });
-        });
+        found.push({ message: index, part: at, text: part.text });
     });
   });
   return found;
@@ -74,40 +61,19 @@ function stub(text: string) {
     : `${text.slice(0, at)}${SNAPSHOT_MARKER}${SUPERSEDED}`;
 }
 
-function replaceText(messages: ModelMessage[], located: Located, text: string) {
+function replaceText(messages: AgentMessage[], located: Located, text: string) {
   const message = messages[located.message]!;
-  if (message.role === "user") {
+  const parts = (content: (TextContent | ImageContent)[]) =>
+    content.map((part, at) =>
+      at === located.part && part.type === "text" ? { ...part, text } : part,
+    );
+  if (message.role === "user")
     messages[located.message] =
-      located.part < 0
+      located.part < 0 || typeof message.content === "string"
         ? { ...message, content: text }
-        : {
-            ...message,
-            content: (message.content as Exclude<typeof message.content, string>).map((part, at) =>
-              at === located.part && part.type === "text" ? { ...part, text } : part,
-            ),
-          };
-    return;
-  }
-  if (message.role !== "tool") return;
-  messages[located.message] = {
-    ...message,
-    content: message.content.map((part, at) => {
-      if (at !== located.part || part.type !== "tool-result") return part;
-      const { output } = part;
-      if (output.type === "text") return { ...part, output: { ...output, value: text } };
-      if (output.type === "content")
-        return {
-          ...part,
-          output: {
-            ...output,
-            value: output.value.map((item, position) =>
-              position === located.item && item.type === "text" ? { ...item, text } : item,
-            ),
-          },
-        } satisfies ToolResultPart;
-      return part;
-    }),
-  };
+        : { ...message, content: parts(message.content) };
+  else if (message.role === "toolResult")
+    messages[located.message] = { ...message, content: parts(message.content) };
 }
 
 /**
@@ -143,7 +109,7 @@ function supersedes(later: ReturnType<typeof shownPart>, earlier: ReturnType<typ
 }
 
 /** `messages` with every superseded snapshot over `KEPT_SNAPSHOT` characters left out. */
-export function collapseSupersededSnapshots(messages: ModelMessage[]): ModelMessage[] {
+export function collapseSupersededSnapshots(messages: AgentMessage[]): AgentMessage[] {
   const snapshots = snapshotsIn(messages);
   let current: ReturnType<typeof shownPart> | undefined;
   const parts = snapshots.map((snapshot) => {
@@ -172,43 +138,31 @@ export function collapseSupersededSnapshots(messages: ModelMessage[]): ModelMess
   return result;
 }
 
-const isImage = (part: Part) =>
-  part.type === "file" && part.mediaType?.startsWith("image/") === true;
+const LEFT_OUT: TextContent = {
+  type: "text",
+  text: "[Screenshot left out to keep the request small. Take a new screenshot to see the page.]",
+};
 
-/** `messages` with every screenshot but the newest `keep` replaced by a line saying it was left out. */
-export function keepNewestScreenshots(messages: ModelMessage[], keep = SCREENSHOTS_IN_CONTEXT) {
+/** `messages` with every tool result's screenshot but the newest `keep` replaced by a line saying so. */
+export function keepNewestScreenshots(messages: AgentMessage[], keep = SCREENSHOTS_IN_CONTEXT) {
   let kept = 0;
   return messages
     .toReversed()
-    .map((message): ModelMessage => {
-      if (message.role !== "tool") return message;
+    .map((message): AgentMessage => {
+      if (message.role !== "toolResult" || !message.content.some((part) => part.type === "image"))
+        return message;
       return {
         ...message,
-        content: message.content.map((part) => {
-          if (part.type !== "tool-result" || part.output.type !== "content") return part;
-          const { value } = part.output;
-          if (!value.some(isImage)) return part;
-          return {
-            ...part,
-            output: {
-              ...part.output,
-              value: value.map((item) => {
-                if (!isImage(item)) return item;
-                if (kept++ < keep) return item;
-                return {
-                  type: "text" as const,
-                  text: "[Screenshot left out to keep the request small. Take a new screenshot to see the page.]",
-                };
-              }),
-            },
-          };
-        }),
+        content: message.content
+          .toReversed()
+          .map((part) => (part.type !== "image" || kept++ < keep ? part : LEFT_OUT))
+          .toReversed(),
       };
     })
     .toReversed();
 }
 
 /** What a request carries of `messages`. */
-export function requestHistory(messages: ModelMessage[]) {
+export function requestHistory(messages: AgentMessage[]) {
   return collapseSupersededSnapshots(keepNewestScreenshots(messages));
 }

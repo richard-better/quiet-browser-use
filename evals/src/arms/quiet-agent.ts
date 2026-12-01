@@ -18,7 +18,7 @@ import { startTestBrowserService } from "@quietlabs/browser/testing/service";
 import actionsPackage from "../../../packages/browser-actions/package.json" with { type: "json" };
 import patchrightPackage from "patchright/package.json" with { type: "json" };
 import type { Arm, ArmResult } from "./arm";
-import { quietModel } from "./quiet";
+import { quietAgentModel } from "./agent-model";
 
 /** The owner's authorization a Track-A task carries; nothing else in a task authorizes a step. */
 export const FIXTURE_AUTHORIZATION = "Local fixture form submissions are authorized.";
@@ -87,8 +87,12 @@ export const quietAgentArm: Arm = {
       };
       const origin = authorizedOrigin(run.task);
       const agent = createBrowserAgent({
-        model: quietModel({ ...endpoint, reasoningEffort: run.reasoningEffort, promptCacheKey }),
-        checkModel: quietModel({
+        model: quietAgentModel({
+          ...endpoint,
+          reasoningEffort: run.reasoningEffort,
+          promptCacheKey,
+        }),
+        checkModel: quietAgentModel({
           ...endpoint,
           reasoningEffort: CHECK_EFFORT,
           promptCacheKey: `${promptCacheKey}:checks`,

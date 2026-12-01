@@ -1,0 +1,264 @@
+/**
+ * The browser agent's part of a pi agent: its tools, its instructions, and the hooks that keep a
+ * pi loop to the agent's rules. `createBrowserAgent` runs it alone; a host such as Quiet mounts it
+ * in its own pi agent beside its other tools and instructions, and calls the hooks from the same
+ * pi hooks, so the browser part behaves the same in both.
+ *
+ * The rules: a turn's page calls run in order and stop at the first that leaves the page; history
+ * drops superseded snapshots and old screenshots from each request; the run ends once a report
+ * passes the finish check or its turns are used; the last turn may only report; a tool refused
+ * twice in a row for the same input is not run in the next turn; and a model that stops without
+ * reporting is reminded once. The tools stay declared throughout: pi announces a change of tools
+ * in the transcript, which would also break the provider's prompt cache, so what a turn may not
+ * run is said in that request alone and refused in `beforeToolCall`.
+ */
+import type {
+  AgentMessage,
+  AgentTool,
+  AgentTurnContext,
+  AgentTurnDecision,
+  BeforeToolCallContext,
+  BeforeToolCallResult,
+} from "@earendil-works/pi-agent-core";
+import type { BrowserCapability } from "@quietlabs/browser-contract";
+import type { PageChecks } from "../page-checks";
+import { requestHistory } from "./history";
+import {
+  PageSession,
+  type Approved,
+  type BrowserAgentAccess,
+  type BrowserAgentTracer,
+  type KeptStep,
+  type PageOpen,
+  type Report,
+} from "./page-session";
+import { REPORT_TOOL, systemPrompt } from "./prompt";
+import { agentTools, TurnGuard, type BrowserAgentEvent, type PageToolDetails } from "./tools";
+
+/** The research role's turns: what Quiet gives a browsing helper. */
+export const DEFAULT_MAX_STEPS = 40;
+
+export type BrowserToolkitOptions = {
+  browser: BrowserCapability;
+  task: string;
+  /**
+   * `public` holds nothing of the owner's: a step the site would keep is refused. `owner` acts for
+   * the owner: such a step runs only when `approveStep` approves it.
+   */
+  access: BrowserAgentAccess;
+  /** A tab to carry on in, or a page to open first; without it the agent opens one itself. */
+  start?: { tab: string } | { url: string };
+  /** The task as delegated and the owner's own request, which the finish check holds it to. */
+  assigned?: string;
+  ownerRequest?: string;
+  /** Model turns a run may take. */
+  maxSteps?: number;
+  /** Answers the step and finish checks. */
+  checks: PageChecks;
+  /** Owner access only, and required there: approves a kept step, or throws to refuse it. */
+  approveStep?(step: KeptStep, signal: AbortSignal): Promise<Approved>;
+  /** The owner's rules before a page opens by URL; throws when one stops it. */
+  checkOpen?(open: PageOpen, signal: AbortSignal): Promise<Approved>;
+  tracer?: BrowserAgentTracer;
+  /** A caller's own instructions, such as a role's, after the agent's. */
+  instructions?: string;
+  onEvent?(event: BrowserAgentEvent): void;
+};
+
+export type BrowserToolkit = {
+  /** The page tools and `report`. */
+  tools: AgentTool<object, PageToolDetails>[];
+  /** The agent's instructions, the caller's own after them. */
+  systemPrompt: string;
+  maxSteps: number;
+  /** The first message of a new conversation: the task, and the page it starts on if any. */
+  opening(signal: AbortSignal): Promise<string>;
+  /** A page read outside the browser, such as by a web_extract tool, which evidence may quote. */
+  extracted(url: string, content: string): void;
+  /** The tab and page the agent is in. */
+  binding(): Promise<{ tab: string; url?: string } | undefined>;
+  /** Begins a run: its turns are counted from 0 and it has delivered nothing yet. */
+  startRun(): void;
+  /** For pi's `transformContext`: the request's history, and the final turn's notice. */
+  transformContext(messages: AgentMessage[]): Promise<AgentMessage[]>;
+  /** For pi's `beforeToolCall`: refuses what the final turn or a cooling tool may not run. */
+  beforeToolCall(context: BeforeToolCallContext): Promise<BeforeToolCallResult | undefined>;
+  /** For pi's `finishTurn`: counts the turn, and ends the run on a delivered report or the limit. */
+  finishTurn(turn: AgentTurnContext): AgentTurnDecision | undefined;
+  /**
+   * After `finishTurn`, the reminder to send as a follow-up when the model stopped without
+   * reporting while turns remain; once a run.
+   */
+  reminder(turn: AgentTurnContext): string | undefined;
+  /** The run so far. */
+  readonly steps: number;
+  readonly delivered: Report | undefined;
+  readonly attempted: Report | undefined;
+  /** The model's latest text outside tool calls. */
+  readonly lastText: string;
+};
+
+/** Said once when a run's model stops without reporting while turns remain. */
+const REPORT_REMINDER = `You stopped without calling ${REPORT_TOOL}, and a plain answer is never seen. If the task is finished, call ${REPORT_TOOL} now with your answer and the refs that support it; otherwise carry on and report when you are done or cannot go on.`;
+
+const FINAL_TURN = `This is your final turn. Call ${REPORT_TOOL} now with what you found so far, including partial findings and anything that stopped you.`;
+
+const textOf = (message: AgentTurnContext["message"]) =>
+  message.content
+    .flatMap((part) => (part.type === "text" ? [part.text] : []))
+    .join("")
+    .trim();
+
+export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
+  if (options.access === "owner" && !options.approveStep)
+    throw new Error("An agent with owner access needs approveStep to approve kept steps.");
+  if (options.access === "public" && options.approveStep)
+    throw new Error("A public agent takes no kept steps, so it has nothing to approve.");
+  const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
+  const page = new PageSession(
+    options.browser,
+    {
+      task: options.task,
+      access: options.access,
+      ...(options.assigned === undefined ? {} : { assigned: options.assigned }),
+      ...(options.ownerRequest === undefined ? {} : { ownerRequest: options.ownerRequest }),
+      ...(options.start ? { start: options.start } : {}),
+    },
+    {
+      checks: () => options.checks,
+      ...(options.tracer ? { tracer: options.tracer } : {}),
+      ...(options.approveStep ? { approveStep: options.approveStep } : {}),
+      ...(options.checkOpen ? { checkOpen: options.checkOpen } : {}),
+    },
+  );
+  const guard = new TurnGuard();
+  let steps = 0;
+  let delivered: Report | undefined;
+  let attempted: Report | undefined;
+  let lastText = "";
+  let reminded = false;
+  /** The last refused call and how many times in a row it was refused. */
+  let refused: { key: string; tool: string; count: number } | undefined;
+  /** A tool refused twice for the same input: not run in the next turn. */
+  let coolingNext: string | undefined;
+  let cooling: string | undefined;
+  const finalTurn = () => steps >= maxSteps - 1;
+
+  const tools = agentTools({
+    page,
+    guard,
+    finalTurn: () => maxSteps - steps <= 3,
+    turnNotice: () =>
+      steps + 1 >= Math.ceil(maxSteps * 0.75) ? `Turn ${steps + 1} of ${maxSteps}` : undefined,
+    deliver: (report) => {
+      delivered = report;
+    },
+    attempted: (report) => {
+      attempted = report;
+    },
+    ...(options.onEvent ? { onEvent: options.onEvent } : {}),
+  });
+
+  return {
+    tools,
+    systemPrompt: systemPrompt({
+      access: options.access,
+      maxSteps,
+      ...(options.instructions ? { instructions: options.instructions } : {}),
+    }),
+    maxSteps,
+    async opening(signal) {
+      const opening = await page.opening(signal);
+      return opening ? `${options.task}\n\n${opening}` : options.task;
+    },
+    extracted: (url, content) => page.extracted(url, content),
+    binding: () => page.binding(),
+    startRun() {
+      steps = 0;
+      delivered = undefined;
+      attempted = undefined;
+      lastText = "";
+      reminded = false;
+      refused = undefined;
+      coolingNext = undefined;
+    },
+    async transformContext(messages) {
+      // A request begins a turn: its calls are chosen against the page the last turn left.
+      guard.begin();
+      cooling = coolingNext;
+      coolingNext = undefined;
+      // Said for this request only, so the history and the declared tools stay as they were.
+      const notice = finalTurn()
+        ? FINAL_TURN
+        : cooling
+          ? `${cooling} is not available this turn: it was refused twice in a row for the same input. Try another way.`
+          : undefined;
+      const history = requestHistory(messages);
+      return notice
+        ? [...history, { role: "user", content: notice, timestamp: Date.now() }]
+        : history;
+    },
+    async beforeToolCall({ toolCall }) {
+      if (toolCall.name === REPORT_TOOL) return undefined;
+      if (finalTurn()) return { block: true, reason: `Not run: ${FINAL_TURN}` };
+      if (toolCall.name === cooling)
+        return {
+          block: true,
+          reason: `Not run: ${toolCall.name} was refused twice in a row for the same input. Try another way.`,
+        };
+      return undefined;
+    },
+    finishTurn(turn) {
+      if (turn.message.stopReason === "error" || turn.message.stopReason === "aborted")
+        return undefined;
+      const calls = new Map(
+        turn.message.content.flatMap((part) =>
+          part.type === "toolCall" ? [[part.id, part.arguments] as const] : [],
+        ),
+      );
+      for (const result of turn.toolResults) {
+        const details = result.details as Partial<PageToolDetails> | undefined;
+        if (details?.ok === false) {
+          const key = JSON.stringify([result.toolName, calls.get(result.toolCallId)]);
+          refused = {
+            key,
+            tool: result.toolName,
+            count: refused?.key === key ? refused.count + 1 : 1,
+          };
+        } else refused = undefined;
+      }
+      if (refused && refused.count >= 2) {
+        coolingNext = refused.tool;
+        refused = undefined;
+      }
+      const text = textOf(turn.message);
+      if (text) lastText = text;
+      steps++;
+      return delivered || steps >= maxSteps ? { action: "end" } : undefined;
+    },
+    reminder(turn) {
+      if (
+        delivered ||
+        reminded ||
+        steps >= maxSteps ||
+        turn.message.stopReason !== "stop" ||
+        turn.toolResults.length
+      )
+        return undefined;
+      reminded = true;
+      return REPORT_REMINDER;
+    },
+    get steps() {
+      return steps;
+    },
+    get delivered() {
+      return delivered;
+    },
+    get attempted() {
+      return attempted;
+    },
+    get lastText() {
+      return lastText;
+    },
+  };
+}
