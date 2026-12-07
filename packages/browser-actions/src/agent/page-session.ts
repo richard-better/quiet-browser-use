@@ -165,12 +165,14 @@ export class PageSession {
   /** Every page this agent read, newest last, to check quoted evidence against. */
   private readonly read: { url: string; text: string; raw: string; shown?: string }[] = [];
   /**
-   * Every control the browser has shown this agent since the page's address last changed, in
-   * snapshots and searches, by ref: an action's result may show only what changed, and a search
-   * reaches beyond the part a snapshot shows. Text read any other way, such as an extracted copy,
-   * is the site's and could name a control anything, so it never enters.
+   * Every control the browser has shown this agent in the page's current document, in snapshots
+   * and searches, by ref: an action's result may show only what changed, and a search reaches
+   * beyond the part a snapshot shows. A ref's prefix names its document, so a ref of an earlier
+   * document never matches one of this. Text read any other way, such as an extracted copy, is the
+   * site's and could name a control anything, so it never enters.
    */
   private known = new Map<string, AriaElement>();
+  private knownDocument: string | undefined;
   /** What it did, one line a step, for the finish check. */
   private readonly steps: string[] = [];
   private finishChecks = 0;
@@ -318,7 +320,6 @@ export class PageSession {
       if (fields.length)
         this.selections = `Historical form selections from ${this.latest.url} (evidence refs only, not current action targets):\n${fields.join("\n")}`;
     }
-    if (page.url !== this.latest?.url) this.known.clear();
     this.remember(page.text);
     this.latest = page;
     this.current = page;
@@ -326,7 +327,14 @@ export class PageSession {
   }
 
   private remember(text: string) {
-    for (const element of ariaElements(text)) this.known.set(element.ref, element);
+    for (const element of ariaElements(text)) {
+      const document = element.ref.slice(0, Math.max(0, element.ref.indexOf(":")));
+      if (document !== this.knownDocument) {
+        this.known.clear();
+        this.knownDocument = document;
+      }
+      this.known.set(element.ref, element);
+    }
   }
 
   /** A page read outside the browser, such as with a web_extract tool, which evidence may quote. */
@@ -514,7 +522,7 @@ export class PageSession {
       for (const block of found.text.split("\n---\n"))
         if (/^\s*- /.test(block)) {
           this.read.push({ url: found.url, text: squeeze(block), raw: block });
-          if (found.url === this.latest?.url) this.remember(block);
+          this.remember(block);
         }
     const ref = ariaElements(found.text)[0]?.ref;
     if (ref) await session.reveal(ref).catch(() => {});
