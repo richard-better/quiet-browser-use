@@ -2,6 +2,10 @@ import type { BrowserAction } from "@quietlabs/browser-contract";
 import type { ElementHandle, Page } from "patchright";
 import { ActionRefused } from "./form-actions";
 
+/** How long a page must be still, its text and its network, before a wait for text ends early. */
+const STILL_MILLISECONDS = 5_000;
+const STILL_CHECK_MILLISECONDS = 500;
+
 export async function waitForCondition(
   page: Page,
   action: Extract<BrowserAction, { type: "wait" }>,
@@ -9,6 +13,8 @@ export async function waitForCondition(
   timeout: number,
   guard: () => void,
   settled: (timeout: number) => Promise<boolean>,
+  /** How long the page's network has been quiet, in milliseconds; 0 while a request is pending. */
+  networkQuiet: () => number = () => 0,
 ) {
   if (
     [action.text !== undefined, action.url !== undefined, !!target, !!action.settle].filter(Boolean)
@@ -44,6 +50,20 @@ export async function waitForCondition(
     }
   }
   const deadline = performance.now() + limit;
+  // A wait for text to appear ends early once the page has stopped changing without showing it:
+  // models wait for headings they guess, and a still page will not show one.
+  let still = { length: -1, since: performance.now(), checked: 0 };
+  const stopped = async () => {
+    if (!action.text || action.gone) return false;
+    const now = performance.now();
+    if (now - still.checked < STILL_CHECK_MILLISECONDS) return false;
+    const length = await page.evaluate(() => document.body?.innerText.length ?? 0).catch(() => -1);
+    if (length !== still.length) still = { length, since: now, checked: now };
+    else still.checked = now;
+    return (
+      length >= 0 && now - still.since >= STILL_MILLISECONDS && networkQuiet() >= STILL_MILLISECONDS
+    );
+  };
   do {
     guard();
     if (action.settle) {
@@ -67,6 +87,10 @@ export async function waitForCondition(
               : await target.isChecked();
       if (ready) return;
     }
+    if (await stopped())
+      throw new ActionRefused(
+        `Text "${action.text}" did not appear, and the page has not changed for ${STILL_MILLISECONDS / 1000} s. Read the page: what it shows now is probably all it will show.`,
+      );
     await new Promise((resolve) =>
       setTimeout(resolve, Math.min(50, Math.max(0, deadline - performance.now()))),
     );
