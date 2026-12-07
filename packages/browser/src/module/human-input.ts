@@ -264,7 +264,7 @@ export async function typeText(
 async function overlayField(target: ElementHandle): Promise<ElementHandle | null> {
   const handle = await target.evaluateHandle((node) => {
     if (node instanceof HTMLInputElement && node.type === "password") return null;
-    let active = node.ownerDocument.activeElement;
+    let active = node.ownerDocument?.activeElement ?? null;
     while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
     if (!active || active === node || node.contains(active)) return null;
     const text =
