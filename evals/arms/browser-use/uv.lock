@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = "==3.12.*"
 
 [[package]]
@@ -69,7 +69,7 @@ wheels = [
 
 [[package]]
 name = "browser-use"
-version = "1.0.5"
+version = "1.0.9"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "browser-harness" },
@@ -83,9 +83,9 @@ dependencies = [
     { name = "python-dotenv" },
     { name = "uuid7" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/80/55/393f80b225de238560254a7bb2a25e01d5353dee6b7ac451035fde5a9fbb/browser_use-1.0.5.tar.gz", hash = "sha256:2378d410e17eaf4a97269e6f817d998c338dba7db78540cba1bc70400148c646", size = 255324, upload-time = "2026-11-15T03:39:14.99Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b5/3d/0c64916ba58247175c47390324e4692d42f9ed3b2bf39ca3c9bf96224a44/browser_use-1.0.9.tar.gz", hash = "sha256:5de98c00579d48b0d626502908de01e29a785bce176a570d33c13934483a0074", size = 285743, upload-time = "2026-11-26T23:16:51.685Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/24/aa/023e1a5e914f457b9e8c2aa0e1218e8a7d5b4ffd30c349766aad7f0ac187/browser_use-1.0.5-py3-none-any.whl", hash = "sha256:d2f584243a106b1eefe09566845072b0aa8f539b85c3d59172dd6b282cdd4f7a", size = 282434, upload-time = "2026-11-15T03:39:13.282Z" },
+    { url = "https://files.pythonhosted.org/packages/d7/72/224a3dba907073e34d53a3a864624916cf5b823c54324ec9c48a38a2c2db/browser_use-1.0.9-py3-none-any.whl", hash = "sha256:1f0ed29cb3640257e3aca98d3d317b939f948b42e1a21f79b1b631f6131c9c18", size = 307019, upload-time = "2026-11-26T23:16:49.804Z" },
 ]
 
 [[package]]
@@ -725,7 +725,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "browser-use", specifier = "==1.0.5" }]
+requires-dist = [{ name = "browser-use", specifier = "==1.0.9" }]
 
 [[package]]
 name = "referencing"
