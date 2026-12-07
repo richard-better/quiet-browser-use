@@ -946,7 +946,7 @@ test("reading a requested part reveals its first ref without reading another sna
   );
 });
 
-test("report evidence reveals refs outside the last part and continues after a reveal fails", async () => {
+test("report evidence reveals refs outside the last part, past failed reveals, and stops at the first that works", async () => {
   const site = shop();
   const reveals: string[] = [];
   const browser: BrowserCapability = {
@@ -955,13 +955,17 @@ test("report evidence reveals refs outside the last part and continues after a r
       if (given.action?.type === "reveal") {
         reveals.push(given.action.target);
         if (given.action.target === "k2:e1") return Promise.reject(new Error("Other tab"));
+        if (given.action.target === "k1:e99")
+          return Promise.resolve({ status: "failed", message: "No element k1:e99." });
       }
       return site.capability.execute(name, input, signal);
     },
   };
   const { model } = scripted([
     () => ({ calls: [open] }),
-    () => ({ calls: [report("Found it", ["[ref=k2:e1]", "[ref=k1:e99]", "[ref=k1:e1]"])] }),
+    () => ({
+      calls: [report("Found it", ["[ref=k2:e1]", "[ref=k1:e99]", "[ref=k1:e1]", "[ref=k1:e2]"])],
+    }),
   ]);
   await agent({ model, browser, checks: checks().checks }).run().result;
   assert.deepEqual(reveals, ["k2:e1", "k1:e99", "k1:e1"]);

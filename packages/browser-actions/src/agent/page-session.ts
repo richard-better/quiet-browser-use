@@ -642,9 +642,10 @@ export class PageSession {
     if (!page || !this.session) return;
     const session = await this.session.catch(() => undefined);
     if (!session) return;
+    // Each reveal is a browser round trip; the first line that scrolls into view is the one shown.
     for (const line of evidence) {
       const ref = refOfMark(line);
-      if (ref) await session.reveal(ref).catch(() => {});
+      if (ref && (await session.reveal(ref).catch(() => false))) break;
     }
     const latest = session?.latest();
     if (latest && latest !== page) this.saw(latest);
