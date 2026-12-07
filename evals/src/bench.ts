@@ -28,7 +28,7 @@ import { ARMS, DEFAULT_ARMS, type Arm, type ArmName, type ArmResult } from "./ar
 import { stopLeftovers } from "./arms/child";
 import { writeChromiumWrapper } from "./chromium";
 import { parseCodexOAuth, readOwnerCodexOAuth } from "./owner-codex";
-import { browserUseArm, browserUsePiArm } from "./arms/competitors";
+import { browserUseArm, browserUsePiArm, browserUseUltrafastArm } from "./arms/competitors";
 import { browseArm } from "./arms/browse";
 import { quietArm } from "./arms/quiet";
 import { baseAgentArm, commitOf } from "./arms/base";
@@ -246,6 +246,7 @@ const arms: Record<ArmName, Arm> = {
   "browse-execute": browseArm("execute"),
   "browse-plain": browseArm("plain"),
   "browser-use": browserUseArm,
+  "browser-use-ultrafast": browserUseUltrafastArm,
   "browser-use-pi": browserUsePiArm,
   "quiet-agent": quietAgentArm,
   "quiet-agent-base": baseAgentArm(ROOT, options.base),

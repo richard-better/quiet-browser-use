@@ -5,7 +5,8 @@ OpenAIResponsesModel with the stateless profile its own gateway serves gpt-6.1-s
 (store=false, encrypted reasoning), pointed at the benchmark proxy instead of a provider.
 The judge, an extra model request after the run, is off: the benchmark grades every arm itself.
 
-Usage: python -I run_agent.py <driver-config.json>; writes the config's resultPath.
+Usage: python -I run_agent.py --mode=<default|ultrafast> <driver-config.json>; writes the config's
+resultPath. ultrafast is the mode browser-use runs its own fast models in; off them it must be asked for.
 """
 
 import asyncio
@@ -20,7 +21,7 @@ from pydantic_ai.providers.openai import OpenAIProvider
 from browser_use import Agent, Browser
 
 
-async def main(config: dict) -> dict:
+async def main(config: dict, mode: str) -> dict:
 	profile = {**(openai_model_profile(config['model']) or {}), 'openai_responses_requires_store_false': True}
 	llm = OpenAIResponsesModel(
 		config['model'],
@@ -38,6 +39,7 @@ async def main(config: dict) -> dict:
 		reasoning=config['reasoningEffort'],
 		workspace=config['workspace'],
 		judge=False,
+		mode=mode,
 	)
 	history = await agent.run(max_steps=config['maxSteps'], timeout=config['timeoutMs'] / 1000)
 	final = history.final_result()
@@ -50,10 +52,11 @@ async def main(config: dict) -> dict:
 
 
 if __name__ == '__main__':
-	with open(sys.argv[1]) as file:
+	mode = next(arg.removeprefix('--mode=') for arg in sys.argv[1:-1] if arg.startswith('--mode='))
+	with open(sys.argv[-1]) as file:
 		config = json.load(file)
 	try:
-		result = asyncio.run(main(config))
+		result = asyncio.run(main(config, mode))
 	except Exception:
 		result = {'final': '', 'status': 'crashed', 'error': traceback.format_exc()}
 	with open(config['resultPath'], 'w') as file:

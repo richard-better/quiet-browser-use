@@ -4,6 +4,7 @@ export const ARMS = [
   "browse-execute",
   "browse-plain",
   "browser-use",
+  "browser-use-ultrafast",
   "browser-use-pi",
   "quiet-agent",
   "quiet-agent-base",
