@@ -377,6 +377,31 @@ test("a control found by search is known to the check, so a plain click there sk
   assert.equal(site.acts().length, 1);
 });
 
+test("a control shown in an earlier snapshot of the page is known to the check after a result shows only changes", async () => {
+  const site = shop();
+  const verdicts = checks();
+  const browser: BrowserCapability = {
+    async execute(name, input, signal) {
+      const result = await site.capability.execute(name, input, signal);
+      // The fill's result shows only the field it changed.
+      if ((input as { action?: { type?: string } }).action?.type === "fill" && result.observation)
+        result.observation = {
+          ...result.observation,
+          text: '- textbox "Reference" [ref=k1:e2]: A-1',
+        };
+      return result;
+    },
+  };
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_type", { ref: "k1:e2", text: "A-1" })] }),
+    () => ({ calls: [call("page_click", { ref: "k1:e1" })] }),
+    () => ({ calls: [report("Clicked.", [], "blocked")] }),
+  ]);
+  await agent({ model, browser, checks: verdicts.checks }).run().result;
+  assert.deepEqual(verdicts.asked.commit, []);
+});
+
 test("a ref named only by an extracted copy of the page, or by a search of an earlier page, gets the check", async () => {
   for (const way of ["extracted", "navigated"] as const) {
     const site = shop();
