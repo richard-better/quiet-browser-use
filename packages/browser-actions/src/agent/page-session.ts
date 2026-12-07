@@ -320,6 +320,8 @@ export class PageSession {
       if (fields.length)
         this.selections = `Historical form selections from ${this.latest.url} (evidence refs only, not current action targets):\n${fields.join("\n")}`;
     }
+    // An action's result can show a control only among what it changed.
+    if (page.effect?.changed) this.remember(page.effect.changed);
     this.remember(page.text);
     this.latest = page;
     this.current = page;

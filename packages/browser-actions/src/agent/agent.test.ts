@@ -404,6 +404,34 @@ test("a control shown in an earlier snapshot of the document is known to the che
   assert.deepEqual(verdicts.asked.commit, []);
 });
 
+test("a control a result shows only among what the action changed is known to the check", async () => {
+  const site = shop();
+  const verdicts = checks();
+  const browser: BrowserCapability = {
+    async execute(name, input, signal) {
+      const result = await site.capability.execute(name, input, signal);
+      // The fill opened a dialog whose Done button the result shows only as a change.
+      if ((input as { action?: { type?: string } }).action?.type === "fill" && result.observation)
+        result.observation = {
+          ...result.observation,
+          effect: {
+            kind: "changed",
+            changed: '- dialog [ref=k1:e7]:\n  - button "Done" [ref=k1:e9]',
+          },
+        };
+      return result;
+    },
+  };
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_type", { ref: "k1:e2", text: "A-1" })] }),
+    () => ({ calls: [call("page_click", { ref: "k1:e9" })] }),
+    () => ({ calls: [report("Clicked.", [], "blocked")] }),
+  ]);
+  await agent({ model, browser, checks: verdicts.checks }).run().result;
+  assert.deepEqual(verdicts.asked.commit, []);
+});
+
 test("a ref named only by an extracted copy of the page, or by a search of an earlier document, gets the check", async () => {
   for (const way of ["extracted", "navigated"] as const) {
     const site = shop();
