@@ -39,29 +39,39 @@ function failureOf(status: string): ArmResult["failure"] {
 const browserUseDirectory = `${ARMS_DIRECTORY}browser-use/`;
 const PINNED_BROWSER_USE = "1.0.9";
 
-export const browserUseArm: Arm = {
-  name: "browser-use",
-  async version() {
-    await this.check();
-    return `browser-use ${PINNED_BROWSER_USE}`;
-  },
-  async check() {
-    const metadata = `${browserUseDirectory}.venv/lib/python3.12/site-packages/browser_use-${PINNED_BROWSER_USE}.dist-info/METADATA`;
-    const version = await installed(metadata, (text) => /^Version: (.+)$/m.exec(text)?.[1]);
-    if (version !== PINNED_BROWSER_USE)
-      throw new Error(`browser-use ${version} is installed, not ${PINNED_BROWSER_USE}. ${SETUP}`);
-  },
-  async run(run) {
-    return await runDriver(
-      run,
-      {
-        executable: `${browserUseDirectory}.venv/bin/python`,
-        args: ["-I", `${browserUseDirectory}run_agent.py`],
-      },
-      failureOf,
-    );
-  },
-};
+/**
+ * browser-use in one of its modes: `default`, or `ultrafast`, which adds its accessibility-tree
+ * helpers and is the mode its own fast models run in. Off those models it runs `default` unless
+ * asked, so the `browser-use` arm is `default`.
+ */
+function browserUseArmIn(mode: "default" | "ultrafast"): Arm {
+  return {
+    name: mode === "default" ? "browser-use" : "browser-use-ultrafast",
+    async version() {
+      await this.check();
+      return `browser-use ${PINNED_BROWSER_USE}${mode === "default" ? "" : ` mode=${mode}`}`;
+    },
+    async check() {
+      const metadata = `${browserUseDirectory}.venv/lib/python3.12/site-packages/browser_use-${PINNED_BROWSER_USE}.dist-info/METADATA`;
+      const version = await installed(metadata, (text) => /^Version: (.+)$/m.exec(text)?.[1]);
+      if (version !== PINNED_BROWSER_USE)
+        throw new Error(`browser-use ${version} is installed, not ${PINNED_BROWSER_USE}. ${SETUP}`);
+    },
+    async run(run) {
+      return await runDriver(
+        run,
+        {
+          executable: `${browserUseDirectory}.venv/bin/python`,
+          args: ["-I", `${browserUseDirectory}run_agent.py`, `--mode=${mode}`],
+        },
+        failureOf,
+      );
+    },
+  };
+}
+
+export const browserUseArm = browserUseArmIn("default");
+export const browserUseUltrafastArm = browserUseArmIn("ultrafast");
 
 const piDirectory = `${ARMS_DIRECTORY}browser-use-pi/`;
 const PINNED_PI = "0.1.0";
