@@ -765,7 +765,7 @@ test("each model call and tool call is timed apart, so a trace splits model time
   const browser: BrowserCapability = {
     ...site.capability,
     async execute(name, input) {
-      if (name === "browser_open") await wait(80);
+      if (name === "browser_open") await wait(300);
       return await execute(name, input);
     },
   };
@@ -785,12 +785,13 @@ test("each model call and tool call is timed apart, so a trace splits model time
   const calls = events.flatMap((event) => (event.type === "model" ? [event] : []));
   assert.equal(calls.length, 2);
   for (const call of calls) {
-    assert.ok(call.ms >= 15 && call.ms < 70, `model call took ${call.ms} ms`);
+    // Far below the browser call it never includes, however loaded the machine is.
+    assert.ok(call.ms >= 15 && call.ms < 200, `model call took ${call.ms} ms`);
     assert.deepEqual(call.usage, { input: 10, cached: 0, output: 1 });
   }
   const navigate = events.find((event) => event.type === "tool" && event.tool === "page_navigate");
   assert.ok(
-    navigate?.type === "tool" && navigate.ms >= 75,
+    navigate?.type === "tool" && navigate.ms >= 295,
     `navigate took ${JSON.stringify(navigate)}`,
   );
 });
