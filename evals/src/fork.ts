@@ -13,7 +13,7 @@
  */
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { createBrowserAgent } from "@quietlabs/browser-actions/agent";
@@ -24,7 +24,6 @@ import { ChatReply, chatRequest, dialectOf, OPENCODE_GO_BASE_URL } from "./chat/
 import type { ChatRequest } from "./chat/protocol";
 import { startFakeCodex } from "./fake-codex/server";
 import type { Policy } from "./fake-codex/policy";
-import { appendLedgerRow } from "./ledger-table";
 import { readOpenCodeKey } from "./opencode-key";
 import { startProxy } from "./proxy/proxy";
 import { SpendMeter, spendCapOption, startPaidRun } from "./spend-guard";
@@ -288,13 +287,6 @@ async function main() {
       console.log(`Sample ${index + 1}: ${decision.map(clip).join(" ; ")}`),
     );
     console.log(`Written to ${output}.`);
-    // A fork's spend counts against the budget its model's calls are paid from.
-    if (!fake && meter.spent > 0)
-      await appendLedgerRow(join(ROOT, "evals/ledger-opencode-go.md"), {
-        label: `\`${relative(ROOT, output)}\` (fork)`,
-        runs: samples,
-        spent: meter.spent,
-      });
   } finally {
     await proxy.stop();
     await fake?.stop();

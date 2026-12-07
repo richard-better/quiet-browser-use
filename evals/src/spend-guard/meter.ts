@@ -46,14 +46,6 @@ export class SpendMeter {
     return usd;
   }
 
-  /** The spend on models from `provider` (`ModelPrice.provider`); unknown models count as none. */
-  spentOn(provider: string) {
-    let usd = 0;
-    for (const [model, spend] of this.#models)
-      if (priceOf(model)?.provider === provider) usd += spend.usd;
-    return usd;
-  }
-
   get calls() {
     let calls = 0;
     for (const model of this.#models.values()) calls += model.calls;

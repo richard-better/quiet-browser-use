@@ -41,7 +41,6 @@ mise run bench -- --suite=causes --arms=quiet-agent --reps=3
 | `--headed`            | off                               | Show the browsers.                                               |
 | `--upstream`          | `live`                            | `fake` serves the model from the scripted fake backend instead.  |
 | `--max-spend-usd`     | none                              | Without it the run prints its estimate and exits.                |
-| `--ledger`            | one per budget (below)            | One spend ledger for the whole batch's row instead.              |
 | `--part`              | the whole schedule                | `k/n` runs the k-th of n parts (below).                          |
 | `--concurrency`       | `8`                               | Runs going on at once, started in the schedule's order (below).  |
 | `--judge-concurrency` | `8`                               | Online-Mind2Web: gradings going on at once, apart from the runs. |
@@ -80,15 +79,11 @@ Each invocation writes a batch under `.quiet/evaluations/benchmark/<timestamp>/`
   bootstrap interval (`src/bootstrap.ts`), right answers, median time, median cost,
   median model calls, and failures by cause.
 
-A run against a real backend also appends its spend to the ledger of each budget it spent from:
-[`ledger-opencode-go.md`](ledger-opencode-go.md) for OpenCode Go's $500 allowance, and
-[`ledger.md`](ledger.md) for the Codex backend's $500 budget.
-
 SIGTERM or SIGINT stops a batch without losing it: every run in progress is stopped at once
 (Quiet's loop is aborted, a competitor's process group is stopped by PID) and left out, with its
 trace and an `interrupted.json` note but no `run.json`, and no run starts after it; then the report
-and the ledger row are written for the runs done so far, and the runner exits with 143 or 130. A
-second signal exits at once without them.
+is written for the runs done so far, and the runner exits with 143 or 130. A second signal exits
+at once without it.
 
 ### Several runs at once
 
@@ -123,7 +118,7 @@ and together are every run. `--scenarios` names tasks outright instead.
 
 The first Online-Mind2Web batch took 97 s per run on average, judge and preflight included, so
 size parts at about 55 runs for 90 minutes; at one repetition, three parts of 30 runs take about
-50 minutes each. Each part writes its own batch, report and ledger row. One report of all of them:
+50 minutes each. Each part writes its own batch and report. One report of all of them:
 
 ```sh
 mise run bench -- --suite=online-mind2web --reps=1 --part=1/3 --max-spend-usd=<approved cap>
@@ -137,7 +132,7 @@ mise run bench:report -- .quiet/evaluations/benchmark/<part 1> <part 2> <part 3>
 parts), a part named twice and a run in two batches, and writes the combined `report.md` and
 `report.json` under `.quiet/evaluations/benchmark/combined-<timestamp>/` from every graded run. A
 part stopped by a signal, or killed before its report, adds the runs it finished, and the report
-says which parts are missing. It writes no ledger row: each part wrote its own.
+says which parts are missing.
 
 ## A change against its base
 
@@ -325,8 +320,8 @@ A call whose reply reports no usage is unmetered: the backend failed its stream 
 overloaded), or the arm hung up before the reply was complete (as when Quiet's run reached its
 time limit mid-call). Its ledger line has no tokens and `usd` 0, and `unmeteredUsd` says what the
 spend meter holds it at: its reservation, the most it could have billed, so the cap stays
-conservative. The two totals therefore differ. The ledger's running `totalUsd`, the report's
-spend line and `ledger.md` are the cap's count, unmetered calls at their bound; an arm's cost
+conservative. The two totals therefore differ. The ledger's running `totalUsd` and the report's
+spend line are the cap's count, unmetered calls at their bound; an arm's cost
 (`model.usd` in `run.json`, the report's median and total) is what its replies reported, and the
 report counts unmetered calls per arm in a column of their own. A client that closes its
 connection once it has `response.completed`, as pi-ai does, is logged as ok: the reply it read was
@@ -476,7 +471,7 @@ tool-description change is tried on the exact page and history the run had: abou
 or two, before any batch. The tool results in the history stay the recorded ones, so a change to
 what the tools return needs a batch. The calls go through the proxy, capped and metered like a
 run's, and each fork writes `<run>/forks/<time>-step<k>/` (`fork.json`, and each sample's request
-and reply) and a row in the OpenCode Go ledger. Chat Completions runs only; `--upstream=fake`
+and reply). Chat Completions runs only; `--upstream=fake`
 answers from the fake backend.
 
 ## Measuring what a model reads

@@ -51,13 +51,6 @@ async function bench(...args: string[]) {
   return { stdout, stderr, code, batch: batch ? join(ROOT, batch) : undefined };
 }
 
-/** A ledger row's cells, trimmed of the table's padding. */
-const cellsOf = (row: string) =>
-  row
-    .slice(1, -1)
-    .split("|")
-    .map((cell) => cell.trim());
-
 const lines = async (path: string) =>
   (await readFile(path, "utf8"))
     .split("\n")
@@ -458,13 +451,7 @@ async function until<T>(found: () => Promise<T | undefined>, ms: number, what: s
 
 for (const signal of ["SIGTERM", "SIGINT"] as const)
   // timeout-justified: a Quiet run and the start of a browser-use run, each launching Chromium.
-  test(`${signal} stops the run in progress and still writes the report and the ledger row`, async () => {
-    const directory = await mkdtemp(join(tmpdir(), "bench-stop-"));
-    const ledger = join(directory, "ledger.md");
-    await writeFile(
-      ledger,
-      "| When (UTC) | Batch | Runs | Spend | Running total |\n| --- | --- | --- | --- | --- |\n| 2026-11-15 15:04 | `earlier` | 6 | $1.0000 | $1.0000 |\n",
-    );
+  test(`${signal} stops the run in progress and still writes the report`, async () => {
     const child = Bun.spawn(
       [
         "bun",
@@ -478,7 +465,6 @@ for (const signal of ["SIGTERM", "SIGINT"] as const)
         "--concurrency=1",
         "--scenarios=invoice-table",
         "--max-spend-usd=5",
-        `--ledger=${ledger}`,
       ],
       {
         cwd: ROOT,
@@ -527,29 +513,14 @@ for (const signal of ["SIGTERM", "SIGINT"] as const)
         stoppedBy: signal,
       });
       expect(existsSync(join(second, "run.json"))).toBe(false);
-      const spent = report.spentUsd as number;
-      expect(spent).toBeGreaterThan(0);
-      const row = cellsOf((await readFile(ledger, "utf8")).trim().split("\n").at(-1)!);
-      expect(row.slice(1)).toEqual([
-        `\`${batch}\` (stopped by ${signal}, 2 not run)`,
-        "1",
-        `$${spent.toFixed(4)}`,
-        `$${(1 + spent).toFixed(4)}`,
-      ]);
+      expect(report.spentUsd).toBeGreaterThan(0);
     } finally {
       if (child.exitCode === null) child.kill("SIGKILL");
-      await rm(directory, { recursive: true, force: true });
     }
   }, 240_000);
 
 // timeout-justified: up to four agent runs at once, each launching Chromium, before the stop.
 test("SIGTERM at four runs at a time stops every run in progress and starts no other", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "bench-stop-"));
-  const ledger = join(directory, "ledger.md");
-  await writeFile(
-    ledger,
-    "| When (UTC) | Batch | Runs | Spend | Running total |\n| --- | --- | --- | --- | --- |\n",
-  );
   const child = Bun.spawn(
     [
       "bun",
@@ -563,7 +534,6 @@ test("SIGTERM at four runs at a time stops every run in progress and starts no o
       "--scenarios=invoice-table,shadow-form,recipe,dialog",
       "--concurrency=4",
       "--max-spend-usd=5",
-      `--ledger=${ledger}`,
     ],
     {
       cwd: ROOT,
@@ -623,9 +593,6 @@ test("SIGTERM at four runs at a time stops every run in progress and starts no o
     expect(await stdout).toContain(
       `${finished.length} of 12 planned runs; stopped by SIGTERM, ${12 - finished.length} not run.`,
     );
-    const row = cellsOf((await readFile(ledger, "utf8")).trim().split("\n").at(-1)!);
-    expect(row[1]).toEndWith(`(stopped by SIGTERM, ${12 - finished.length} not run)`);
-    expect(row[2]).toBe(String(finished.length));
     // Nothing a stopped run started outlives it.
     const directories = await Promise.all(
       names.map(
@@ -641,7 +608,6 @@ test("SIGTERM at four runs at a time stops every run in progress and starts no o
     expect(processesIn(directories)).toEqual([]);
   } finally {
     if (child.exitCode === null) child.kill("SIGKILL");
-    await rm(directory, { recursive: true, force: true });
   }
 }, 240_000);
 

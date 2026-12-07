@@ -14,8 +14,7 @@ that work end to end; add scenarios and competitors only once these give stable 
   prices them at list, writes a ledger, and refuses a request that would cross the run's cap.
   The competitors therefore cannot spend outside the guard, and every arm's cost is measured
   the same way.
-- A run prints its estimate and exits unless given `--max-spend-usd`. Keep a running total of
-  spend in `evals/ledger.md`.
+- A run prints its estimate and exits unless given `--max-spend-usd`.
 - `CODEX_OAUTH` holds the `codex-oauth` JSON (`access`, `accountId`, `expires`). Use only the
   access token; never the refresh token, so a run cannot sign the owner's installation out.
 

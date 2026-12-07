@@ -45,7 +45,6 @@ import { limiter, runPool, waitForLoad } from "./pool";
 import { controls, failedAndPassed, parseTasksFrom } from "./tasks";
 import { startProxy } from "./proxy/proxy";
 import type { RunRecord } from "./record";
-import { appendLedgerRow } from "./ledger-table";
 import { batchReport } from "./report";
 import { CAUSE_NAMES, causeNamed, startCause } from "./causes";
 import { datasetBytes, DEFAULT_SCENARIOS, SCENARIOS, startScenario, taskFor } from "./scenarios";
@@ -117,7 +116,6 @@ const { values } = parseArgs({
     selection: { type: "string", default: SELECTION_PATH },
     "judge-model": { type: "string", default: "gpt-6-luna" },
     "judge-effort": { type: "string", default: "medium" },
-    ledger: { type: "string" },
     part: { type: "string" },
     concurrency: { type: "string", default: "8" },
     "judge-concurrency": { type: "string", default: "8" },
@@ -412,8 +410,8 @@ await mkdir(join(batch, "runs"), { recursive: true, mode: 0o700 });
 console.error(`Writing the batch to ${batch.slice(ROOT.length)}.`);
 /**
  * SIGTERM or SIGINT stops the batch the way a harness error does: every run in progress is
- * stopped at once and left out, no run starts after it, and the report and the ledger row are
- * written for the runs done so far. A second signal exits without them.
+ * stopped at once and left out, no run starts after it, and the report is written for the runs
+ * done so far. A second signal exits without it.
  */
 const stopping = new AbortController();
 let stopSignal: NodeJS.Signals | undefined;
@@ -421,7 +419,7 @@ for (const name of ["SIGTERM", "SIGINT"] as const)
   process.on(name, () => {
     if (stopSignal) process.exit(128 + os.constants.signals[name]);
     stopSignal = name;
-    console.error(`${name}: stopping; the report and the ledger keep the runs done so far.`);
+    console.error(`${name}: stopping; the report keeps the runs done so far.`);
     stopping.abort(new Error(`Stopped by ${name}.`));
   });
 
@@ -453,17 +451,7 @@ await writeFile(
     {
       startedAt,
       revision: git("rev-parse", "HEAD"),
-      // The ledger is the harness's own output: a row an earlier batch wrote changes nothing measured.
-      dirty: Boolean(
-        git(
-          "status",
-          "--porcelain",
-          "--",
-          ".",
-          ":!evals/ledger.md",
-          ":!evals/ledger-opencode-go.md",
-        ),
-      ),
+      dirty: Boolean(git("status", "--porcelain", "--", ".")),
       suite,
       upstream: fake ? "fake" : agentUpstream,
       model: options.model,
@@ -523,14 +511,7 @@ await writeFile(
  * changes as a patch on its revision, so the batch can be rerun and its flips read against it.
  */
 if (options.arms.includes("quiet-agent-base")) {
-  const patch = git(
-    "diff",
-    "HEAD",
-    "--",
-    ".",
-    ":!evals/ledger.md",
-    ":!evals/ledger-opencode-go.md",
-  );
+  const patch = git("diff", "HEAD", "--", ".");
   await writeFile(join(batch, "candidate.patch"), patch ? patch + "\n" : "", { mode: 0o600 });
 }
 
@@ -560,7 +541,7 @@ const runName = (planned: PlannedRun) =>
 
 // Runs start in the schedule's order, at most `concurrency` at once, so arms stay interleaved
 // and rotated as they are one at a time. A harness failure in one run stops new starts, but the
-// runs so far are still reported and their spend still reaches the ledger.
+// runs so far are still reported.
 await runPool(
   runs,
   concurrency,
@@ -798,21 +779,6 @@ await writeFile(join(batch, "report.json"), JSON.stringify(report, null, 2) + "\
 });
 await writeFile(join(batch, "report.md"), markdown, { mode: 0o600 });
 console.log(markdown);
-
-/**
- * The project's spend ledgers, one per budget: `evals/ledger.md` for the Codex backend and
- * `evals/ledger-opencode-go.md` for OpenCode Go. A fake batch writes none; `--ledger` puts the
- * whole batch's spend in one file instead.
- */
-if (values.ledger) await recordSpend(values.ledger, meter.spent);
-else if (!fake)
-  for (const [provider, file] of [
-    ["openai", "evals/ledger.md"],
-    ["opencode", "evals/ledger-opencode-go.md"],
-  ] as const) {
-    const spent = meter.spentOn(provider);
-    if (spent > 0) await recordSpend(join(ROOT, file), spent);
-  }
 paidRun.close();
 process.exit(
   stopSignal
@@ -936,16 +902,4 @@ async function prepare(scenario: string, repetition: number): Promise<Prepared> 
     },
     close: async () => {},
   };
-}
-
-/** Appends this batch to a ledger (`evals/ledger.md`, `evals/ledger-opencode-go.md`), the project's running total against its budget. */
-async function recordSpend(path: string, spent: number) {
-  const stopped = stoppedBecause
-    ? ` (stopped by ${stoppedBecause}, ${runs.length - records.length} not run)`
-    : "";
-  await appendLedgerRow(path, {
-    label: `\`${batch.slice(ROOT.length)}\`${stopped}`,
-    runs: records.length,
-    spent,
-  });
 }

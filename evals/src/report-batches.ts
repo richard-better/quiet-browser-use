@@ -6,8 +6,7 @@
  * model, effort, limits, arms and their versions, scenarios, judge) and runs that appear twice,
  * then writes `report.md` and `report.json` under `.quiet/evaluations/benchmark/combined-<time>/`
  * from every graded run (`runs/<run>/run.json`). A batch that was stopped, by a signal or killed
- * outright, contributes the runs it finished. Each batch already wrote its own spend to the
- * ledger, so this adds nothing there.
+ * outright, contributes the runs it finished.
  *
  * With `--baseline`, the report adds the named batches' runs of every arm the batches did not run,
  * on the same tasks, after `loadBaseline` (`batches.ts`) has checked that they measured the same.
