@@ -204,6 +204,38 @@ test("a button whose top half sits under a fixed header is clicked on every atte
   }
 });
 
+test("text goes into the overlay input a field's click moves focus to, as a combobox's does", async () => {
+  const s = await setup(
+    `<input aria-label="Where from?" onclick="this.hidden = true; const overlay = document.getElementById('overlay'); overlay.hidden = false; overlay.focus()"><input id="overlay" hidden aria-label="Search origin">`,
+  );
+  try {
+    const result = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "fill", target: refNamed(s.observation, "Where from?"), text: "Zurich" },
+    });
+    assert.equal(result.status, "succeeded", result.message);
+    assert.equal(await s.page.locator("#overlay").inputValue(), "Zurich");
+  } finally {
+    await s.close();
+  }
+});
+
+test("a password field's text never follows focus to another field", async () => {
+  const s = await setup(
+    `<input type="password" aria-label="Password" onclick="document.getElementById('other').focus()"><input id="other" aria-label="Other">`,
+  );
+  try {
+    const result = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "fill", target: refNamed(s.observation, "Password"), text: "hunter2" },
+    });
+    assert.notEqual(result.status, "succeeded");
+    assert.equal(await s.page.locator("#other").inputValue(), "");
+  } finally {
+    await s.close();
+  }
+});
+
 test("typing stops when the page moves focus mid-text and the rest does not reach another field", async () => {
   const s = await setup(
     `<label>Code <input name="code" aria-label="Code" oninput="if (this.value.length === 1) document.getElementById('other').focus()"></label><label>Other <input id="other" name="other" aria-label="Other"></label>`,

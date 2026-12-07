@@ -236,6 +236,9 @@ async function isPlainText(target: ElementHandle): Promise<boolean> {
  * rest of the text must not follow it. So before each key the field must still hold focus, or typing stops with
  * an error and the caller reports the action as uncertain. A field whose value still differs afterwards (a mask
  * or a maximum length) gets one `fill`, as before typing existed.
+ *
+ * `followOverlay`: when the click itself moves focus to another text field, as a combobox does when it opens its
+ * own overlay input, the text goes there instead. Never for a password field.
  */
 export async function typeText(
   page: Page,
@@ -243,10 +246,47 @@ export async function typeText(
   text: string,
   guard: Guard,
   signal?: AbortSignal,
+  options: { followOverlay?: boolean } = {},
 ): Promise<boolean> {
   if (text.length > MAX_TYPED_LENGTH || /[\t\n\r\v\f]/.test(text)) return false;
   if (!(await isPlainText(target))) return false;
   await clickElement(page, target, guard, signal);
+  const overlay = options.followOverlay ? await overlayField(target) : null;
+  const field = overlay ?? target;
+  try {
+    return await typeInto(page, field, text, guard, signal);
+  } finally {
+    await overlay?.dispose().catch(() => {});
+  }
+}
+
+/** The text field the page moved focus to, away from `target`; null when focus stayed or `target` is a password. */
+async function overlayField(target: ElementHandle): Promise<ElementHandle | null> {
+  const handle = await target.evaluateHandle((node) => {
+    if (node instanceof HTMLInputElement && node.type === "password") return null;
+    let active = node.ownerDocument.activeElement;
+    while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+    if (!active || active === node || node.contains(active)) return null;
+    const text =
+      active instanceof HTMLTextAreaElement ||
+      (active instanceof HTMLInputElement &&
+        ["text", "search", "email", "url", "tel", "number"].includes(active.type)) ||
+      (active instanceof HTMLElement && active.isContentEditable);
+    return text ? active : null;
+  });
+  const element = handle.asElement();
+  if (!element) await handle.dispose();
+  return element;
+}
+
+/** Clears the focused `target` and types `text` into it key by key; see `typeText`. */
+async function typeInto(
+  page: Page,
+  target: ElementHandle,
+  text: string,
+  guard: Guard,
+  signal?: AbortSignal,
+): Promise<boolean> {
   const guardFocus = async () => {
     guard();
     const focused = await target.evaluate((node) => {
