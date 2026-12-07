@@ -1178,8 +1178,27 @@ export class BrowserModule {
    * never longer than the cap, so a page that polls forever costs one cap rather than a hang. A
    * request already open for longer than the cap before the action is a long poll, not its effect.
    */
-  private async settle(tab: Tab, signal?: AbortSignal, timeout = SETTLE_MAX_MILLISECONDS) {
+  /**
+   * Waits until no request is pending and none has started for the quiet window, at most
+   * `timeout`. The window starts no earlier than this call, so an action's own requests, which
+   * can start just after its input, are waited for. `again`: the page has had no action since an
+   * earlier settle, so if no request started since that one found quiet, the page is still quiet.
+   */
+  private async settle(
+    tab: Tab,
+    signal?: AbortSignal,
+    timeout = SETTLE_MAX_MILLISECONDS,
+    again = false,
+  ) {
     const started = performance.now();
+    const { quietAt } = tab.network;
+    if (
+      again &&
+      quietAt !== undefined &&
+      tab.network.pending.size === 0 &&
+      tab.network.activity <= quietAt
+    )
+      return true;
     for (const [request, began] of tab.network.pending)
       if (
         ["fetch", "xhr"].includes(request.resourceType()) &&
@@ -1191,7 +1210,10 @@ export class BrowserModule {
       const quiet =
         tab.network.pending.size === 0 &&
         now - Math.max(started, tab.network.activity) >= SETTLE_QUIET_MILLISECONDS;
-      if (quiet) return true;
+      if (quiet) {
+        tab.network.quietAt = now;
+        return true;
+      }
       if (tab.dialog || tab.page.isClosed() || signal?.aborted) return false;
       if (now - started >= timeout) return false;
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -1309,8 +1331,11 @@ export class BrowserModule {
       try {
         if (!tab.dialog) {
           await this.timings.measure("documentReady", () => this.documentReady(task, tab));
-          // DOMContentLoaded handlers can start the fetch that renders the result.
-          await this.timings.measure("settle", () => this.settle(tab));
+          // DOMContentLoaded handlers can start the fetch that renders the result. Observing is
+          // no action, so a page already found quiet with no request since needs no new window.
+          await this.timings.measure("settle", () =>
+            this.settle(tab, undefined, SETTLE_MAX_MILLISECONDS, true),
+          );
         }
         const observation = await this.timings.measure("observation", () =>
           this.captureObservation(task, tab, options, root, after),

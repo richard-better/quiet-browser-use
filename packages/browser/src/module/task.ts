@@ -80,6 +80,8 @@ export type Tab = {
     committed: number;
     /** Failed backend requests of the current document, by endpoint. */
     failed: Map<string, string>;
+    /** When a settle last found the network quiet. */
+    quietAt?: number;
   };
   /** Targeted scrolls that moved their region, which the page's own scroll offset does not show. */
   regionScrolls: number;

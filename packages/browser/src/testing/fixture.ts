@@ -140,6 +140,13 @@ export async function createBrowserFixture() {
       );
       return;
     }
+    if (path.pathname === "/local-toggle") {
+      // A click that changes the page without a request.
+      response.end(
+        "<!doctype html><title>Local toggle</title><button onclick=\"document.querySelector('output').textContent = 'Shown'\">Show</button><output></output>",
+      );
+      return;
+    }
     if (path.pathname === "/receipt") {
       await new Promise((resolve) => setTimeout(resolve, 300));
       response.end("Saved as REF-710");
