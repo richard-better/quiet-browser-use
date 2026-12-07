@@ -37,7 +37,7 @@ function failureOf(status: string): ArmResult["failure"] {
 }
 
 const browserUseDirectory = `${ARMS_DIRECTORY}browser-use/`;
-const PINNED_BROWSER_USE = "1.0.5";
+const PINNED_BROWSER_USE = "1.0.9";
 
 export const browserUseArm: Arm = {
   name: "browser-use",
