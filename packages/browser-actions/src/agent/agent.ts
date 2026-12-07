@@ -153,13 +153,30 @@ export function createBrowserAgent(options: BrowserAgentOptions): BrowserAgent {
       return decision;
     },
   });
+  // A model call starts after the last message before it: the prompt or the turn's tool results.
+  let requested = performance.now();
   agent.subscribe((event) => {
-    if (event.type !== "message_end" || event.message.role !== "assistant") return;
+    if (event.type === "turn_start") requested = performance.now();
+    if (event.type !== "message_end") return;
+    if (event.message.role !== "assistant") {
+      requested = performance.now();
+      return;
+    }
     const { usage: spent } = event.message;
     usage.input += spent.input + spent.cacheRead;
     usage.cached += spent.cacheRead;
     usage.output += spent.output;
     usage.total += spent.totalTokens;
+    rest.onEvent?.({
+      type: "model",
+      ms: Math.round(performance.now() - requested),
+      usage: {
+        input: spent.input + spent.cacheRead,
+        cached: spent.cacheRead,
+        output: spent.output,
+      },
+      stopReason: event.message.stopReason,
+    });
   });
   let running = false;
   let opened = false;

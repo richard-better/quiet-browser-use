@@ -17,10 +17,28 @@ import { snapshotRef } from "../page";
 import type { PageSession, Report } from "./page-session";
 import { REPORT_TOOL } from "./prompt";
 
-/** Something the agent did, as a caller's trace records it. */
+/**
+ * Something the agent did, as a caller's trace records it. `ms` is wall time: a tool's from its
+ * call to its result, checks included; a model call's from the message before it (the prompt or
+ * the turn's tool results) to its last token.
+ */
 export type BrowserAgentEvent =
-  | { type: "tool"; tool: string; input: unknown; output: string; ok: boolean; url?: string }
-  | { type: "report"; input: Report; outcome: "delivered" | "sent-back"; message?: string };
+  | {
+      type: "tool";
+      tool: string;
+      input: unknown;
+      output: string;
+      ok: boolean;
+      url?: string;
+      ms: number;
+    }
+  | { type: "report"; input: Report; outcome: "delivered" | "sent-back"; message?: string }
+  | {
+      type: "model";
+      ms: number;
+      usage: { input: number; cached: number; output: number };
+      stopReason: string;
+    };
 
 /** Whether a turn's later page calls may still run. */
 export class TurnGuard {
@@ -147,6 +165,7 @@ export function agentTools(options: {
     parameters: parameters(schema),
     executionMode: "sequential",
     async execute(toolCallId, raw, signal) {
+      const started = performance.now();
       let outcome: Outcome;
       if (guard.stopped) outcome = { text: REFUSED_AFTER_CHANGE, ok: false };
       else
@@ -169,6 +188,7 @@ export function agentTools(options: {
         output: outcome.text,
         ok: outcome.ok,
         ...(outcome.url ? { url: outcome.url } : {}),
+        ms: Math.round(performance.now() - started),
       });
       return toolResult(outcome);
     },
