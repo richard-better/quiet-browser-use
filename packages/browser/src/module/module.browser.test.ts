@@ -220,6 +220,26 @@ test("an action's observation waits for the fetch it started, but not for a long
   }
 });
 
+test("an action's observation does not wait again for a network the action found quiet", async () => {
+  const s = await setup({ humanInput: false });
+  try {
+    const opened = await open(s.a, "/local-toggle");
+    const shown = await s.a.execute("browser_act", {
+      tab: tab(opened),
+      action: { type: "click", target: ref(opened, "Show") },
+    });
+    assert.equal(shown.status, "succeeded");
+    assert.match(shown.observation!.text, /Shown/);
+    const settles = measured(shown).spans.filter((span) => span.stage === "settle");
+    assert.equal(settles.length, 2);
+    // The action's own settle waits out the quiet window; the observation's finds it still quiet.
+    assert.ok(settles[0]!.durationMilliseconds >= 90, JSON.stringify(settles));
+    assert.ok(settles[1]!.durationMilliseconds < 30, JSON.stringify(settles));
+  } finally {
+    await s.close();
+  }
+});
+
 for (const scenario of [
   { name: "asynchronous script", attribute: "async", delay: 500, batch: false },
   {
