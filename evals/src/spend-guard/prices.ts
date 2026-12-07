@@ -169,6 +169,21 @@ const MODEL_PRICES = {
     source: "Pi 1.3.0 model registry (openai, openai-codex), read 2026-10-30",
     uncertain: true,
   },
+  "gpt-6.1-terra": {
+    provider: "openai",
+    inputUsdPerMillion: 1,
+    outputUsdPerMillion: 5,
+    cachedInputUsdPerMillion: 0.05,
+    longInput: {
+      inputTokensAbove: 272_000,
+      inputUsdPerMillion: 2,
+      outputUsdPerMillion: 7.5,
+      cachedInputUsdPerMillion: 0.1,
+    },
+    maxOutputTokens: 128_000,
+    source: "Pi 1.6.0 model registry (openai, openai-codex), read 2026-12-07",
+    uncertain: true,
+  },
   "gpt-6-luna": {
     provider: "openai",
     inputUsdPerMillion: 0.1,
