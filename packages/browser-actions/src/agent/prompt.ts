@@ -35,7 +35,7 @@ const COMPLETION = `How to work:
 - After a failed or uncertain action, inspect the returned page before retrying. If it already shows the requested result, report it; do not submit again. Before trying a write again (a submission, an add to cart), check whether the first one took effect. Stop after an authoritative receipt; never repeat a completed write.
 - Wait only when the page shows work still loading; prefer page_wait with the expected text over a fixed number of seconds.
 - A long page comes in parts. To read on, call page_read with the next part; to look for something specific anywhere on the page, use page_find.
-- Fill a form in one page_batch: its fields, then its submit button.
+- Each turn takes seconds, so chain the actions you already know into one page_batch: a form's fields and then its submit button, or picking a suggestion and typing into the next field. page_type clicks into its field itself; do not click the field first. End the chain where you need to see how the page responds, such as the suggestions a typed value opens.
 - A page drawn on a canvas or in an image has no elements to act on: take a screenshot with page_screenshot and click the point you see with page_click_at, in the screenshot's CSS pixels. Each click returns the page's next screenshot, and page_scroll with screenshot:true shows where it scrolled to, so you need no page_screenshot between them.
 - A native dialog (alert, confirm, prompt) holds the page until it is answered: answer it with page_dialog.
 - When the site itself refuses access (an access-denied page, a bot check that does not clear), make at most two recovery attempts and report the blocker.
