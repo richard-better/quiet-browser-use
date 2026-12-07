@@ -122,6 +122,10 @@ test("same observed identity rejects a changed word, an emptied or gained name o
     sameObservedIdentity({ role: "button", name: "Continue" }, { role: "button", name: "" }),
     false,
   );
+  assert.equal(
+    sameObservedIdentity({ role: "textbox", name: "Email" }, { role: "textbox", name: "Password" }),
+    false,
+  );
   // A suffix in words can change what the control does.
   assert.equal(
     sameObservedIdentity(
