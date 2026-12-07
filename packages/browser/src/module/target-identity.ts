@@ -10,7 +10,15 @@ export function sameObservedIdentity(
   observed: { role: string; name: string },
   current: { role: string; name: string },
 ) {
-  return observed.role === current.role && stableName(observed.name) === stableName(current.name);
+  if (observed.role !== current.role) return false;
+  if (stableName(observed.name) === stableName(current.name)) return true;
+  // A control that lost its name, as a combobox does when its overlay input takes over, or whose
+  // name gained a suffix, as a date cell does when its fare arrives, still names what was seen.
+  // A recycled control names something else instead.
+  const was = observed.name.trim().toLocaleLowerCase();
+  const now = current.name.trim().toLocaleLowerCase();
+  if (!was) return false;
+  return now === "" || (now.startsWith(was) && !/[\p{L}\p{N}]/u.test(now.charAt(was.length)));
 }
 
 /**

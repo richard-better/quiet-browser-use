@@ -80,3 +80,37 @@ test("same observed identity treats flight durations as live values", () => {
     false,
   );
 });
+
+test("same observed identity keeps a control that lost its name or gained a suffix", () => {
+  // Google Flights: the origin combobox empties as its overlay input opens.
+  assert.equal(
+    sameObservedIdentity({ role: "combobox", name: "Where from?" }, { role: "combobox", name: "" }),
+    true,
+  );
+  // Google Flights: a date cell gains its fare after the calendar opens.
+  assert.equal(
+    sameObservedIdentity(
+      { role: "button", name: "Wednesday, January 20, 2027" },
+      { role: "button", name: "Wednesday, January 20, 2027 , 29287 Hungarian forints" },
+    ),
+    true,
+  );
+});
+
+test("same observed identity rejects a suffix that changes a word, and a name an unnamed control gained", () => {
+  assert.equal(
+    sameObservedIdentity(
+      { role: "button", name: "Flight 1" },
+      { role: "button", name: "Flight 12" },
+    ),
+    false,
+  );
+  assert.equal(
+    sameObservedIdentity({ role: "button", name: "" }, { role: "button", name: "Delete" }),
+    false,
+  );
+  assert.equal(
+    sameObservedIdentity({ role: "button", name: "Where from?" }, { role: "combobox", name: "" }),
+    false,
+  );
+});
