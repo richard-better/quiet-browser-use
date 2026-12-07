@@ -1940,7 +1940,9 @@ export class BrowserModule {
                 !(
                   this.humanInput &&
                   (await pointerReachesField(target!)) &&
-                  (await typeText(page, target!, action.text, guard, signal))
+                  (await typeText(page, target!, action.text, guard, signal, {
+                    followOverlay: true,
+                  }))
                 )
               )
                 await target!.fill(action.text);
