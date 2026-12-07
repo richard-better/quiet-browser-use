@@ -377,16 +377,18 @@ test("a control found by search is known to the check, so a plain click there sk
   assert.equal(site.acts().length, 1);
 });
 
-test("a control shown in an earlier snapshot of the page is known to the check after a result shows only changes", async () => {
+test("a control shown in an earlier snapshot of the document is known to the check after a result shows only changes", async () => {
   const site = shop();
   const verdicts = checks();
   const browser: BrowserCapability = {
     async execute(name, input, signal) {
       const result = await site.capability.execute(name, input, signal);
-      // The fill's result shows only the field it changed.
+      // The fill's result shows only the field it changed, and the page writes the form into its
+      // address, as Google Flights does, without loading a new document.
       if ((input as { action?: { type?: string } }).action?.type === "fill" && result.observation)
         result.observation = {
           ...result.observation,
+          url: "https://shop.test/?reference=A-1",
           text: '- textbox "Reference" [ref=k1:e2]: A-1',
         };
       return result;
@@ -402,7 +404,7 @@ test("a control shown in an earlier snapshot of the page is known to the check a
   assert.deepEqual(verdicts.asked.commit, []);
 });
 
-test("a ref named only by an extracted copy of the page, or by a search of an earlier page, gets the check", async () => {
+test("a ref named only by an extracted copy of the page, or by a search of an earlier document, gets the check", async () => {
   for (const way of ["extracted", "navigated"] as const) {
     const site = shop();
     const verdicts = checks();
@@ -419,7 +421,19 @@ test("a ref named only by an extracted copy of the page, or by a search of an ea
       () => ({ calls: [call("page_click", { ref: "k1:e9" })] }),
       () => ({ calls: [report("Clicked.", [], "blocked")] }),
     ]);
-    running = agent({ model, browser: site.capability, checks: verdicts.checks });
+    // A new document tags its refs afresh, as the browser does; the shop reuses its tab's tag.
+    const browser: BrowserCapability = {
+      async execute(name, input, signal) {
+        const result = await site.capability.execute(name, input, signal);
+        if (result.observation?.url.endsWith("/detail"))
+          result.observation = {
+            ...result.observation,
+            text: result.observation.text.replaceAll("[ref=k1:", "[ref=d1:"),
+          };
+        return result;
+      },
+    };
+    running = agent({ model, browser, checks: verdicts.checks });
     await running.run().result;
     assert.equal(verdicts.asked.commit.length, 1, way);
   }
