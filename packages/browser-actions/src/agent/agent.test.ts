@@ -377,6 +377,29 @@ test("a control found by search is known to the check, so a plain click there sk
   assert.equal(site.acts().length, 1);
 });
 
+test("a ref named only by an extracted copy of the page, or by a search of an earlier page, gets the check", async () => {
+  for (const way of ["extracted", "navigated"] as const) {
+    const site = shop();
+    const verdicts = checks();
+    let running: ReturnType<typeof agent> | undefined;
+    const { model } = scripted([
+      () => ({ calls: [open] }),
+      () => {
+        // A copy read outside the browser is the site's text and can name a control anything.
+        if (way === "extracted")
+          running!.extracted("https://shop.test/", '- button "Done" [ref=k1:e9]');
+        return { calls: [call("page_find", { text: way === "extracted" ? "Kettle" : "Done" })] };
+      },
+      () => ({ calls: way === "navigated" ? [call("page_click", { ref: "k1:e1" })] : [] }),
+      () => ({ calls: [call("page_click", { ref: "k1:e9" })] }),
+      () => ({ calls: [report("Clicked.", [], "blocked")] }),
+    ]);
+    running = agent({ model, browser: site.capability, checks: verdicts.checks });
+    await running.run().result;
+    assert.equal(verdicts.asked.commit.length, 1, way);
+  }
+});
+
 test("a public agent skips the check for a step that plainly keeps nothing", async () => {
   const site = shop();
   const verdicts = checks();

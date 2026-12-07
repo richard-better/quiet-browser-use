@@ -164,6 +164,11 @@ export class PageSession {
   private session?: Promise<Session>;
   /** Every page this agent read, newest last, to check quoted evidence against. */
   private readonly read: { url: string; text: string; raw: string; shown?: string }[] = [];
+  /**
+   * What the browser's searches of the page found, since the page's address last changed: refs
+   * there are as current as the snapshot's own, beyond the part it shows.
+   */
+  private found: string[] = [];
   /** What it did, one line a step, for the finish check. */
   private readonly steps: string[] = [];
   private finishChecks = 0;
@@ -311,6 +316,7 @@ export class PageSession {
       if (fields.length)
         this.selections = `Historical form selections from ${this.latest.url} (evidence refs only, not current action targets):\n${fields.join("\n")}`;
     }
+    if (page.url !== this.latest?.url) this.found = [];
     this.latest = page;
     this.current = page;
     this.read.push({ url: page.url, text: squeeze(page.full), raw: page.full });
@@ -364,11 +370,11 @@ export class PageSession {
     if ("ref" in action && action.ref) {
       const ref = action.ref;
       const named = (text: string) => ariaElements(text).find((candidate) => candidate.ref === ref);
-      // A ref can come from a search of this page, beyond the part the snapshot shows.
-      const found = this.read.findLast(
-        (entry) => entry.url === page.url && entry.raw.includes(`[ref=${ref}]`),
-      );
-      return named(page.text) ?? (found && named(found.raw));
+      // A ref can come from a search of this page, beyond the part the snapshot shows. Only the
+      // browser's own search results count: other text read under this address, such as an
+      // extracted copy, is the site's and could name a control anything.
+      const found = page === this.latest ? this.found.findLast((block) => named(block)) : undefined;
+      return named(page.text) ?? (found && named(found));
     }
     if (action.type !== "click_at") return undefined;
     // It only names the click for the check, which every click at a point still gets: the page
@@ -503,8 +509,10 @@ export class PageSession {
     // Search adds no-match messages and separators; only actual page blocks count as evidence.
     if (found.url)
       for (const block of found.text.split("\n---\n"))
-        if (/^\s*- /.test(block))
+        if (/^\s*- /.test(block)) {
           this.read.push({ url: found.url, text: squeeze(block), raw: block });
+          if (found.url === this.latest?.url) this.found.push(block);
+        }
     const ref = ariaElements(found.text)[0]?.ref;
     if (ref) await session.reveal(ref).catch(() => {});
     this.steps.push(`find ${JSON.stringify(text)}`.slice(0, 160));
