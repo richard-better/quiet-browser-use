@@ -147,6 +147,12 @@ export async function createBrowserFixture() {
       );
       return;
     }
+    if (path.pathname === "/slow-receipt") {
+      // Longer than a wait's still window, so only a pending request keeps the wait going.
+      await new Promise((resolve) => setTimeout(resolve, 6_500));
+      response.end("Saved as REF-711");
+      return;
+    }
     if (path.pathname === "/receipt") {
       await new Promise((resolve) => setTimeout(resolve, 300));
       response.end("Saved as REF-710");

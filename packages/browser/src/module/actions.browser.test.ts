@@ -67,6 +67,37 @@ function refAt(text: string, line: RegExp) {
   return ref;
 }
 
+test("a wait for text ends early on a page that stopped changing without it", async () => {
+  const s = await setup("<h1>Results</h1><p>Three flights found.</p>");
+  try {
+    const started = performance.now();
+    const waited = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "wait", text: "Best departing flights", timeoutMs: 30_000 },
+    });
+    assert.equal(waited.status, "failed");
+    assert.match(waited.message!, /did not appear, and the page has not changed for 5 s/);
+    assert.ok(performance.now() - started < 10_000);
+  } finally {
+    await s.close();
+  }
+});
+
+test("a wait for text keeps waiting while the request that brings it is pending", async () => {
+  const s = await setup(
+    "<output></output><script>fetch('/slow-receipt').then((r) => r.text()).then((t) => { document.querySelector('output').textContent = t; })</script>",
+  );
+  try {
+    const waited = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "wait", text: "REF-711", timeoutMs: 30_000 },
+    });
+    assert.equal(waited.status, "succeeded", waited.message);
+  } finally {
+    await s.close();
+  }
+});
+
 test("waits cover text disappearance, URL glob and regex, element state, settle and timeout", async () => {
   const s = await setup(
     '<p id="loading">Loading</p><button disabled>Continue</button><input type="checkbox" aria-label="Ready">',

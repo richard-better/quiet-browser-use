@@ -159,6 +159,9 @@ function batchStepStatus(interruptedBeforeDispatch: boolean, status: BrowserResu
   return status === "uncertain" ? "uncertain" : "failed";
 }
 
+/** How recent a pending request must be to count as the page still loading during a wait. */
+const STILL_NETWORK_MILLISECONDS = 15_000;
+
 function formatIdentity(identity: { role: string; name: string } | null) {
   if (!identity) return "<no accessible element>";
   const name = identity.name.length > 120 ? `${identity.name.slice(0, 117)}...` : identity.name;
@@ -2040,8 +2043,21 @@ export class BrowserModule {
               );
               break;
             case "wait":
-              await waitForCondition(page, action, target, this.timeout, guard, (timeout) =>
-                this.settle(tab, signal, timeout),
+              await waitForCondition(
+                page,
+                action,
+                target,
+                this.timeout,
+                guard,
+                (timeout) => this.settle(tab, signal, timeout),
+                () => {
+                  // A request pending for long is a long poll or a stream, not the page loading.
+                  const now = performance.now();
+                  const loading = [...tab.network.pending.values()].some(
+                    (began) => now - began < STILL_NETWORK_MILLISECONDS,
+                  );
+                  return loading ? 0 : now - tab.network.activity;
+                },
               );
               break;
           }
