@@ -15,6 +15,7 @@ import type {
 } from "@quietlabs/browser-contract";
 import type { PageChecks } from "../page-checks";
 import { createBrowserAgent, type BrowserAgentModel, type BrowserAgentOptions } from "./agent";
+import type { BrowserAgentEvent } from "./tools";
 
 /**
  * A shop of two pages behind a fake capability: the start page, with a detail link, a reference
@@ -647,6 +648,43 @@ test("a click at a point of the screenshot is checked by the element there", asy
   // A point on nothing the snapshot shows, such as a canvas, is checked by its coordinates.
   const canvas = await clickAt({ x: 120, y: 300 });
   assert.deepEqual(canvas.asked, ["click at (120, 300) on the screenshot"]);
+});
+
+test("each model call and tool call is timed apart, so a trace splits model time from browser time", async () => {
+  const site = shop();
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const execute = site.capability.execute.bind(site.capability);
+  const browser: BrowserCapability = {
+    ...site.capability,
+    async execute(name, input) {
+      if (name === "browser_open") await wait(80);
+      return await execute(name, input);
+    },
+  };
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [report('{"answer":"24 EUR"}')] }),
+  ]);
+  const slow: BrowserAgentModel = {
+    ...model,
+    streamFn: async (...args) => {
+      await wait(20);
+      return await model.streamFn(...args);
+    },
+  };
+  const events: BrowserAgentEvent[] = [];
+  await agent({ model: slow, browser, onEvent: (event) => events.push(event) }).run().result;
+  const calls = events.flatMap((event) => (event.type === "model" ? [event] : []));
+  assert.equal(calls.length, 2);
+  for (const call of calls) {
+    assert.ok(call.ms >= 15 && call.ms < 70, `model call took ${call.ms} ms`);
+    assert.deepEqual(call.usage, { input: 10, cached: 0, output: 1 });
+  }
+  const navigate = events.find((event) => event.type === "tool" && event.tool === "page_navigate");
+  assert.ok(
+    navigate?.type === "tool" && navigate.ms >= 75,
+    `navigate took ${JSON.stringify(navigate)}`,
+  );
 });
 
 test("a run that stops without reporting is reminded once, then ends blocked", async () => {
