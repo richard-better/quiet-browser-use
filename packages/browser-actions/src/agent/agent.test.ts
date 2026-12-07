@@ -88,7 +88,11 @@ function shop() {
             tab: "k1",
             observation: {
               ...observation(),
-              text: `- paragraph [ref=k1:e2]: found ${String(given.search)}`,
+              // "Done" is a control below the part of the page a snapshot shows.
+              text:
+                given.search === "Done"
+                  ? '- button "Done" [ref=k1:e9]'
+                  : `- paragraph [ref=k1:e2]: found ${String(given.search)}`,
             },
           };
         const result = { status: "succeeded" as const, tab: "k1", observation: observation() };
@@ -357,6 +361,20 @@ test("a public agent's own session is asked about the session; a tab it was give
     await askedOn({}, [open, call("page_handoff", { reason: "A captcha the page shows." })]),
     "owner",
   );
+});
+
+test("a control found by search is known to the check, so a plain click there skips it", async () => {
+  const site = shop();
+  const verdicts = checks();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_find", { text: "Done" })] }),
+    () => ({ calls: [call("page_click", { ref: "k1:e9" })] }),
+    () => ({ calls: [report("Clicked.", [], "blocked")] }),
+  ]);
+  await agent({ model, browser: site.capability, checks: verdicts.checks }).run().result;
+  assert.deepEqual(verdicts.asked.commit, []);
+  assert.equal(site.acts().length, 1);
 });
 
 test("a public agent skips the check for a step that plainly keeps nothing", async () => {

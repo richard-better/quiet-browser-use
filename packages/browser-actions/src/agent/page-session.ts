@@ -361,8 +361,15 @@ export class PageSession {
     action: BrowserAction,
   ): Promise<AriaElement | undefined> {
     const elements = () => ariaElements(page.text);
-    if ("ref" in action && action.ref)
-      return elements().find((candidate) => candidate.ref === action.ref);
+    if ("ref" in action && action.ref) {
+      const ref = action.ref;
+      const named = (text: string) => ariaElements(text).find((candidate) => candidate.ref === ref);
+      // A ref can come from a search of this page, beyond the part the snapshot shows.
+      const found = this.read.findLast(
+        (entry) => entry.url === page.url && entry.raw.includes(`[ref=${ref}]`),
+      );
+      return named(page.text) ?? (found && named(found.raw));
+    }
     if (action.type !== "click_at") return undefined;
     // It only names the click for the check, which every click at a point still gets: the page
     // may change between this reading and the click.
