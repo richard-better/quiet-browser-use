@@ -81,10 +81,15 @@ test("same observed identity treats flight durations as live values", () => {
   );
 });
 
-test("same observed identity keeps a control that lost its name or gained a suffix", () => {
-  // Google Flights: the origin combobox empties as its overlay input opens.
+test("same observed identity keeps a text field whose name changed and a control that gained a live value", () => {
+  // Google Flights: the origin combobox empties as its overlay input opens, and is named again as
+  // it closes.
   assert.equal(
     sameObservedIdentity({ role: "combobox", name: "Where from?" }, { role: "combobox", name: "" }),
+    true,
+  );
+  assert.equal(
+    sameObservedIdentity({ role: "combobox", name: "" }, { role: "combobox", name: "Where from?" }),
     true,
   );
   // Google Flights: a date cell gains its fare after the calendar opens.
@@ -97,7 +102,7 @@ test("same observed identity keeps a control that lost its name or gained a suff
   );
 });
 
-test("same observed identity rejects a suffix that changes a word, and a name an unnamed control gained", () => {
+test("same observed identity rejects a changed word, an emptied or gained name off a text field, and a suffix in words", () => {
   assert.equal(
     sameObservedIdentity(
       { role: "button", name: "Flight 1" },
@@ -111,6 +116,25 @@ test("same observed identity rejects a suffix that changes a word, and a name an
   );
   assert.equal(
     sameObservedIdentity({ role: "button", name: "Where from?" }, { role: "combobox", name: "" }),
+    false,
+  );
+  assert.equal(
+    sameObservedIdentity({ role: "button", name: "Continue" }, { role: "button", name: "" }),
+    false,
+  );
+  // A suffix in words can change what the control does.
+  assert.equal(
+    sameObservedIdentity(
+      { role: "button", name: "Continue" },
+      { role: "button", name: "Continue and pay" },
+    ),
+    false,
+  );
+  assert.equal(
+    sameObservedIdentity(
+      { role: "button", name: "Continue" },
+      { role: "button", name: "Continue - confirm purchase" },
+    ),
     false,
   );
 });

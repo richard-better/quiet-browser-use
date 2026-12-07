@@ -12,14 +12,25 @@ export function sameObservedIdentity(
 ) {
   if (observed.role !== current.role) return false;
   if (stableName(observed.name) === stableName(current.name)) return true;
-  // A control that lost its name, as a combobox does when its overlay input takes over, or whose
-  // name gained a suffix, as a date cell does when its fare arrives, still names what was seen.
-  // A recycled control names something else instead.
+  // A text field's name comes and goes as its overlay input opens and closes; typing into the same
+  // node still types into that field.
+  if (TEXT_FIELDS.has(current.role)) return true;
+  // A control whose name gained a live value, as a date cell does when its fare arrives, still
+  // names what was seen. A recycled control names something else instead, and a suffix in words
+  // could change what the control does ("Continue" to "Continue and pay").
   const was = observed.name.trim().toLocaleLowerCase();
   const now = current.name.trim().toLocaleLowerCase();
-  if (!was) return false;
-  return now === "" || (now.startsWith(was) && !/[\p{L}\p{N}]/u.test(now.charAt(was.length)));
+  const suffix = now.slice(was.length);
+  return (
+    was !== "" &&
+    now.startsWith(was) &&
+    /^[^\p{L}\p{N}]/u.test(suffix) &&
+    suffix.length <= 48 &&
+    /\d/.test(suffix)
+  );
 }
+
+const TEXT_FIELDS = new Set(["textbox", "combobox", "searchbox", "spinbutton"]);
 
 /**
  * The role and name the observation would give the element now: its entry in a fresh snapshot of
