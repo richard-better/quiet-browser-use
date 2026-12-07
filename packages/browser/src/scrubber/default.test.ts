@@ -15,7 +15,8 @@ test("redacts provider keys, bearer values and secret parameters", () => {
     'body {"token":"tok_secret_value_9","name":"ok"}',
     "jwt eyJhbGciOiJub25lIn0.eyJqdGkiOiJhYmMifQ.c2lnbmF0dXJl_padding",
     "slack xoxb-1234567890-abcdefghij",
-    "aws AKIAIOSFODNN7EXAMPLE and google AIzaSyA1234567890abcdefghijklmnopqrstuv",
+    // Split so GitHub secret scanning does not flag the fake key in this public repository.
+    `aws AKIAIOSFODNN7EXAMPLE and google ${"AIza"}SyA1234567890abcdefghijklmnopqrstuv`,
   ].join("\n");
   const scrubbed = scrubSecrets(text);
   assert.doesNotMatch(scrubbed, /sk-proj|ghp_|ya29|abcd1234efgh|tok_secret|eyJ|xoxb-|AKIA|AIza/u);
