@@ -32,14 +32,16 @@ export function pointerOf(page: Page): Point {
 /**
  * The points a pointer passes through on its way from `from` to `to`, ending exactly on `to`. The path is a
  * cubic Bezier whose control points are pushed off the straight line, so the hand bows a little; longer moves
- * get more points, between 8 and 24.
+ * get more points, between 6 and 16.
  */
 export function bezierPath(from: Point, to: Point, random: () => number = Math.random): Point[] {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   const distance = Math.hypot(dx, dy);
-  const steps = Math.min(24, Math.max(8, Math.round(distance / 30)));
-  const normal = distance === 0 ? { x: 0, y: 0 } : { x: -dy / distance, y: dx / distance };
+  const steps = Math.min(16, Math.max(6, Math.round(distance / 40)));
+  // Rounding in the curve's weights would move a pointer that has nowhere to go.
+  if (distance === 0) return Array.from({ length: steps }, () => ({ x: to.x, y: to.y }));
+  const normal = { x: -dy / distance, y: dx / distance };
   const jitter = (scale: number) => (random() * 2 - 1) * scale;
   // Control points sit a little off the line, on one side for both, so the path bows like a hand's.
   const bow = jitter(0.15) * distance;
@@ -65,7 +67,10 @@ export function bezierPath(from: Point, to: Point, random: () => number = Math.r
   });
 }
 
-/** Moves the pointer from `from` to `to` one event at a time, 4 to 12 ms apart. Returns `to`. */
+/**
+ * Moves the pointer from `from` to `to` one event at a time, 2 to 6 ms apart, as a quick hand and
+ * a high-rate mouse report it: a move takes about 100 ms. Returns `to`.
+ */
 export async function move(
   page: Page,
   from: Point,
@@ -79,7 +84,7 @@ export async function move(
     guard();
     await page.mouse.move(point.x, point.y);
     pointers.set(page, point);
-    if (index < path.length - 1) await sleep(randomBetween(4, 12), undefined, { signal });
+    if (index < path.length - 1) await sleep(randomBetween(2, 6), undefined, { signal });
   }
   return to;
 }

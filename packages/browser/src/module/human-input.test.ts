@@ -11,7 +11,7 @@ function seeded(seed: number) {
   };
 }
 
-test("a human path ends exactly on its target and has 8 to 24 points by distance", () => {
+test("a human path ends exactly on its target and has 6 to 16 points by distance", () => {
   const from = { x: 10, y: 20 };
   for (const to of [
     { x: 14, y: 22 },
@@ -21,12 +21,12 @@ test("a human path ends exactly on its target and has 8 to 24 points by distance
     const path = bezierPath(from, to, seeded(7));
     assert.deepEqual(path.at(-1), to);
     assert.ok(
-      path.length >= 8 && path.length <= 24,
+      path.length >= 6 && path.length <= 16,
       `${path.length} points for ${JSON.stringify(to)}`,
     );
   }
-  assert.equal(bezierPath(from, { x: 14, y: 22 }, seeded(7)).length, 8);
-  assert.equal(bezierPath(from, { x: 1900, y: 1000 }, seeded(7)).length, 24);
+  assert.equal(bezierPath(from, { x: 14, y: 22 }, seeded(7)).length, 6);
+  assert.equal(bezierPath(from, { x: 1900, y: 1000 }, seeded(7)).length, 16);
 });
 
 test("a human path starts near its origin and bows a little off the straight line", () => {
@@ -56,6 +56,6 @@ test("the same seed gives the same path", () => {
 test("a move to the same point still yields a path that ends on it", () => {
   const point = { x: 60, y: 60 };
   const path = bezierPath(point, point, seeded(1));
-  assert.equal(path.length, 8);
+  assert.equal(path.length, 6);
   assert.ok(path.every((step) => step.x === 60 && step.y === 60));
 });
