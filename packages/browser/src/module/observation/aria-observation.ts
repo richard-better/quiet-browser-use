@@ -24,8 +24,12 @@ import { searchSnapshot } from "./aria-search";
 import { transparentRefs, withoutTransparent } from "./aria-transparent";
 import { detectVerification, EMPTY_VERIFICATION, type VerificationElement } from "./verification";
 
-/** One page of snapshot text; a longer snapshot continues on `nextPage`. */
-export const ARIA_PAGE_CHARACTERS = 40_000;
+/**
+ * One page of snapshot text; a longer snapshot continues on `nextPage`. A model's request takes
+ * longer the more it carries (a median 1.8 s under 8,000 tokens, 3.0 s over 30,000 on Google
+ * Flights), and a page's first part holds what a task acts on first, so parts are short.
+ */
+export const ARIA_PAGE_CHARACTERS = 16_000;
 const SNAPSHOT_TIMEOUT = 8_000;
 
 export type AriaObservation = Pick<
