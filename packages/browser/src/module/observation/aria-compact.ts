@@ -16,7 +16,23 @@ import { z } from "zod";
 import { evaluateIsolated } from "./isolated";
 
 /** Roles that only group what they hold, which give way to the one element they hold. */
-const WRAPPERS = new Set(["generic", "group", "none", "presentation", "listitem", "cell"]);
+const WRAPPERS = new Set([
+  "generic",
+  "group",
+  "none",
+  "presentation",
+  "listitem",
+  "cell",
+  "gridcell",
+]);
+/**
+ * Roles that only carry text, whose line goes when the elements around it already say that text:
+ * a calendar day's number under its button "Saturday, January 9, 2027", or a flight card's times
+ * and price under the button named with all of them.
+ */
+const TEXT_ROLES = new Set(["generic", "text", "none", "presentation", "paragraph", "img"]);
+/** Attributes that leave a text line's meaning to its text. */
+const PLAIN_ATTRS = /^(?:ref=|aria-hidden$|offscreen$|cursor=pointer$)/u;
 /** Roles that say nothing when they hold nothing. A table's empty cell keeps its column. */
 const EMPTY = new Set([
   "generic",
@@ -81,6 +97,67 @@ function bare(node: Node, keep: ReadonlySet<string>) {
   return node.children.every((child) => child.parsed !== undefined);
 }
 
+const fold = (text: string) => text.replace(/\s+/gu, " ").trim().toLowerCase();
+
+/** The texts a line says of itself: its name and its value. */
+const textsOf = (line: AriaLine) =>
+  [line.name, line.value].flatMap((text) => (text && fold(text) ? [fold(text)] : []));
+
+/** Whether `text` appears in `said` as whole words, so "9" is said by "January 9" but not "19". */
+function within(text: string, said: readonly string[]) {
+  return said.some((whole) => {
+    let at = whole.indexOf(text);
+    while (at !== -1) {
+      const before = whole[at - 1];
+      const after = whole[at + text.length];
+      const word = (char: string | undefined) => char !== undefined && /[\p{L}\p{N}]/u.test(char);
+      if (!word(before) && !word(after)) return true;
+      at = whole.indexOf(text, at + 1);
+    }
+    return false;
+  });
+}
+
+/**
+ * The lines that only repeat what the lines around them say: a text line whose every text the
+ * elements holding it already say, with nothing under it but such lines. A line marked
+ * `[aria-hidden]` is a copy drawn for the eye, so what its siblings say counts too, as for a
+ * field's value repeated beside it; one with no letter or digit, a separator dot, says nothing.
+ */
+function repeats(nodes: Node[], keep: ReadonlySet<string>) {
+  const found = new Set<Node>();
+  const visit = (node: Node, said: readonly string[], siblings: readonly string[]): boolean => {
+    const { parsed } = node;
+    const own = parsed ? textsOf(parsed) : [];
+    const inner = [...said, ...own];
+    const kidTexts = node.children.map((child) => (child.parsed ? textsOf(child.parsed) : []));
+    let all = node.children.length > 0 || own.length > 0;
+    node.children.forEach((child, at) => {
+      if (
+        !visit(
+          child,
+          inner,
+          kidTexts.flatMap((texts, other) => (other === at ? [] : texts)),
+        )
+      )
+        all = false;
+    });
+    if (!parsed || !TEXT_ROLES.has(parsed.role) || !all) return false;
+    if (!parsed.attrs.every((attr) => PLAIN_ATTRS.test(attr))) return false;
+    const ref = refOf(parsed);
+    if (ref !== undefined && keep.has(ref)) return false;
+    const hidden = parsed.attrs.includes("aria-hidden");
+    const context = hidden ? [...said, ...siblings] : said;
+    const repeated = own.every(
+      (text) => within(text, context) || (hidden && !/[\p{L}\p{N}]/u.test(text)),
+    );
+    if (repeated) found.add(node);
+    return repeated;
+  };
+  for (const node of nodes) visit(node, [], []);
+  return found;
+}
+
 /** A same-origin address as its path, which reads the same against the observed page. */
 function shortUrl(line: string, origin: string | undefined) {
   if (origin === undefined) return line;
@@ -112,6 +189,8 @@ export function compactAria(
   options: { keep?: ReadonlySet<string>; origin?: string } = {},
 ) {
   const keep = options.keep ?? new Set<string>();
+  const roots = tree(snapshot.split("\n"));
+  const repeated = repeats(roots, keep);
   const out: string[] = [];
   /** Emits the node's lines `shift` columns to the left; a dropped node's children take its place. */
   const emit = (nodes: Node[], shift: number) => {
@@ -125,6 +204,8 @@ export function compactAria(
       let line = node.line.slice(Math.min(shift, node.indent));
       if (node.parsed && CONTROL_ROLES.has(node.parsed.role))
         line = line.replace(" [cursor=pointer]", "");
+      // A line whose children all went says nothing follows it.
+      if (node.children.length && !shownLines(node).length) line = line.replace(/:$/u, "");
       out.push(shortUrl(line, options.origin));
       emit(node.children, shift);
     }
@@ -135,11 +216,16 @@ export function compactAria(
     const known = memo.get(node);
     if (known) return known;
     let verdict: "drop" | "lift" | "keep" = "keep";
-    if (bare(node, keep)) {
+    if (repeated.has(node)) verdict = "drop";
+    else if (clickableWrapper(node, keep)) {
+      // A pointer cursor on a wrapper of one control says only that the control is clickable.
+      const shown = shownLines(node);
+      if (shown.length === 1 && CONTROL_ROLES.has(shown[0]!.parsed!.role)) verdict = "lift";
+    } else if (bare(node, keep)) {
       const role = node.parsed!.role;
       // What the node holds once its own children are compacted: an empty wrapper inside it
       // leaves no line for it to group.
-      const held = shownCount(node);
+      const held = shownLines(node).length;
       if (held === 0) verdict = EMPTY.has(role) ? "drop" : "keep";
       // A table's row groups (its head and body) hold rows the table already groups.
       else if (role === "rowgroup" || (held === 1 && WRAPPERS.has(role))) verdict = "lift";
@@ -147,16 +233,26 @@ export function compactAria(
     memo.set(node, verdict);
     return verdict;
   };
-  /** How many lines a lifted node puts in its place. */
-  const shownCount = (node: Node): number =>
-    node.children.reduce(
-      (count, child) =>
-        count +
-        (compacted(child) === "drop" ? 0 : compacted(child) === "lift" ? shownCount(child) : 1),
-      0,
+  /** The nodes whose lines a node's children leave in its place. */
+  const shownLines = (node: Node): Node[] =>
+    node.children.flatMap((child) =>
+      compacted(child) === "drop" ? [] : compacted(child) === "lift" ? shownLines(child) : [child],
     );
-  emit(tree(snapshot.split("\n")), 0);
+  emit(roots, 0);
   return out.join("\n");
+}
+
+/** A wrapper with a pointer cursor and nothing else of its own. */
+function clickableWrapper(node: Node, keep: ReadonlySet<string>) {
+  const { parsed } = node;
+  if (!parsed || !WRAPPERS.has(parsed.role) || !parsed.attrs.includes("cursor=pointer"))
+    return false;
+  if (parsed.name !== undefined || parsed.value !== undefined) return false;
+  if (!parsed.attrs.every((attr) => attr.startsWith("ref=") || attr === "cursor=pointer"))
+    return false;
+  const ref = refOf(parsed);
+  if (ref !== undefined && keep.has(ref)) return false;
+  return node.children.every((child) => child.parsed !== undefined);
 }
 
 /** Elements scanned per frame, so a huge document costs a bounded amount of layout reads. */
