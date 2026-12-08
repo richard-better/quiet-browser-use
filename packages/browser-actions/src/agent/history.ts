@@ -1,16 +1,19 @@
 /**
  * What a request carries of the agent's history. Every page tool result ends with the page's
  * snapshot; once a later result shows the page again, an earlier snapshot of more than
- * `KEPT_SNAPSHOT` characters leaves the request, replaced by a line saying so. Only the newest
- * `SCREENSHOTS_IN_CONTEXT` screenshots stay as images.
+ * `KEPT_SNAPSHOT` characters is superseded, and superseded snapshots leave the request together,
+ * each replaced by a line saying so and its list of changes shortened, once they pass
+ * `STALE_SNAPSHOTS` characters. Only the newest `SCREENSHOTS_IN_CONTEXT` screenshots stay as
+ * images.
  *
- * What is cut follows from the history alone, so the same history always gives the same request,
- * and a request begins with the previous one up to the snapshot the newest result supersedes,
- * which keeps the provider's prompt cache valid for everything before it. Quiet's runtime kept
- * superseded snapshots until they passed a budget of 40,000 to 150,000 characters and then cut
- * them all at once; on Online-Mind2Web's pages (a median 16,000 characters) that kept several
- * stale pages in every request and rewrote the request from its first page at every cut. The
- * benchmark's tool loop cut each as soon as it was superseded (round 5), and this does the same.
+ * What is cut follows from the history alone, so the same history always gives the same request.
+ * Cutting in batches is for the provider's prompt cache, which serves a request only the whole of
+ * an earlier one: a request that changed any earlier message was read afresh after the cached
+ * system prompt. Cutting each snapshot as soon as it was superseded (benchmark round 5, on the
+ * belief that a cache serves any shared start) left 3,328 of 27,051 input tokens cached on Google
+ * Flights (batch 2026-12-07T23-59-14.926Z), where an unchanged history had 27,520 of 34,294. A
+ * stale page costs a twentieth of a fresh one in the cache, so keeping a few until a cut costs
+ * less than reading the whole history afresh at every turn.
  */
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
@@ -18,6 +21,12 @@ import { EFFECT_LINES, SNAPSHOT_MARKER, SUPERSEDED } from "../page";
 
 /** A superseded snapshot of at most this many characters stays: it costs little. */
 export const KEPT_SNAPSHOT = 4_000;
+
+/** Superseded snapshots stay until together they pass this many characters, then all go. */
+export const STALE_SNAPSHOTS = 60_000;
+
+/** How much of a superseded result's list of changes stays, as the record of what it did. */
+export const KEPT_CHANGES = 1_000;
 
 /** Enough to compare the page before and after a visual action. */
 export const SCREENSHOTS_IN_CONTEXT = 2;
@@ -53,12 +62,42 @@ function snapshotsIn(messages: readonly AgentMessage[]): Located[] {
   return found;
 }
 
-/** The text with its snapshot replaced by the superseded line. */
+/** The text with its snapshot replaced by the superseded line and its changes shortened. */
 function stub(text: string) {
   const at = text.lastIndexOf(SNAPSHOT_MARKER);
   return at < 0
     ? `[Older page_find result removed. Refs remain valid as evidenceRefs. Find the text again if needed.]`
-    : `${text.slice(0, at)}${SNAPSHOT_MARKER}${SUPERSEDED}`;
+    : `${shortenChanges(text.slice(0, at))}${SNAPSHOT_MARKER}${SUPERSEDED}`;
+}
+
+/**
+ * A result's head with its changed lines cut to their first `KEPT_CHANGES` characters: the rest
+ * only pointed into the snapshot it loses.
+ */
+function shortenChanges(head: string) {
+  const lines = head.split("\n");
+  const start = lines.indexOf(EFFECT_LINES.changed);
+  if (start < 0) return head;
+  let end = start + 1;
+  while (end < lines.length && /^\s*- /u.test(lines[end]!)) end++;
+  const kept: string[] = [];
+  let size = 0;
+  for (const line of lines.slice(start + 1, end)) {
+    if (size + line.length + 1 > KEPT_CHANGES) break;
+    kept.push(line);
+    size += line.length + 1;
+  }
+  const cut = end - start - 1 - kept.length;
+  // The note that more changes are in the snapshot follows the lines, and goes with it.
+  const rest = lines.slice(end).filter((line) => !/^\[\d+ more changed lines are in/u.test(line));
+  return [
+    ...lines.slice(0, start + 1),
+    ...kept,
+    ...(cut || rest.length < lines.length - end
+      ? ["[More changes were listed with the snapshot that was removed.]"]
+      : []),
+    ...rest,
+  ].join("\n");
 }
 
 function replaceText(messages: AgentMessage[], located: Located, text: string) {
@@ -108,8 +147,14 @@ function supersedes(later: ReturnType<typeof shownPart>, earlier: ReturnType<typ
   );
 }
 
-/** `messages` with every superseded snapshot over `KEPT_SNAPSHOT` characters left out. */
-export function collapseSupersededSnapshots(messages: AgentMessage[]): AgentMessage[] {
+/**
+ * `messages` with superseded snapshots over `KEPT_SNAPSHOT` characters left out: all those
+ * superseded so far, each time the ones not yet left out pass `budget` characters together.
+ */
+export function collapseSupersededSnapshots(
+  messages: AgentMessage[],
+  budget = STALE_SNAPSHOTS,
+): AgentMessage[] {
   const snapshots = snapshotsIn(messages);
   let current: ReturnType<typeof shownPart> | undefined;
   const parts = snapshots.map((snapshot) => {
@@ -117,24 +162,35 @@ export function collapseSupersededSnapshots(messages: AgentMessage[]): AgentMess
     // Find results carry page lines only; they belong to the last observed tab and URL.
     return current ?? shownPart(snapshot.text);
   });
-  const cut = snapshots.filter(
-    (snapshot, index) =>
-      snapshot.text.length - snapshot.text.lastIndexOf(SNAPSHOT_MARKER) > KEPT_SNAPSHOT &&
-      snapshots
-        .slice(index + 1)
-        .some(
-          (later, offset) =>
-            later.text.includes(SNAPSHOT_MARKER) &&
-            (snapshot.text.includes(SNAPSHOT_MARKER)
-              ? supersedes(parts[index + 1 + offset]!, parts[index]!)
-              : parts[index + 1 + offset]!.tab === parts[index]!.tab &&
-                (parts[index + 1 + offset]!.url !== parts[index]!.url ||
-                  parts[index + 1 + offset]!.acted)),
-        ),
-  );
-  if (!cut.length) return messages;
+  const size = (snapshot: Located) =>
+    snapshot.text.length - snapshot.text.lastIndexOf(SNAPSHOT_MARKER);
+  /** Whether the snapshot at `later` supersedes the one (or the find) at `earlier`. */
+  const outdates = (later: number, earlier: number) =>
+    snapshots[later]!.text.includes(SNAPSHOT_MARKER) &&
+    (snapshots[earlier]!.text.includes(SNAPSHOT_MARKER)
+      ? supersedes(parts[later]!, parts[earlier]!)
+      : parts[later]!.tab === parts[earlier]!.tab &&
+        (parts[later]!.url !== parts[earlier]!.url || parts[later]!.acted));
+  // Replays the history one result at a time, as the requests before this one were made, so a
+  // cut an earlier request made stays made and nothing else before the newest result changes.
+  const stale = new Set<number>();
+  const cut = new Set<number>();
+  let waiting = 0;
+  for (let later = 1; later < snapshots.length; later++) {
+    for (let earlier = 0; earlier < later; earlier++) {
+      if (stale.has(earlier) || size(snapshots[earlier]!) <= KEPT_SNAPSHOT) continue;
+      if (!outdates(later, earlier)) continue;
+      stale.add(earlier);
+      waiting += size(snapshots[earlier]!);
+    }
+    if (waiting > budget) {
+      for (const index of stale) cut.add(index);
+      waiting = 0;
+    }
+  }
+  if (!cut.size) return messages;
   const result = [...messages];
-  for (const snapshot of cut) replaceText(result, snapshot, stub(snapshot.text));
+  for (const index of cut) replaceText(result, snapshots[index]!, stub(snapshots[index]!.text));
   return result;
 }
 
@@ -162,7 +218,7 @@ export function keepNewestScreenshots(messages: AgentMessage[], keep = SCREENSHO
     .toReversed();
 }
 
-/** What a request carries of `messages`. */
-export function requestHistory(messages: AgentMessage[]) {
-  return collapseSupersededSnapshots(keepNewestScreenshots(messages));
+/** What a request carries of `messages`; `budget` is the stale snapshots' (`STALE_SNAPSHOTS`). */
+export function requestHistory(messages: AgentMessage[], budget = STALE_SNAPSHOTS) {
+  return collapseSupersededSnapshots(keepNewestScreenshots(messages), budget);
 }
