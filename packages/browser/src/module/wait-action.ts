@@ -50,11 +50,12 @@ export async function waitForCondition(
     }
   }
   const deadline = performance.now() + limit;
-  // A wait for text to appear ends early once the page has stopped changing without showing it:
-  // models wait for headings they guess, and a still page will not show one.
+  // A wait for text ends early once the page has stopped changing with the text still missing,
+  // or still shown: models wait for headings they guess, and for loading text a page keeps after
+  // loading (Google Flights' "Loading results"), and a still page will not change either.
   let still = { length: -1, since: performance.now(), checked: 0 };
   const stopped = async () => {
-    if (!action.text || action.gone) return false;
+    if (!action.text) return false;
     const now = performance.now();
     if (now - still.checked < STILL_CHECK_MILLISECONDS) return false;
     const length = await page.evaluate(() => document.body?.innerText.length ?? 0).catch(() => -1);
@@ -89,7 +90,7 @@ export async function waitForCondition(
     }
     if (await stopped())
       throw new ActionRefused(
-        `Text "${action.text}" did not appear, and the page has not changed for ${STILL_MILLISECONDS / 1000} s. Read the page: what it shows now is probably all it will show.`,
+        `Text "${action.text}" ${action.gone ? "is still shown" : "did not appear"}, and the page has not changed for ${STILL_MILLISECONDS / 1000} s. Read the page: what it shows now is probably all it will show.`,
       );
     await new Promise((resolve) =>
       setTimeout(resolve, Math.min(50, Math.max(0, deadline - performance.now()))),
