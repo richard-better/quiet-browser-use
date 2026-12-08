@@ -31,6 +31,12 @@ const WRAPPERS = new Set([
  * and price under the button named with all of them.
  */
 const TEXT_ROLES = new Set(["generic", "text", "none", "presentation", "paragraph", "img"]);
+/**
+ * How far around a line its repeated text is looked for, so a page of many thousand siblings or
+ * a deep nesting costs time in proportion to its lines.
+ */
+const NEAR_SIBLINGS = 8;
+const SAYING_ANCESTORS = 6;
 /** Attributes that leave a text line's meaning to its text. */
 const PLAIN_ATTRS = /^(?:ref=|aria-hidden$|offscreen$|cursor=pointer$)/u;
 /** Roles that say nothing when they hold nothing. A table's empty cell keeps its column. */
@@ -126,35 +132,35 @@ function within(text: string, said: readonly string[]) {
  */
 function repeats(nodes: Node[], keep: ReadonlySet<string>) {
   const found = new Set<Node>();
-  const visit = (node: Node, said: readonly string[], siblings: readonly string[]): boolean => {
+  /** The texts of the siblings near `nodes[at]`, which a copy drawn for the eye sits beside. */
+  const near = (siblings: Node[], at: number) =>
+    siblings
+      .slice(Math.max(0, at - NEAR_SIBLINGS), at + NEAR_SIBLINGS + 1)
+      .flatMap((sibling) =>
+        sibling === siblings[at] || !sibling.parsed ? [] : textsOf(sibling.parsed),
+      );
+  const visit = (node: Node, said: readonly string[], siblings: Node[], at: number): boolean => {
     const { parsed } = node;
     const own = parsed ? textsOf(parsed) : [];
-    const inner = [...said, ...own];
-    const kidTexts = node.children.map((child) => (child.parsed ? textsOf(child.parsed) : []));
+    // The nearest ancestors' texts, a bounded number, are what a line's text repeats.
+    const inner = [...said, ...own].slice(-SAYING_ANCESTORS);
     let all = node.children.length > 0 || own.length > 0;
-    node.children.forEach((child, at) => {
-      if (
-        !visit(
-          child,
-          inner,
-          kidTexts.flatMap((texts, other) => (other === at ? [] : texts)),
-        )
-      )
-        all = false;
+    node.children.forEach((child, index) => {
+      if (!visit(child, inner, node.children, index)) all = false;
     });
     if (!parsed || !TEXT_ROLES.has(parsed.role) || !all) return false;
     if (!parsed.attrs.every((attr) => PLAIN_ATTRS.test(attr))) return false;
     const ref = refOf(parsed);
     if (ref !== undefined && keep.has(ref)) return false;
     const hidden = parsed.attrs.includes("aria-hidden");
-    const context = hidden ? [...said, ...siblings] : said;
+    const context = hidden ? [...said, ...near(siblings, at)] : said;
     const repeated = own.every(
       (text) => within(text, context) || (hidden && !/[\p{L}\p{N}]/u.test(text)),
     );
     if (repeated) found.add(node);
     return repeated;
   };
-  for (const node of nodes) visit(node, [], []);
+  nodes.forEach((node, at) => visit(node, [], nodes, at));
   return found;
 }
 
