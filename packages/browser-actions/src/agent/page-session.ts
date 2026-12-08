@@ -665,18 +665,19 @@ export class PageSession {
    * 2026-11-22T17-31-09.745Z for horseback riding "not visible" on screen, where the agent had read
    * it from the page's text below the fold.
    */
+  /** Scrolls the first cited line that can be into view; the page after it, to record later. */
   private async revealEvidence(evidence: readonly string[]) {
     const page = this.latest;
-    if (!page || !this.session) return;
+    if (!page || !this.session) return undefined;
     const session = await this.session.catch(() => undefined);
-    if (!session) return;
+    if (!session) return undefined;
     // Each reveal is a browser round trip; the first line that scrolls into view is the one shown.
     for (const line of evidence) {
       const ref = refOfMark(line);
       if (ref && (await session.reveal(ref).catch(() => false))) break;
     }
-    const latest = session?.latest();
-    if (latest && latest !== page) this.saw(latest);
+    const latest = session.latest();
+    return latest && latest !== page ? latest : undefined;
   }
 
   /** The quoted lines of `evidence` that no page this agent read shows; refs are not quotes. */
@@ -698,6 +699,25 @@ export class PageSession {
     signal: AbortSignal,
     final = false,
   ): Promise<{ report: Report } | { retry: string }> {
+    // Scrolling the evidence into view changes no text the check reads, so it runs beside the
+    // check, and the page it leaves is recorded once the check has read the one before it.
+    const revealing =
+      report.status === "done"
+        ? this.revealEvidence(report.evidence ?? []).catch(() => undefined)
+        : Promise.resolve(undefined);
+    try {
+      return await this.checkFindings(report, signal, final);
+    } finally {
+      const revealed = await revealing;
+      if (revealed) this.saw(revealed);
+    }
+  }
+
+  private async checkFindings(
+    report: Report,
+    signal: AbortSignal,
+    final: boolean,
+  ): Promise<{ report: Report } | { retry: string }> {
     const quoted = (report.evidence ?? []).flatMap((line) => {
       const evidence = this.evidence(line);
       return evidence ? [evidence] : [];
@@ -708,7 +728,6 @@ export class PageSession {
     let partial = false;
     let missing: string | undefined;
     if (report.status === "done") {
-      await this.revealEvidence(report.evidence ?? []);
       const page = this.current;
       let met: boolean | undefined;
       let verdict: FinishVerdict | undefined;
