@@ -417,7 +417,7 @@ export class PageSession {
       const advice =
         cycle && a!.type === "tab" && b!.type === "tab"
           ? "Both tabs' snapshots stay in history. Read those snapshots instead of switching back and forth."
-          : `Choose a different approach: ${repeated && /covered by|covering element/iu.test(this.failedCall!.message) ? "click the covering element named in the error, " : ""}use page_press on the focused element, or take a screenshot then use page_click_at.`;
+          : `Choose a different approach: ${repeated && /covered by|covering element/iu.test(this.failedCall!.message) ? "click the covering element named in the error, " : ""}press a key on the focused element, or take a screenshot then use page_click_at.`;
       const result: ActResult = {
         ok: false,
         snapshot: this.latest,

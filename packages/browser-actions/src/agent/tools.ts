@@ -64,10 +64,10 @@ export type PageToolDetails = { ok: boolean; url?: string };
 const REFUSED_AFTER_CHANGE =
   "Not run: an earlier call in this turn failed or changed the page, so this call was chosen against a page that is gone. Look at the result above, then act on the page as it is now.";
 
-/** An action's type in a batch, or the name of its own tool, which models often reach for. */
+/** An action's type in page_act, or the name of a tool for it, which models often reach for. */
 const batchType = <Type extends string>(type: Type) => z.enum([type, `page_${type}`]);
 
-/** Several actions in one call; the loop's measured batch: no navigation, 12 at most. */
+/** The actions of one page_act call: no navigation, 12 at most. */
 const batchAction = z.discriminatedUnion("type", [
   z.object({ type: batchType("click"), ref: snapshotRef }),
   z.object({
@@ -78,6 +78,7 @@ const batchAction = z.discriminatedUnion("type", [
   }),
   z.object({ type: batchType("select"), ref: snapshotRef, values: z.array(z.string()).min(1) }),
   z.object({ type: batchType("check"), ref: snapshotRef, checked: z.boolean() }),
+  z.object({ type: batchType("hover"), ref: snapshotRef }),
   z.object({ type: batchType("press"), key: z.string() }),
 ]);
 
@@ -258,40 +259,6 @@ export function agentTools(options: {
       (input) => ({ type: "navigate", ...input }),
     ),
     act("page_back", "Go back to the previous page.", z.object({}), () => ({ type: "back" })),
-    act("page_click", "Click an element by its ref.", z.object({ ref: snapshotRef }), (input) => ({
-      type: "click",
-      ...input,
-    })),
-    act(
-      "page_type",
-      "Replace the text in an input by its ref. Set submit to press Enter afterwards.",
-      z.object({ ref: snapshotRef, text: z.string(), submit: z.boolean().optional() }),
-      (input) => ({ type: "type", submit: false, ...input }),
-    ),
-    act(
-      "page_select",
-      "Choose options in a native select element by label or value.",
-      z.object({ ref: snapshotRef, values: z.array(z.string()).min(1) }),
-      (input) => ({ type: "select", ...input }),
-    ),
-    act(
-      "page_check",
-      "Check or uncheck a checkbox or radio button by its ref.",
-      z.object({ ref: snapshotRef, checked: z.boolean() }),
-      (input) => ({ type: "check", ...input }),
-    ),
-    act(
-      "page_hover",
-      "Hover over an element, for menus that open on hover.",
-      z.object({ ref: snapshotRef }),
-      (input) => ({ type: "hover", ...input }),
-    ),
-    act(
-      "page_press",
-      "Press a key, such as Enter, Escape or ArrowDown, on the focused element.",
-      z.object({ key: z.string() }),
-      (input) => ({ type: "press", ...input }),
-    ),
     act(
       "page_scroll",
       "Scroll the page to load more results; with ref, scroll inside that element, such as a list that scrolls within the page. pixels sets how far (800 by default). screenshot:true also returns a screenshot of where it scrolled to, for what only a screenshot shows, which page_click_at can then click.",
@@ -367,21 +334,22 @@ export function agentTools(options: {
       async (input, _id, signal) => ({ text: await page.find(input.text, signal), ok: true }),
     ),
     tool(
-      "page_batch",
-      "Run several actions on the current page in order, such as filling a form's fields and clicking its submit button, and get one snapshot at the end. Stops at the first failure or when the page navigates.",
+      "page_act",
+      'Act on the current page: the actions run in order and one snapshot comes back at the end. Each action is one of {type:"click", ref}, {type:"type", ref, text, submit?} (replaces the field\'s text; submit presses Enter), {type:"select", ref, values} for a native select, {type:"check", ref, checked}, {type:"hover", ref} for a menu that opens on hover, {type:"press", key} (Enter, Escape, ArrowDown) on the focused element. Each call costs seconds: put every action you already know into one call, such as a suggestion\'s click and the next field\'s text, or a form\'s fields and its submit button. Stops at the first failure or when the page navigates.',
       z.object({ actions: z.array(batchAction).min(1).max(12) }),
       async (input, toolCallId, signal) => {
-        const beforeState = page.state();
+        const actionOf = (entry: (typeof input.actions)[number]) =>
+          browserAction.parse({ ...entry, type: entry.type.replace(/^page_/, "") });
         const before = (await page.binding())?.url;
+        // One action reads as an action of its own: a failure on an unchanged page stays concise.
+        if (input.actions.length === 1)
+          return acted(await page.perform(toolCallId, actionOf(input.actions[0]!), signal), before);
+        const beforeState = page.state();
         let result: ActResult | undefined;
         let startUrl: string | undefined;
         let browser: BrowserDetails | undefined;
         for (const [index, entry] of input.actions.entries()) {
-          result = await page.perform(
-            `${toolCallId}:${index}`,
-            browserAction.parse({ ...entry, type: entry.type.replace(/^page_/, "") }),
-            signal,
-          );
+          result = await page.perform(`${toolCallId}:${index}`, actionOf(entry), signal);
           browser = laterBrowser(browser, result.browser);
           startUrl ??= result.snapshot.url;
           let status: string | undefined;
