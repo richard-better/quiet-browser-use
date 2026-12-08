@@ -74,7 +74,7 @@ describe("compactAria", () => {
   test("a line with a name, value, state, annotation or property of its own stays", () => {
     const snapshot = page(
       '- generic "Main menu" [ref=e1]:',
-      "  - text: Menu",
+      "  - text: Open",
       "- generic [ref=e2] [cursor=pointer]",
       "- generic [ref=e3] [offscreen]:",
       '  - button "Close" [ref=e4]',
@@ -141,6 +141,94 @@ describe("compactAria", () => {
         "  - /url: /",
         '- link "Elsewhere" [ref=e5]:',
         "  - /url: https://en.wikipedia.org.evil.test/wiki",
+      ),
+    );
+  });
+
+  test("text the element holding it already says goes, as a calendar day's number does", () => {
+    const snapshot = page(
+      "- grid [ref=e1]:",
+      "  - row [ref=e2]:",
+      "    - gridcell [ref=e3] [cursor=pointer]:",
+      '      - button "Saturday, January 9, 2027" [ref=e4]:',
+      '        - generic "Saturday, January 9, 2027" [ref=e5]: "9"',
+      "    - gridcell [ref=e6] [cursor=pointer]:",
+      '      - button "Find flights to London from HUF 18,159. Nonstop" [ref=e7]:',
+      "        - generic [ref=e8]:",
+      "          - generic [ref=e9]: London",
+      "          - text: Nonstop",
+      "        - generic [ref=e10]: from HUF 18,159",
+      "        - generic [ref=e11]: 2 stops",
+    );
+    assert.equal(
+      compactAria(snapshot),
+      page(
+        "- grid [ref=e1]:",
+        "  - row [ref=e2]:",
+        '    - button "Saturday, January 9, 2027" [ref=e4]',
+        '    - button "Find flights to London from HUF 18,159. Nonstop" [ref=e7]:',
+        // What the name does not say stays.
+        "      - generic [ref=e11]: 2 stops",
+      ),
+    );
+  });
+
+  test("text is said only as whole words, and a line with a state or kept ref stays", () => {
+    const snapshot = page(
+      '- button "Monday, January 19, 2027" [ref=e1]:',
+      '  - generic [ref=e2]: "9"',
+      '- tab "Cheapest from HUF 25,644" [ref=e3]:',
+      "  - generic [selected] [ref=e4]: Cheapest",
+      '- link "Total" [ref=e5]:',
+      "  - generic [ref=e6]: Total",
+    );
+    assert.equal(
+      compactAria(snapshot, { keep: new Set(["e6"]) }),
+      page(
+        '- button "Monday, January 19, 2027" [ref=e1]:',
+        '  - generic [ref=e2]: "9"',
+        '- tab "Cheapest from HUF 25,644" [ref=e3]:',
+        "  - generic [selected] [ref=e4]: Cheapest",
+        '- link "Total" [ref=e5]:',
+        "  - generic [ref=e6]: Total",
+      ),
+    );
+  });
+
+  test("a copy drawn for the eye goes when a sibling says it, and a separator with it", () => {
+    const snapshot = page(
+      "- generic [ref=e1]:",
+      '  - combobox "Where from?" [ref=e2]: Budapest',
+      "  - generic [aria-hidden] [ref=e3]: Budapest",
+      "  - generic [aria-hidden] [ref=e4]: ·",
+      "  - generic [aria-hidden] [ref=e5]: ZRH",
+      "  - generic [ref=e6]: Budapest",
+    );
+    assert.equal(
+      compactAria(snapshot),
+      page(
+        "- generic [ref=e1]:",
+        '  - combobox "Where from?" [ref=e2]: Budapest',
+        "  - generic [aria-hidden] [ref=e5]: ZRH",
+        // Text the page shows twice to everyone stays twice.
+        "  - generic [ref=e6]: Budapest",
+      ),
+    );
+  });
+
+  test("a clickable wrapper of one control gives way to it, and of anything else stays", () => {
+    const snapshot = page(
+      "- generic [ref=e1] [cursor=pointer]:",
+      '  - button "What are good destinations?" [ref=e2]',
+      "- generic [ref=e3] [cursor=pointer]:",
+      "  - generic [ref=e4]: Details",
+    );
+    assert.equal(
+      compactAria(snapshot),
+      page(
+        '- button "What are good destinations?" [ref=e2]',
+        "- generic [ref=e3] [cursor=pointer]:",
+        "  - generic [ref=e4]: Details",
       ),
     );
   });
