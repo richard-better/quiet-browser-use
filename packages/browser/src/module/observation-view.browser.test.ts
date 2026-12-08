@@ -182,6 +182,24 @@ test("the page behind a modal dialog is left out until the dialog closes", async
   }
 });
 
+test("text drawn fully transparent is left out of the default view, and a control under it is not", async () => {
+  const s = await setup(`
+    <h1>21 results</h1>
+    <div style="opacity:0"><p>Loading results</p></div>
+    <label style="opacity:0"><input type="checkbox"> Nonstop only</label>
+  `);
+  try {
+    const text = textOf(await s.capability.execute("browser_observe", { tab: s.tab }));
+    assert.match(text, /heading "21 results"/);
+    assert.doesNotMatch(text, /Loading results/);
+    assert.match(text, /checkbox "Nonstop only"/);
+    const full = textOf(await s.capability.execute("browser_observe", { tab: s.tab, full: true }));
+    assert.match(full, /Loading results/);
+  } finally {
+    await s.close();
+  }
+});
+
 test("a consent frame in a fixed overlay comes first, and a search of the first part finds it", async () => {
   const s = await setup(`
     ${article}
