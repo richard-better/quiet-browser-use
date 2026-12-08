@@ -335,7 +335,7 @@ export function agentTools(options: {
     ),
     tool(
       "page_act",
-      'Act on the current page: the actions run in order and one snapshot comes back at the end. Each action is one of {type:"click", ref}, {type:"type", ref, text, submit?} (replaces the field\'s text; submit presses Enter), {type:"select", ref, values} for a native select, {type:"check", ref, checked}, {type:"hover", ref} for a menu that opens on hover, {type:"press", key} (Enter, Escape, ArrowDown) on the focused element. Each call costs seconds: put every action you already know into one call, such as a suggestion\'s click and the next field\'s text, or a form\'s fields and its submit button. Stops at the first failure or when the page navigates.',
+      'Act on the current page: the actions run in order and one snapshot comes back at the end. Each action is one of {type:"click", ref}, {type:"type", ref, text, submit?} (replaces the field\'s text; submit presses Enter, which in a field that suggests as you type takes the first suggestion), {type:"select", ref, values} for a native select, {type:"check", ref, checked}, {type:"hover", ref} for a menu that opens on hover, {type:"press", key} (Enter, Escape, ArrowDown) on the focused element. Each call costs seconds: put every action you already know into one call, such as a suggestion\'s click and the next field\'s text, or a form\'s fields and its submit button. Stops at the first failure or when the page navigates.',
       z.object({ actions: z.array(batchAction).min(1).max(12) }),
       async (input, toolCallId, signal) => {
         const actionOf = (entry: (typeof input.actions)[number]) =>
