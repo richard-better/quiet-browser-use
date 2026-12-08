@@ -153,6 +153,35 @@ test("a popup that covers the page comes first, marked modal", async () => {
   }
 });
 
+test("the page behind a modal dialog is left out until the dialog closes", async () => {
+  const s = await setup(`
+    ${article}
+    <dialog id="dates" aria-label="Departure"><button>January 20, 2027</button><button onclick="this.closest('dialog').close()">Done</button></dialog>
+    <script>document.getElementById("dates").showModal()</script>
+  `);
+  try {
+    const opened = await s.capability.execute("browser_observe", { tab: s.tab });
+    const text = textOf(opened);
+    assert.match(text, /^- dialog "Departure" \[ref=[^\]]+\] \[modal\]:\n/);
+    assert.match(text, /button "Done"/);
+    assert.match(
+      text,
+      /\[The page behind the dialog takes no input until the dialog closes; its \d+ lines are left out\./,
+    );
+    assert.doesNotMatch(text, /A story about/);
+    assert.equal(opened.observation!.nextPage, undefined);
+    const closed = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "click", target: refOn(text, /button "Done"/) },
+    });
+    assert.equal(closed.status, "succeeded", closed.message);
+    assert.match(textOf(closed), /A story about/);
+    assert.doesNotMatch(textOf(closed), /left out/);
+  } finally {
+    await s.close();
+  }
+});
+
 test("a consent frame in a fixed overlay comes first, and a search of the first part finds it", async () => {
   const s = await setup(`
     ${article}

@@ -84,7 +84,7 @@ export async function ariaObservation(
    */
   choose?: (whole: string, starts: number[]) => number,
 ): Promise<AriaObservation> {
-  const read = await annotateModals(
+  const { snapshot: read, blocking } = await annotateModals(
     page,
     await annotateImages(
       page,
@@ -110,6 +110,8 @@ export async function ariaObservation(
   const origin = new URL(page.url()).origin;
   const compact = modalFirst(
     compactAria(snapshot, { keep, origin: origin === "null" ? undefined : origin }),
+    blocking,
+    verification.lines,
   );
   const view = options.full ? snapshot : compact;
   const scoped = root === undefined ? view : ariaSubtree(view, root);

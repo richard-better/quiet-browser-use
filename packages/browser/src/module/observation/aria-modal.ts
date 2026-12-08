@@ -7,6 +7,13 @@
  * comparison with OpenCode Browse, 2026-11-29); a shop's location popup took an agent about 12
  * actions (`evals/src/causes/cart.ts`). The element that covers the middle of the window, or a
  * modal dialog, gets a `[modal]` attribute after its ref, and the default view starts with it.
+ *
+ * A modal dialog (`aria-modal`, an open modal `<dialog>`, an alert dialog) keeps the page behind it
+ * from taking input until it closes, and the default view leaves that page out, as Chrome's
+ * accessibility tree does: Google Flights' date picker put 40,000 characters of the search page
+ * behind it into its snapshot, which pushed the picker's own Done button to the snapshot's second
+ * part (batch 2026-12-08T07-53-23.663Z). A layer found only by covering the window stays with the
+ * page, which it may not block.
  */
 import type { Page } from "patchright";
 import { z } from "zod";
@@ -14,32 +21,55 @@ import { evaluateIsolated } from "./isolated";
 
 const REF = /\[ref=([^\]\s]+)\]/;
 const MODAL = " [modal]";
-const refsSchema = z.array(z.string());
+const modalsSchema = z.array(z.object({ ref: z.string(), blocking: z.boolean() }));
 
-/** The snapshot with the covering dialog or overlay marked; unchanged when the page cannot say. */
-export async function annotateModals(page: Page, snapshot: string): Promise<string> {
+/**
+ * The snapshot with the covering dialog or overlay marked, and the refs of the modal dialogs among
+ * them; unchanged when the page cannot say.
+ */
+export async function annotateModals(
+  page: Page,
+  snapshot: string,
+): Promise<{ snapshot: string; blocking: Set<string> }> {
   const refs = [...snapshot.matchAll(new RegExp(REF, "g"))].map((match) => match[1]!);
-  if (!refs.length) return snapshot;
-  let modal: Set<string>;
+  const none = { snapshot, blocking: new Set<string>() };
+  if (!refs.length) return none;
+  let modals: z.infer<typeof modalsSchema>;
   try {
-    modal = new Set(refsSchema.parse(await evaluateIsolated(page.mainFrame(), modalRefs, refs)));
+    modals = modalsSchema.parse(await evaluateIsolated(page.mainFrame(), modalRefs, refs));
   } catch {
-    return snapshot;
+    return none;
   }
-  if (!modal.size) return snapshot;
-  return snapshot
-    .split("\n")
-    .map((line) => {
-      const ref = REF.exec(line)?.[1];
-      return ref !== undefined && modal.has(ref)
-        ? line.replace(`[ref=${ref}]`, `[ref=${ref}]${MODAL}`)
-        : line;
-    })
-    .join("\n");
+  if (!modals.length) return none;
+  const modal = new Set(modals.map((found) => found.ref));
+  return {
+    snapshot: snapshot
+      .split("\n")
+      .map((line) => {
+        const ref = REF.exec(line)?.[1];
+        return ref !== undefined && modal.has(ref)
+          ? line.replace(`[ref=${ref}]`, `[ref=${ref}]${MODAL}`)
+          : line;
+      })
+      .join("\n"),
+    blocking: new Set(modals.filter((found) => found.blocking).map((found) => found.ref)),
+  };
 }
 
-/** The snapshot with each marked element's lines moved to the start, in the order they came. */
-export function modalFirst(snapshot: string) {
+/** What stands in for the page behind a modal dialog. */
+export const BEHIND_MODAL = (lines: number) =>
+  `[The page behind the dialog takes no input until the dialog closes; its ${lines} lines are left out. Close the dialog to use it.]`;
+
+/**
+ * The snapshot with each marked element's lines moved to the start, in the order they came, and
+ * the rest left out when one of them is a modal dialog in `blocking`, but for the `kept` lines,
+ * such as a verification widget's, which the page cannot show itself.
+ */
+export function modalFirst(
+  snapshot: string,
+  blocking: ReadonlySet<string> = new Set(),
+  kept: readonly string[] = [],
+) {
   const lines = snapshot.split("\n");
   const first: string[] = [];
   const rest: string[] = [];
@@ -55,16 +85,25 @@ export function modalFirst(snapshot: string) {
     for (const moved of lines.slice(at, end)) first.push(moved.slice(indent));
     at = end - 1;
   }
-  return first.length ? [...first, ...rest].join("\n") : snapshot;
+  if (!first.length) return snapshot;
+  const blocked = first.some((line) => {
+    const ref = REF.exec(line)?.[1];
+    return ref !== undefined && blocking.has(ref) && line.includes(`]${MODAL}`);
+  });
+  const shown = rest.filter((line) => kept.includes(line));
+  const behind = rest.filter((line) => /^\s*- /u.test(line) && !kept.includes(line)).length;
+  if (blocked && behind) return [...first, BEHIND_MODAL(behind), ...shown].join("\n");
+  return [...first, ...rest].join("\n");
 }
 
 /**
- * Runs in the main frame: the shown refs of what blocks the page. A modal dialog, and whatever
+ * Runs in the main frame: the shown refs of what blocks the page, each with whether it is a modal
+ * dialog that keeps the page behind it from taking input. A modal dialog, and whatever
  * covers the middle of the window: the dialog it is in, or the fixed layer it is in when the page
  * behind that layer shows at least as many elements, as a consent frame's overlay does and an
  * app laid out in one fixed box does not. Only the outermost of nested ones.
  */
-function modalRefs(refs: string[]) {
+function modalRefs(refs: string[]): { ref: string; blocking: boolean }[] {
   const shown = new Set(refs);
   const refOf = (element: Element) => {
     // SAFETY: Playwright assigns this ref while taking the snapshot in its isolated world.
@@ -100,6 +139,7 @@ function modalRefs(refs: string[]) {
     }
   }
   const found = new Set<Element>();
+  const blocking = new Set<Element>();
   for (const element of elements)
     if (
       isDialog(element) &&
@@ -108,8 +148,10 @@ function modalRefs(refs: string[]) {
       (element.getAttribute("aria-modal") === "true" ||
         element.getAttribute("role") === "alertdialog" ||
         element.matches(":modal"))
-    )
+    ) {
       found.add(element);
+      blocking.add(element);
+    }
   // What a click in the middle of the window lands in, through open shadow roots.
   let hit = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
   while (hit?.shadowRoot) {
@@ -147,5 +189,5 @@ function modalRefs(refs: string[]) {
         return false;
       }),
   );
-  return outermost.map((element) => refOf(element)!);
+  return outermost.map((element) => ({ ref: refOf(element)!, blocking: blocking.has(element) }));
 }
