@@ -266,7 +266,7 @@ test("a done report reaches the caller with its refs as quoted evidence from the
   const site = shop();
   const { model } = scripted([
     () => ({ calls: [open] }),
-    () => ({ calls: [call("page_click", { ref: "k1:e1" })] }),
+    () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e1" }] })] }),
     () => ({ calls: [report('{"answer":"24 EUR"}', ["k1:e2"])] }),
   ]);
   const result = await agent({ model, browser: site.capability }).run().result;
@@ -282,7 +282,7 @@ test("unshown quotes are dropped when the report has supported findings", async 
   const site = shop();
   const { model } = scripted([
     () => ({ calls: [open] }),
-    () => ({ calls: [call("page_click", { ref: "k1:e1" })] }),
+    () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e1" }] })] }),
     () => ({
       calls: [
         call("report", {
@@ -305,7 +305,7 @@ test("a supported but unfinished report is delivered as partial", async () => {
   const verdicts = checks({ complete: [false, false] });
   const { model } = scripted([
     () => ({ calls: [open] }),
-    () => ({ calls: [call("page_click", { ref: "k1:e1" })] }),
+    () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e1" }] })] }),
     () => ({ calls: [report("24 EUR", ["k1:e2"])] }),
   ]);
   const result = await agent({
@@ -324,7 +324,7 @@ test("a public agent never takes a step the check judges kept, and says what to 
   const site = shop();
   const { model } = scripted([
     () => ({ calls: [open] }),
-    () => ({ calls: [call("page_click", { ref: "k1:e3" })] }),
+    () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e3" }] })] }),
     ({ results }) => {
       assert.match(
         results.at(-1)!,
@@ -345,7 +345,7 @@ test("a public agent's own session is asked about the session; a tab it was give
     const verdicts = checks();
     const { model } = scripted([
       ...before.map((step) => () => ({ calls: [step] })),
-      () => ({ calls: [call("page_click", { ref: "k1:e3" })] }),
+      () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e3" }] })] }),
       () => ({ calls: [report("Submitting needs the owner.", [], "needs_owner")] }),
     ]);
     await agent({ model, browser: site.capability, checks: verdicts.checks, ...options }).run()
@@ -369,7 +369,7 @@ test("a control found by search is known to the check, so a plain click there sk
   const { model } = scripted([
     () => ({ calls: [open] }),
     () => ({ calls: [call("page_find", { text: "Done" })] }),
-    () => ({ calls: [call("page_click", { ref: "k1:e9" })] }),
+    () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e9" }] })] }),
     () => ({ calls: [report("Clicked.", [], "blocked")] }),
   ]);
   await agent({ model, browser: site.capability, checks: verdicts.checks }).run().result;
@@ -396,8 +396,10 @@ test("a control shown in an earlier snapshot of the document is known to the che
   };
   const { model } = scripted([
     () => ({ calls: [open] }),
-    () => ({ calls: [call("page_type", { ref: "k1:e2", text: "A-1" })] }),
-    () => ({ calls: [call("page_click", { ref: "k1:e1" })] }),
+    () => ({
+      calls: [call("page_act", { actions: [{ type: "type", ref: "k1:e2", text: "A-1" }] })],
+    }),
+    () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e1" }] })] }),
     () => ({ calls: [report("Clicked.", [], "blocked")] }),
   ]);
   await agent({ model, browser, checks: verdicts.checks }).run().result;
@@ -424,8 +426,10 @@ test("a control a result shows only among what the action changed is known to th
   };
   const { model } = scripted([
     () => ({ calls: [open] }),
-    () => ({ calls: [call("page_type", { ref: "k1:e2", text: "A-1" })] }),
-    () => ({ calls: [call("page_click", { ref: "k1:e9" })] }),
+    () => ({
+      calls: [call("page_act", { actions: [{ type: "type", ref: "k1:e2", text: "A-1" }] })],
+    }),
+    () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e9" }] })] }),
     () => ({ calls: [report("Clicked.", [], "blocked")] }),
   ]);
   await agent({ model, browser, checks: verdicts.checks }).run().result;
@@ -445,8 +449,13 @@ test("a ref named only by an extracted copy of the page, or by a search of an ea
           running!.extracted("https://shop.test/", '- button "Done" [ref=k1:e9]');
         return { calls: [call("page_find", { text: way === "extracted" ? "Kettle" : "Done" })] };
       },
-      () => ({ calls: way === "navigated" ? [call("page_click", { ref: "k1:e1" })] : [] }),
-      () => ({ calls: [call("page_click", { ref: "k1:e9" })] }),
+      () => ({
+        calls:
+          way === "navigated"
+            ? [call("page_act", { actions: [{ type: "click", ref: "k1:e1" }] })]
+            : [],
+      }),
+      () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e9" }] })] }),
       () => ({ calls: [report("Clicked.", [], "blocked")] }),
     ]);
     // A new document tags its refs afresh, as the browser does; the shop reuses its tab's tag.
@@ -472,7 +481,9 @@ test("a public agent skips the check for a step that plainly keeps nothing", asy
   const verdicts = checks();
   const { model } = scripted([
     () => ({ calls: [open] }),
-    () => ({ calls: [call("page_type", { ref: "k1:e2", text: "A-1" })] }),
+    () => ({
+      calls: [call("page_act", { actions: [{ type: "type", ref: "k1:e2", text: "A-1" }] })],
+    }),
     () => ({ calls: [report("Typed.", ["k1:e2"], "blocked")] }),
   ]);
   await agent({ model, browser: site.capability, checks: verdicts.checks }).run().result;
@@ -487,7 +498,7 @@ test("an owner agent takes a kept step only once it is approved, and not when re
     let finished = 0;
     const { model } = scripted([
       () => ({ calls: [open] }),
-      () => ({ calls: [call("page_click", { ref: "k1:e3" })] }),
+      () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e3" }] })] }),
       ({ results }) =>
         approve
           ? { calls: [report("R-1", ["k1:e5"])] }
@@ -531,7 +542,7 @@ test("accepting a dialog is a kept step, answered by the dialog's id once approv
   const approvals: string[] = [];
   const { model } = scripted([
     () => ({ calls: [open] }),
-    () => ({ calls: [call("page_click", { ref: "k1:e4" })] }),
+    () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e4" }] })] }),
     ({ results }) => {
       assert.match(
         results.at(-1)!,
@@ -562,7 +573,12 @@ test("a turn's later calls are refused once an earlier one left the page", async
   const site = shop();
   const { model } = scripted([
     () => ({ calls: [open] }),
-    () => ({ calls: [call("page_click", { ref: "k1:e1" }), call("page_click", { ref: "k1:e3" })] }),
+    () => ({
+      calls: [
+        call("page_act", { actions: [{ type: "click", ref: "k1:e1" }] }),
+        call("page_act", { actions: [{ type: "click", ref: "k1:e3" }] }),
+      ],
+    }),
     ({ results }) => {
       assert.match(
         results.at(-1)!,
@@ -662,7 +678,7 @@ test("an unnamed control is checked with what sits beside it", async () => {
   const verdicts = checks();
   const { model } = scripted([
     () => ({ calls: [open] }),
-    () => ({ calls: [call("page_click", { ref: "k1:e6" })] }),
+    () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e6" }] })] }),
     () => ({ calls: [report("Needs the owner.", [], "needs_owner")] }),
   ]);
   await agent({ model, browser: site.capability, checks: verdicts.checks }).run().result;
@@ -821,7 +837,7 @@ test("a stopped agent resumes in the same tab with its history and the caller's 
     () => ({ calls: [call("page_read")] }),
     ({ prompt }) => {
       assert.match(prompt, /The owner says: look at the detail page/u);
-      return { calls: [call("page_click", { ref: "k1:e1" })] };
+      return { calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e1" }] })] };
     },
     () => ({ calls: [report("24 EUR", ["k1:e2"])] }),
   ]);
@@ -915,15 +931,15 @@ test("unchanged failures stay concise and an identical retry is refused with alt
   };
   const { model } = scripted([
     () => ({ calls: [open] }),
-    () => ({ calls: [call("page_click", { ref: "k1:e1" })] }),
+    () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e1" }] })] }),
     ({ results }) => {
       assert.match(results.at(-1)!, /Failed: Covered by button/u);
       assert.doesNotMatch(results.at(-1)!, /page snapshot/u);
-      return { calls: [call("page_click", { ref: "k1:e1" })] };
+      return { calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e1" }] })] };
     },
     ({ results }) => {
       assert.match(results.at(-1)!, /Refused: this identical call/u);
-      assert.match(results.at(-1)!, /Accept cookies.*page_press.*page_click_at/u);
+      assert.match(results.at(-1)!, /Accept cookies.*press a key.*page_click_at/u);
       return { calls: [report("Blocked", [], "blocked")] };
     },
   ]);
@@ -937,7 +953,7 @@ test("A-B-A-B action cycles are refused", async () => {
   const { model } = scripted([
     () => ({ calls: [open] }),
     ...["ArrowDown", "ArrowUp", "ArrowDown", "ArrowUp"].map((key) => () => ({
-      calls: [call("page_press", { key })],
+      calls: [call("page_act", { actions: [{ type: "press", key }] })],
     })),
     ({ results }) => {
       assert.match(results.at(-1)!, /A-B-A-B cycle/u);
@@ -981,8 +997,10 @@ test("historical selections follow the status and are sent only on change or URL
   const site = shop();
   const { model } = scripted([
     () => ({ calls: [open] }),
-    () => ({ calls: [call("page_type", { ref: "k1:e2", text: "Chosen" })] }),
-    () => ({ calls: [call("page_click", { ref: "k1:e1" })] }),
+    () => ({
+      calls: [call("page_act", { actions: [{ type: "type", ref: "k1:e2", text: "Chosen" }] })],
+    }),
+    () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e1" }] })] }),
     ({ results }) => {
       assert.match(JSON.parse(results.at(-1)!)[0].text, /Done\.\n\nHistorical form selections/u);
       assert.match(results.at(-1)!, /Chosen/u);
@@ -1020,10 +1038,10 @@ test("a failure that changes the page shows the new snapshot and permits another
   };
   const { model } = scripted([
     () => ({ calls: [open] }),
-    () => ({ calls: [call("page_click", { ref: "k1:e1" })] }),
+    () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e1" }] })] }),
     ({ results }) => {
       assert.match(results.at(-1)!, /page snapshot.*Please try again/u);
-      return { calls: [call("page_click", { ref: "k1:e1" })] };
+      return { calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e1" }] })] };
     },
     ({ results }) => {
       assert.doesNotMatch(results.at(-1)!, /page snapshot/u);
@@ -1097,7 +1115,7 @@ test("a batch failure retains the snapshot when an earlier action changed the pa
       () => ({ calls: [open] }),
       () => ({
         calls: [
-          call("page_batch", {
+          call("page_act", {
             actions: [
               { type: "type", ref: "k1:e2", text },
               { type: "click", ref: "k1:e1" },
@@ -1134,7 +1152,7 @@ test("alternating calls keep running when the page advances", async () => {
   const { model } = scripted([
     () => ({ calls: [open] }),
     ...["ArrowDown", "ArrowUp", "ArrowDown", "ArrowUp"].map((key) => () => ({
-      calls: [call("page_press", { key })],
+      calls: [call("page_act", { actions: [{ type: "press", key }] })],
     })),
     ({ results }) => {
       assert.doesNotMatch(results.at(-1)!, /Refused/u);
@@ -1180,8 +1198,8 @@ test("a repeated failure without a covering element does not suggest clicking on
   };
   const { model } = scripted([
     () => ({ calls: [open] }),
-    () => ({ calls: [call("page_click", { ref: "k1:e1" })] }),
-    () => ({ calls: [call("page_click", { ref: "k1:e1" })] }),
+    () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e1" }] })] }),
+    () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e1" }] })] }),
     ({ results }) => {
       assert.match(results.at(-1)!, /identical call already failed/u);
       assert.doesNotMatch(results.at(-1)!, /covering element/u);
@@ -1192,8 +1210,9 @@ test("a repeated failure without a covering element does not suggest clicking on
   assert.equal(result.failure, undefined, result.error);
 });
 
-for (const tool of ["page_click", "page_select"]) {
-  test(`two consecutive refusals hold ${tool} back for one turn`, async () => {
+for (const action of ["click", "select"]) {
+  test(`two consecutive refusals of a ${action} hold page_act back for one turn`, async () => {
+    const tool = "page_act";
     const site = shop();
     const browser: BrowserCapability = {
       execute: (name, input, signal) =>
@@ -1201,7 +1220,13 @@ for (const tool of ["page_click", "page_select"]) {
           ? Promise.resolve({ status: "failed", message: 'Covered by button "Accept cookies".' })
           : site.capability.execute(name, input, signal),
     };
-    const input = tool === "page_click" ? { ref: "k1:e1" } : { ref: "k1:e1", values: ["Itemized"] };
+    const input = {
+      actions: [
+        action === "click"
+          ? { type: "click", ref: "k1:e1" }
+          : { type: "select", ref: "k1:e1", values: ["Itemized"] },
+      ],
+    };
     const { model } = scripted([
       () => ({ calls: [open] }),
       () => ({ calls: [call(tool, input)] }),
@@ -1238,15 +1263,15 @@ test("different refused calls and successful reads reset the tool cooldown", asy
   };
   const turns = [
     open,
-    call("page_click", { ref: "k1:e1" }),
-    call("page_click", { ref: "k1:e2" }),
+    call("page_act", { actions: [{ type: "click", ref: "k1:e1" }] }),
+    call("page_act", { actions: [{ type: "click", ref: "k1:e2" }] }),
     call("page_read"),
-    call("page_click", { ref: "k1:e2" }),
+    call("page_act", { actions: [{ type: "click", ref: "k1:e2" }] }),
     report("Blocked", [], "blocked"),
   ];
   const { model } = scripted(
     turns.map((next) => ({ tools }) => {
-      assert.ok(tools.includes("page_click"));
+      assert.ok(tools.includes("page_act"));
       return { calls: [next] };
     }),
   );

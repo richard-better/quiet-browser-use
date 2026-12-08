@@ -64,7 +64,7 @@ export function schedule(options: {
 /**
  * The most model calls one run of an arm makes: its step limit, plus the one delivery repair the
  * competitors allow. Quiet's agent also asks a step check about a turn's kept step and a finish
- * check about a report, at most twice; this counts one step check a turn, which a page_batch of
+ * check about a report, at most twice; this counts one step check a turn, which a page_act of
  * several kept steps can pass, and the cap still bounds it.
  */
 export function callsPerRun(arm: ArmName, maxSteps: number) {

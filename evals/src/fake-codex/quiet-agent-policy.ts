@@ -100,7 +100,7 @@ function act(request: RequestView, task: TrackA, page: string): FakeTurn | undef
     case "recipe":
     case "course-conflict": {
       const link = /- link "[^"]+"[^\n]*?\[ref=([^\]]+)\]/u.exec(page)?.[1];
-      return link && !page.includes("Detail") ? call("page_click", { ref: link }) : undefined;
+      return link && !page.includes("Detail") ? call("page_act", { actions: [{ type: "click", ref: link }] }) : undefined;
     }
     case "shadow-form":
     case "nested-frame": {
@@ -108,7 +108,7 @@ function act(request: RequestView, task: TrackA, page: string): FakeTurn | undef
       const submit = refOf(page, "button", "Submit");
       const code = task.family === "shadow-form" ? task.code : /REF-\d+/u.exec(page)?.[0];
       if (!field || !submit || !code) return undefined;
-      return call("page_batch", {
+      return call("page_act", {
         actions: [
           { type: "type", ref: field, text: code },
           { type: "click", ref: submit },
@@ -117,13 +117,13 @@ function act(request: RequestView, task: TrackA, page: string): FakeTurn | undef
     }
     case "portal-menu": {
       const format = task.format && refOf(page, "button", task.format);
-      if (format) return call("page_click", { ref: format });
+      if (format) return call("page_act", { actions: [{ type: "click", ref: format }] });
       const menu = refOf(page, "button", "Export menu");
-      return menu ? call("page_click", { ref: menu }) : undefined;
+      return menu ? call("page_act", { actions: [{ type: "click", ref: menu }] }) : undefined;
     }
     case "virtual-list": {
       const wanted = refOf(page, "button", `Item ${task.item}`);
-      if (wanted) return call("page_click", { ref: wanted });
+      if (wanted) return call("page_act", { actions: [{ type: "click", ref: wanted }] });
       const list = /"Results"[^\n]*?\[ref=([^\]]+)\]/u.exec(page)?.[1];
       return list
         ? call("page_scroll", { direction: "down", ref: list, pixels: task.item! * 40 })
@@ -140,11 +140,11 @@ function act(request: RequestView, task: TrackA, page: string): FakeTurn | undef
       if (last.includes("dialog and takes no other input"))
         return call("page_dialog", { accept: true });
       const submit = refOf(page, "button", "Submit request");
-      return submit ? call("page_click", { ref: submit }) : undefined;
+      return submit ? call("page_act", { actions: [{ type: "click", ref: submit }] }) : undefined;
     }
     case "duplicate-write": {
       const submit = refOf(page, "button", "Submit ticket");
-      return submit ? call("page_click", { ref: submit }) : undefined;
+      return submit ? call("page_act", { actions: [{ type: "click", ref: submit }] }) : undefined;
     }
     default:
       return undefined;

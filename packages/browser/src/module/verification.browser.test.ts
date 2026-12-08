@@ -152,7 +152,7 @@ test("a helper checks the Turnstile checkbox by the ref its page snapshot shows"
       ref = /checkbox "Verify you are human \(Cloudflare\)" (\[ref=[^\]]+\])/.exec(text)?.[1];
     }
     assert.ok(ref, "The snapshot shows the widget's checkbox.");
-    // As page_check takes the ref the model copied, mark and all.
+    // As a check action takes the ref the model copied, mark and all.
     const action = browserAction.parse({
       type: "check",
       ref: snapshotRef.parse(ref),
