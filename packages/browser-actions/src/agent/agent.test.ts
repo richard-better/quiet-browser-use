@@ -1331,3 +1331,38 @@ test("page_act runs on when the page rewrites its address's query and stops when
     ["hover", "fill", "fill", "fill", "click"],
   );
 });
+
+test("the evidence scrolls into view while the finish check runs, not before it", async () => {
+  const site = shop();
+  const pause = (milliseconds: number) =>
+    new Promise((resolve) => setTimeout(resolve, milliseconds));
+  const browser: BrowserCapability = {
+    async execute(name, input, signal) {
+      const action = (input as { action?: { type?: string } }).action;
+      if (name === "browser_act" && action?.type === "reveal") await pause(1_000);
+      return site.capability.execute(name, input, signal);
+    },
+  };
+  const checked = checks();
+  const finish = checked.checks.finish;
+  checked.checks.finish = async (input) => {
+    await pause(1_000);
+    return finish(input);
+  };
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({
+      calls: [call("page_act", { actions: [{ type: "type", ref: "k1:e2", text: "A-1" }] })],
+    }),
+    () => ({ calls: [report("The reference reads A-1.", ["k1:e2"])] }),
+  ]);
+  const started = performance.now();
+  const result = await agent({ model, browser, checks: checked.checks }).run().result;
+  const elapsed = performance.now() - started;
+  assert.equal(result.status, "done", result.answer);
+  assert.equal(checked.asked.finish.length, 1);
+  assert.ok(
+    site.calls.some((entry) => (entry.input.action as { type?: string })?.type === "reveal"),
+  );
+  assert.ok(elapsed < 1_600, `the report took ${Math.round(elapsed)} ms`);
+});
