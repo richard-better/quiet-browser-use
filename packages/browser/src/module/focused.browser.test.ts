@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { ARIA_PAGE_CHARACTERS } from "./observation/aria-observation";
 import { after, before, test } from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -652,7 +653,11 @@ test("the first click on a page of thousands of refs does not pay for the other 
     const state = await s.capability.execute("browser_observe", { tab: s.tab });
     const text = state.observation!.text;
     const items = text.split("\n").filter((line) => /button "Item \d+"/.test(line));
-    assert.ok(items.length >= 1000, `${items.length} refs on the first page of the observation`);
+    // Each line is about 35 characters, so the first part holds a part's worth of them.
+    assert.ok(
+      items.length >= ARIA_PAGE_CHARACTERS / 40,
+      `${items.length} refs on the first page of the observation`,
+    );
     const chosen = [items[0]!, items[Math.floor(items.length / 2)]!, items.at(-1)!];
     const started = Date.now();
     for (const line of chosen) {
