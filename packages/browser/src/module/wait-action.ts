@@ -1,10 +1,25 @@
 import type { BrowserAction } from "@quietlabs/browser-contract";
-import type { ElementHandle, Page } from "patchright";
+import type { ElementHandle, Locator, Page } from "patchright";
 import { ActionRefused } from "./form-actions";
 
 /** How long a page must be still, its text and its network, before a wait for text ends early. */
 const STILL_MILLISECONDS = 5_000;
 const STILL_CHECK_MILLISECONDS = 500;
+
+/**
+ * Whether a person sees the element: Playwright's visibility, which ignores opacity, and no
+ * ancestor drawn fully transparent, as Google Flights keeps its "Loading results" once loaded.
+ */
+async function shown(node: Locator) {
+  if (!(await node.isVisible())) return false;
+  return node
+    .evaluate((element) => {
+      for (let at: Element | null = element; at; at = at.parentElement)
+        if (getComputedStyle(at).opacity === "0") return false;
+      return true;
+    })
+    .catch(() => false);
+}
 
 export async function waitForCondition(
   page: Page,
@@ -74,7 +89,7 @@ export async function waitForCondition(
     if (url?.test(page.url())) return;
     if (action.text) {
       const matches = page.getByText(action.text, { exact: false });
-      const visible = await Promise.all((await matches.all()).map((node) => node.isVisible()));
+      const visible = await Promise.all((await matches.all()).map((node) => shown(node)));
       if (action.gone ? !visible.some(Boolean) : visible.some(Boolean)) return;
     }
     if (target) {
