@@ -64,6 +64,20 @@ export type PageToolDetails = { ok: boolean; url?: string };
 const REFUSED_AFTER_CHANGE =
   "Not run: an earlier call in this turn failed or changed the page, so this call was chosen against a page that is gone. Look at the result above, then act on the page as it is now.";
 
+/**
+ * An address without its query and fragment. A page that rewrites only these, as Google Flights
+ * does on each change to its search form, is the same page and keeps its refs; a batch went on
+ * stopping there and took another turn (batch 2026-12-08T22-03-20.130Z).
+ */
+function withoutQuery(url: string) {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return url;
+  }
+}
+
 /** An action's type in page_act, or the name of a tool for it, which models often reach for. */
 const batchType = <Type extends string>(type: Type) => z.enum([type, `page_${type}`]);
 
@@ -355,7 +369,11 @@ export function agentTools(options: {
           let status: string | undefined;
           if (!result.ok)
             status = `Failed at action ${index + 1} of ${input.actions.length}: ${result.message}`;
-          else if (result.snapshot.url !== startUrl && index < input.actions.length - 1)
+          else if (
+            index < input.actions.length - 1 &&
+            (result.snapshot.effect?.kind === "navigated" ||
+              withoutQuery(result.snapshot.url) !== withoutQuery(startUrl))
+          )
             status = `Stopped after action ${index + 1} of ${input.actions.length}: the page navigated.`;
           if (status) {
             guard.stop();

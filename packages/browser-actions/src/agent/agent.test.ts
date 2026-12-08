@@ -1279,3 +1279,55 @@ test("different refused calls and successful reads reset the tool cooldown", asy
   assert.equal(result.failure, undefined, result.error);
   assert.equal(result.steps, turns.length);
 });
+
+test("page_act runs on when the page rewrites its address's query and stops when its path changes", async () => {
+  const site = shop();
+  // As Google Flights does: each change to the search form rewrites the address's query.
+  const browser: BrowserCapability = {
+    async execute(name, input, signal) {
+      const result = await site.capability.execute(name, input, signal);
+      const action = (input as { action?: { type?: string; text?: string } }).action;
+      if (name === "browser_act" && action?.type === "fill" && result.observation)
+        result.observation.url = `https://shop.test/?ref=${action.text}`;
+      return result;
+    },
+  };
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({
+      calls: [
+        call("page_act", {
+          actions: [
+            { type: "hover", ref: "k1:e1" },
+            { type: "type", ref: "k1:e2", text: "A-1" },
+            { type: "type", ref: "k1:e2", text: "B-2" },
+          ],
+        }),
+      ],
+    }),
+    ({ results }) => {
+      assert.doesNotMatch(results.at(-1)!, /Stopped after/u);
+      return {
+        calls: [
+          call("page_act", {
+            actions: [
+              { type: "type", ref: "k1:e2", text: "C-3" },
+              { type: "click", ref: "k1:e1" },
+              { type: "type", ref: "k1:e2", text: "D-4" },
+            ],
+          }),
+        ],
+      };
+    },
+    ({ results }) => {
+      assert.match(results.at(-1)!, /Stopped after action 2 of 3: the page navigated/u);
+      return { calls: [report("Stopped", [], "blocked")] };
+    },
+  ]);
+  const result = await agent({ model, browser }).run().result;
+  assert.equal(result.failure, undefined, result.error);
+  assert.deepEqual(
+    site.acts().map((entry) => (entry.input.action as { type: string }).type),
+    ["hover", "fill", "fill", "fill", "click"],
+  );
+});
