@@ -21,6 +21,7 @@ import { annotateLinks } from "./aria-links";
 import { annotateModals, modalFirst } from "./aria-modal";
 import { annotateOffscreen } from "./aria-offscreen";
 import { searchSnapshot } from "./aria-search";
+import { transparentRefs, withoutTransparent } from "./aria-transparent";
 import { detectVerification, EMPTY_VERIFICATION, type VerificationElement } from "./verification";
 
 /** One page of snapshot text; a longer snapshot continues on `nextPage`. */
@@ -108,8 +109,15 @@ export async function ariaObservation(
   );
   if (root !== undefined) keep.add(root);
   const origin = new URL(page.url()).origin;
+  const hidden = await transparentRefs(
+    page,
+    rawRefs.map((element) => element.ref),
+  );
   const compact = modalFirst(
-    compactAria(snapshot, { keep, origin: origin === "null" ? undefined : origin }),
+    compactAria(withoutTransparent(snapshot, hidden), {
+      keep,
+      origin: origin === "null" ? undefined : origin,
+    }),
     blocking,
     verification.lines,
   );
