@@ -216,6 +216,24 @@ describe("compactAria", () => {
     );
   });
 
+  test("a page of many siblings and deep nesting compacts in time proportional to its lines", () => {
+    const wide = [
+      "- list [ref=e0]:",
+      ...Array.from(
+        { length: 20_000 },
+        (_, at) => `  - generic [aria-hidden] [ref=e${at + 1}]: Item ${at}`,
+      ),
+    ];
+    const deep = Array.from(
+      { length: 2_000 },
+      (_, at) => `${" ".repeat(at)}- generic "Level ${at}" [ref=d${at}]:`,
+    );
+    const started = performance.now();
+    compactAria(page(...wide));
+    compactAria(page(...deep));
+    assert.ok(performance.now() - started < 2_000, "compaction took too long");
+  });
+
   test("a clickable wrapper of one control gives way to it, and of anything else stays", () => {
     const snapshot = page(
       "- generic [ref=e1] [cursor=pointer]:",
