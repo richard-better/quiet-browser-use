@@ -3,6 +3,7 @@
  * proxy and grader, a scripted model. Needs `mise run bench:setup` and Patchright's Chromium.
  */
 import { expect, test } from "bun:test";
+import { ARIA_PAGE_CHARACTERS } from "../../packages/browser/src/module/observation/aria-observation";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -150,12 +151,12 @@ test("every arm completes every family and is graded, four runs at a time", asyn
   });
   expect(new Set(ledger.map((entry) => entry.effort))).toEqual(new Set(["medium"]));
   for (const entry of ledger) expect(entry).toMatchObject({ outcome: "ok", usageReported: true });
-  // The long article's first page (about 43 KB) reaches Quiet's model once, then leaves its
-  // requests when the search that supersedes it arrives.
+  // The long article's first part reaches Quiet's model once, then leaves its requests when the
+  // search that supersedes it arrives.
   const article = ledger
     .filter((entry) => entry.arm === "quiet" && entry.scenario === "long-article")
     .map((entry) => entry.requestBytes);
-  expect(Math.max(...article)).toBeGreaterThan(50_000);
+  expect(Math.max(...article)).toBeGreaterThan(ARIA_PAGE_CHARACTERS);
   expect(article.at(-1)!).toBeLessThan(20_000);
   // Quiet's tools offer only the identity its runs are admitted with, so no open is refused.
   const quietRuns = (await readdir(join(run.batch!, "runs"))).filter((name) =>
