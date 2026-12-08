@@ -69,6 +69,8 @@ export function modalFirst(
   snapshot: string,
   blocking: ReadonlySet<string> = new Set(),
   kept: readonly string[] = [],
+  /** The characters of a snapshot's first part, which a long dialog's last lines are moved into. */
+  part = Number.POSITIVE_INFINITY,
 ) {
   const lines = snapshot.split("\n");
   const first: string[] = [];
@@ -86,6 +88,7 @@ export function modalFirst(
     at = end - 1;
   }
   if (!first.length) return snapshot;
+  first.splice(0, first.length, ...endsFirst(first, part));
   const blocked = first.some((line) => {
     const ref = REF.exec(line)?.[1];
     return ref !== undefined && blocking.has(ref) && line.includes(`]${MODAL}`);
@@ -94,6 +97,32 @@ export function modalFirst(
   const behind = rest.filter((line) => /^\s*- /u.test(line) && !kept.includes(line)).length;
   if (blocked && behind) return [...first, BEHIND_MODAL(behind), ...shown].join("\n");
   return [...first, ...rest].join("\n");
+}
+
+/**
+ * A dialog's lines with its last ones moved up after its first, when it is longer than a part.
+ * A dialog's Done, Apply or Close is usually its last line: Google Flights' date picker, with a
+ * fare on every day of twelve months, ran to 43,000 characters, and its Done button was on the
+ * second part (batch 2026-12-08T20-47-08.680Z). Browser Use's ultrafast mode keeps a long page's
+ * top and its last fifth for the same reason.
+ */
+function endsFirst(lines: string[], part: number) {
+  const size = (some: string[]) => some.reduce((total, line) => total + line.length + 1, 0);
+  if (size(lines) <= part) return lines;
+  let head = 0;
+  for (let used = 0; head < lines.length && used + lines[head]!.length + 1 <= part * 0.7; head++)
+    used += lines[head]!.length + 1;
+  let tail = lines.length;
+  for (let used = 0; tail > head && used + lines[tail - 1]!.length + 1 <= part * 0.2; tail--)
+    used += lines[tail - 1]!.length + 1;
+  if (tail === lines.length || tail <= head) return lines;
+  return [
+    ...lines.slice(0, head),
+    `[The dialog's last lines follow; ${tail - head} lines from its middle come after them.]`,
+    ...lines.slice(tail),
+    `[The dialog's middle:]`,
+    ...lines.slice(head, tail),
+  ];
 }
 
 /**
