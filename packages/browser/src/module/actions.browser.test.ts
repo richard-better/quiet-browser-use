@@ -99,6 +99,23 @@ test("a wait for text to go ends early on a page that stopped changing with it s
   }
 });
 
+test("a wait for text to go is over when the text is drawn fully transparent", async () => {
+  const s = await setup(
+    '<h1>Results</h1><div role="progressbar" style="opacity:0"><div>Loading results</div></div>',
+  );
+  try {
+    const started = performance.now();
+    const waited = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "wait", text: "Loading results", gone: true, timeoutMs: 30_000 },
+    });
+    assert.equal(waited.status, "succeeded", waited.message);
+    assert.ok(performance.now() - started < 3_000);
+  } finally {
+    await s.close();
+  }
+});
+
 test("a wait for text keeps waiting while the request that brings it is pending", async () => {
   const s = await setup(
     "<output></output><script>fetch('/slow-receipt').then((r) => r.text()).then((t) => { document.querySelector('output').textContent = t; })</script>",
