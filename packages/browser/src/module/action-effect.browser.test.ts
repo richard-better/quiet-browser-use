@@ -116,6 +116,27 @@ test("an action that changes nothing says so, and shows the part with its elemen
   }
 });
 
+test("an action whose page answers a moment after it is quiet says what changed", async () => {
+  // As Google Flights' date picker does: its Done button closes it about 340 ms after the click,
+  // with no request in between.
+  const s = await setup(
+    `<div id="picker" role="dialog" aria-label="Departure"><button onclick="setTimeout(() => document.getElementById('picker').hidden = true, 300)">Done</button></div><p>Search flights</p>`,
+  );
+  try {
+    const observed = await s.capability.execute("browser_observe", { tab: s.tab });
+    const started = performance.now();
+    const clicked = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "click", target: refAt(observed.observation!.text, /button "Done"/) },
+    });
+    assert.equal(clicked.observation?.effect?.kind, "changed", clicked.observation?.text);
+    assert.doesNotMatch(clicked.observation!.text, /button "Done"/);
+    assert.ok(performance.now() - started < 3_000);
+  } finally {
+    await s.close();
+  }
+});
+
 test("an action that loads a new document says it navigated", async () => {
   const s = await setup(`<a href="${"/"}">Home</a>`);
   try {

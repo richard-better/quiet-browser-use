@@ -52,6 +52,7 @@ import { CONTROL_ROLES } from "./observation/aria-compact";
 import { ariaObservation } from "./observation/aria-observation";
 import { keepObservedElements, observedElement } from "./observation/observed-elements";
 import { waitForCondition } from "./wait-action";
+import { changesLater, textSignature } from "./late-change";
 import {
   classifyChallenge,
   clickVerification,
@@ -250,6 +251,20 @@ export type BrowserModuleOptions = {
 };
 
 /** Owns task authority and browser behavior; callers never receive a driver object. */
+/** Actions whose page may answer a moment after it is quiet, as a picker that closes does. */
+const ANSWERED_INPUT = new Set<BrowserAction["type"]>([
+  "click",
+  "visual_click",
+  "visual_drag",
+  "press",
+  "select",
+  "check",
+  "fill",
+  "hover",
+  "upload",
+  "dialog",
+]);
+
 export class BrowserModule {
   private readonly code = new BrowserCode();
   private readonly timings: BrowserTimings;
@@ -1317,6 +1332,34 @@ export class BrowserModule {
     };
   }
 
+  /**
+   * The page after an action. A page can answer an action a moment after it is quiet: Google
+   * Flights closes its date picker about 340 ms after its Done button is clicked, with no request
+   * and no change between its button's ripple at 40 ms and the close, so the result read
+   * "Nothing on the page changed" and the agent pressed Enter to close it again (batch
+   * 2026-12-08T07-53-23.663Z). A result that shows no change watches the page's text a while
+   * longer, and reads the page again once it changes.
+   */
+  private async observeResult(
+    task: Task,
+    tab: Tab,
+    after: { target?: string } | undefined,
+    /** The last action: only input the page answers, not a scroll or a wait, is watched. */
+    action: BrowserAction | undefined,
+  ) {
+    // A native dialog holds the page's scripts, and is itself what the action did.
+    const before =
+      tab.dialog || !action || !ANSWERED_INPUT.has(action.type)
+        ? undefined
+        : await textSignature(tab.page);
+    const observation = await this.observe(task, tab, undefined, after);
+    if (observation.effect?.kind !== "unchanged" || before === undefined || tab.dialog)
+      return observation;
+    if (!(await changesLater(tab.page, before)) || tab.dialog) return observation;
+    await this.timings.measure("settle", () => this.settle(tab));
+    return this.observe(task, tab, undefined, after);
+  }
+
   private async observe(
     task: Task,
     tab: Tab,
@@ -2111,11 +2154,11 @@ export class BrowserModule {
           await waitOutInterstitial(resultTab.page, resultTab.httpStatus, this.timeout, guard);
         // A popup is a page of its own; on the same tab the result reads what the action changed.
         const observation = observeAfter
-          ? await this.observe(
+          ? await this.observeResult(
               task,
               resultTab,
-              undefined,
               resultTab === tab ? { target: acted } : undefined,
+              action,
             )
           : undefined;
         await this.drainDownloads(task, tab, signal);
@@ -2245,10 +2288,9 @@ export class BrowserModule {
       await this.timings.measure("settle", () => this.settle(resultTab, batchSignal));
       this.checkControl(task, tab, batchSignal);
       const last = actions.at(-1);
-      observation = await this.observe(
+      observation = await this.observeResult(
         task,
         resultTab,
-        undefined,
         resultTab === tab
           ? {
               target:
@@ -2257,6 +2299,7 @@ export class BrowserModule {
                   : undefined,
             }
           : undefined,
+        last,
       );
       await this.drainDownloads(task, tab, batchSignal);
     } catch {
