@@ -13,7 +13,9 @@
  * belief that a cache serves any shared start) left 3,328 of 27,051 input tokens cached on Google
  * Flights (batch 2026-12-07T23-59-14.926Z), where an unchanged history had 27,520 of 34,294. A
  * stale page costs a twentieth of a fresh one in the cache, so keeping a few until a cut costs
- * less than reading the whole history afresh at every turn.
+ * less than reading the whole history afresh at every turn. Not many, though: a request's time
+ * grows with all it carries, cached or not, from a median 1.8 s under 8,000 tokens to 3.0 s over
+ * 30,000 (Google Flights, batches 2026-12-08).
  */
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
@@ -23,7 +25,7 @@ import { EFFECT_LINES, SNAPSHOT_MARKER, SUPERSEDED } from "../page";
 export const KEPT_SNAPSHOT = 4_000;
 
 /** Superseded snapshots stay until together they pass this many characters, then all go. */
-export const STALE_SNAPSHOTS = 60_000;
+export const STALE_SNAPSHOTS = 24_000;
 
 /** How much of a superseded result's list of changes stays, as the record of what it did. */
 export const KEPT_CHANGES = 1_000;
