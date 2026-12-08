@@ -120,6 +120,7 @@ export async function ariaObservation(
     }),
     blocking,
     verification.lines,
+    ARIA_PAGE_CHARACTERS,
   );
   const view = options.full ? snapshot : compact;
   const scoped = root === undefined ? view : ariaSubtree(view, root);
