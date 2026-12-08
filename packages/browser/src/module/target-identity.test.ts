@@ -100,6 +100,25 @@ test("same observed identity keeps a text field whose name changed and a control
     ),
     true,
   );
+  // Google Flights: the date picker's Done names the search it starts once a date is chosen. Its
+  // date does not count toward the suffix's length; its words do.
+  assert.equal(
+    sameObservedIdentity(
+      { role: "button", name: "Done." },
+      { role: "button", name: "Done. Search for one-way flights, departing on January 20, 2027" },
+    ),
+    true,
+  );
+  assert.equal(
+    sameObservedIdentity(
+      { role: "button", name: "Done." },
+      {
+        role: "button",
+        name: "Done. Then confirm and pay for the selected flights with your saved card on Jan 20",
+      },
+    ),
+    false,
+  );
 });
 
 test("same observed identity rejects a changed word, an emptied or gained name off a text field, and a suffix in words", () => {

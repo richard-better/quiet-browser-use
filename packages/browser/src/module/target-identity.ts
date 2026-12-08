@@ -19,13 +19,15 @@ export function sameObservedIdentity(
   if (TEXT_FIELDS.has(current.role) && (was === "" || now === "")) return true;
   // A control whose name gained a live value, as a date cell does when its fare arrives, still
   // names what was seen. A recycled control names something else instead, and a suffix in words
-  // could change what the control does ("Continue" to "Continue and pay").
+  // could change what the control does ("Continue" to "Continue and pay"). Only the suffix's words
+  // count toward its length, not the live values in it: Google Flights' "Done." became "Done.
+  // Search for one-way flights, departing on January 20, 2027" once a date was chosen.
   const suffix = now.slice(was.length);
   return (
     was !== "" &&
     now.startsWith(was) &&
     /^[^\p{L}\p{N}]/u.test(suffix) &&
-    suffix.length <= 48 &&
+    stableName(suffix).length <= 48 &&
     /\d/.test(suffix)
   );
 }
