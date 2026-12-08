@@ -83,6 +83,22 @@ test("a wait for text ends early on a page that stopped changing without it", as
   }
 });
 
+test("a wait for text to go ends early on a page that stopped changing with it shown", async () => {
+  const s = await setup('<h1>Results</h1><div role="status">Loading results</div>');
+  try {
+    const started = performance.now();
+    const waited = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "wait", text: "Loading results", gone: true, timeoutMs: 30_000 },
+    });
+    assert.equal(waited.status, "failed");
+    assert.match(waited.message!, /is still shown, and the page has not changed for 5 s/);
+    assert.ok(performance.now() - started < 10_000);
+  } finally {
+    await s.close();
+  }
+});
+
 test("a wait for text keeps waiting while the request that brings it is pending", async () => {
   const s = await setup(
     "<output></output><script>fetch('/slow-receipt').then((r) => r.text()).then((t) => { document.querySelector('output').textContent = t; })</script>",
