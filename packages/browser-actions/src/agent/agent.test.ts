@@ -569,6 +569,76 @@ test("accepting a dialog is a kept step, answered by the dialog's id once approv
   });
 });
 
+test("a page_act action finds its element by name when it runs", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({
+      calls: [
+        call("page_act", {
+          actions: [
+            { type: "type", name: "Reference", text: "A-1" },
+            { type: "click", role: "button", name: "Submit order" },
+          ],
+        }),
+      ],
+    }),
+    () => ({ calls: [report("Ordered.", ["k1:e5"])] }),
+  ]);
+  const result = await agent({
+    model,
+    browser: site.capability,
+    access: "owner",
+    approveStep: async () => {},
+  }).run().result;
+  assert.equal(result.status, "done");
+  assert.deepEqual(site.submissions, ["A-1"]);
+  assert.deepEqual(
+    site.acts().map((entry) => (entry.input.action as { target?: string }).target),
+    ["k1:e2", "k1:e3"],
+  );
+});
+
+test("a page_act action whose name matches nothing stops the call, after reading the page again", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({
+      calls: [
+        call("page_act", {
+          actions: [
+            { type: "type", name: "Reference", text: "A-1" },
+            { type: "click", role: "option", name: "Express delivery" },
+            { type: "click", role: "button", name: "Submit order" },
+          ],
+        }),
+      ],
+    }),
+    ({ results }) => {
+      assert.match(
+        results.at(-1)!,
+        /Failed at action 2 of 3: No element matches option \\"Express delivery\\"/u,
+      );
+      return { calls: [report("Not available.", [], "blocked")] };
+    },
+  ]);
+  await agent({
+    model,
+    browser: site.capability,
+    access: "owner",
+    approveStep: async () => {},
+  }).run().result;
+  assert.deepEqual(site.submissions, []);
+  assert.deepEqual(
+    site.acts().map((entry) => (entry.input.action as { target?: string }).target),
+    ["k1:e2"],
+  );
+  assert.ok(
+    site.calls.findLastIndex((entry) => entry.name === "browser_observe") >
+      site.calls.findIndex((entry) => entry.name === "browser_act"),
+  );
+});
+
 test("a turn's later calls are refused once an earlier one left the page", async () => {
   const site = shop();
   const { model } = scripted([

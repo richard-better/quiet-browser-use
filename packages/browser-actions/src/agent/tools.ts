@@ -81,20 +81,31 @@ function withoutQuery(url: string) {
 /** An action's type in page_act, or the name of a tool for it, which models often reach for. */
 const batchType = <Type extends string>(type: Type) => z.enum([type, `page_${type}`]);
 
+/**
+ * An element a page_act action works on: by its ref, or by its name (and role) when an earlier
+ * action of the same call reveals it, which `resolveNamed` finds when the action runs.
+ */
+const element = {
+  ref: snapshotRef.optional(),
+  name: z.string().min(1).optional(),
+  role: z.string().min(1).optional(),
+};
+
 /** The actions of one page_act call: no navigation, 12 at most. */
 const batchAction = z.discriminatedUnion("type", [
-  z.object({ type: batchType("click"), ref: snapshotRef }),
+  z.object({ type: batchType("click"), ...element }),
   z.object({
     type: batchType("type"),
-    ref: snapshotRef,
+    ...element,
     text: z.string(),
     submit: z.boolean().optional(),
   }),
-  z.object({ type: batchType("select"), ref: snapshotRef, values: z.array(z.string()).min(1) }),
-  z.object({ type: batchType("check"), ref: snapshotRef, checked: z.boolean() }),
-  z.object({ type: batchType("hover"), ref: snapshotRef }),
+  z.object({ type: batchType("select"), ...element, values: z.array(z.string()).min(1) }),
+  z.object({ type: batchType("check"), ...element, checked: z.boolean() }),
+  z.object({ type: batchType("hover"), ...element }),
   z.object({ type: batchType("press"), key: z.string() }),
 ]);
+type BatchAction = z.infer<typeof batchAction>;
 
 const reportInput = z.object({
   status: z.enum(["done", "blocked", "needs_decision", "needs_owner"]),
@@ -349,21 +360,50 @@ export function agentTools(options: {
     ),
     tool(
       "page_act",
-      'Act on the current page: the actions run in order and one snapshot comes back at the end. Each action is one of {type:"click", ref}, {type:"type", ref, text, submit?} (replaces the field\'s text; submit presses Enter, which in a field that suggests as you type takes the first suggestion), {type:"select", ref, values} for a native select, {type:"check", ref, checked}, {type:"hover", ref} for a menu that opens on hover, {type:"press", key} (Enter, Escape, ArrowDown) on the focused element. Each call costs seconds: put every action you already know into one call, such as a suggestion\'s click and the next field\'s text, or a form\'s fields and its submit button. Stops at the first failure or when the page navigates.',
+      'Act on the current page: the actions run in order and one snapshot comes back at the end. Each action is one of {type:"click", ref}, {type:"type", ref, text, submit?} (replaces the field\'s text; submit presses Enter, which in a field that suggests as you type takes the first suggestion), {type:"select", ref, values} for a native select, {type:"check", ref, checked}, {type:"hover", ref} for a menu that opens on hover, {type:"press", key} (Enter, Escape, ArrowDown) on the focused element. In place of ref, an action can name its element as {name, role?}, such as {type:"click", role:"option", name:"One way"} or {type:"type", name:"Where to?", text:"London", submit:true}: it is found when the action runs, so it can be an option, suggestion or day an earlier action of the call opens. A name must match one element, exactly or as the start of its name. Each call costs seconds: put every action you can foresee into one call, such as opening a menu and choosing from it, or a whole form\'s fields and its submit button. Stops at the first failure or when the page navigates.',
       z.object({ actions: z.array(batchAction).min(1).max(12) }),
       async (input, toolCallId, signal) => {
-        const actionOf = (entry: (typeof input.actions)[number]) =>
-          browserAction.parse({ ...entry, type: entry.type.replace(/^page_/, "") });
+        /** The action to run, with a named element found in the page as it is now. */
+        const actionOf = async (entry: BatchAction) => {
+          const { name, role, ...rest } = entry as BatchAction & { name?: string; role?: string };
+          const type = entry.type.replace(/^page_/, "");
+          if (type === "press" || ("ref" in rest && rest.ref))
+            return browserAction.parse({ ...rest, type });
+          if (!name) return { error: "Give the action a ref, or a name to find its element by." };
+          const found = await page.named(
+            { name, ...(role ? { role } : {}) },
+            type === "type",
+            signal,
+          );
+          return "error" in found ? found : browserAction.parse({ ...rest, type, ref: found.ref });
+        };
+        /** A named element that is not on the page, as a failed step on the page as it is. */
+        const unfound = (error: string, status: string): Outcome => {
+          guard.stop();
+          const snapshot = page.latestSnapshot();
+          return snapshot
+            ? { text: page.render({ ok: false, snapshot }, status), ok: false, url: snapshot.url }
+            : { text: `Failed: ${error}`, ok: false };
+        };
         const before = (await page.binding())?.url;
         // One action reads as an action of its own: a failure on an unchanged page stays concise.
-        if (input.actions.length === 1)
-          return acted(await page.perform(toolCallId, actionOf(input.actions[0]!), signal), before);
+        if (input.actions.length === 1) {
+          const action = await actionOf(input.actions[0]!);
+          if ("error" in action) return unfound(action.error, `Failed: ${action.error}`);
+          return acted(await page.perform(toolCallId, action, signal), before);
+        }
         const beforeState = page.state();
         let result: ActResult | undefined;
         let startUrl: string | undefined;
         let browser: BrowserDetails | undefined;
         for (const [index, entry] of input.actions.entries()) {
-          result = await page.perform(`${toolCallId}:${index}`, actionOf(entry), signal);
+          const action = await actionOf(entry);
+          if ("error" in action)
+            return unfound(
+              action.error,
+              `Failed at action ${index + 1} of ${input.actions.length}: ${action.error}`,
+            );
+          result = await page.perform(`${toolCallId}:${index}`, action, signal);
           browser = laterBrowser(browser, result.browser);
           startUrl ??= result.snapshot.url;
           let status: string | undefined;

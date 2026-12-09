@@ -11,8 +11,10 @@ import {
   type AriaElement,
   type BrowserCapability,
 } from "@quietlabs/browser-contract";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { ActResult, BrowserAction, BrowserSession, Screenshot, Snapshot } from "../actions";
 import { openCapabilitySession } from "../capability-session";
+import { resolveNamed, type NamedTarget } from "./named-target";
 import { describeBrowserAction, keepsNothing, mayCommit, renderActResult, squeeze } from "../page";
 import { answerValues, type FinishVerdict, type PageChecks } from "../page-checks";
 import { appliesState, skipFinishCheck } from "./finish-skip";
@@ -104,6 +106,8 @@ const ANSWER_MATCH_CHARACTERS = 1_500;
 const READ_LINE_LIMIT = 16;
 /** The characters kept of each such line, with the line it sits under. */
 const READ_LINE_CHARACTERS = 400;
+/** How long a named element missing from an action's result is given to render. */
+const NAMED_RETRY_MILLISECONDS = 300;
 
 /**
  * The page a step opens, when it opens one: a navigate's URL, the page before for a back, or
@@ -344,6 +348,27 @@ export class PageSession {
     this.current = { url, title: "", tabs: [], text: content, full: content };
     this.read.push({ url, text: squeeze(content), raw: content });
     this.steps.push(`extract ${url}`.slice(0, 160));
+  }
+
+  /** The page as the agent last saw it, once it has seen one. */
+  latestSnapshot() {
+    return this.latest;
+  }
+
+  /**
+   * The ref of the element `target` names in the page as it is now. The page an earlier action
+   * left is looked at first; an element that action reveals can render a moment after its
+   * result, so a page without it is read once more before giving up.
+   */
+  async named(target: NamedTarget, typing: boolean, signal: AbortSignal) {
+    if (!this.latest) return { error: "Read the page first: there is no page to find it in." };
+    const found = resolveNamed(this.latest, target, typing);
+    if ("ref" in found) return found;
+    const session = await this.open(signal);
+    await sleep(NAMED_RETRY_MILLISECONDS, undefined, { signal });
+    const page = await session.snapshot();
+    this.saw(page);
+    return resolveNamed(page, target, typing);
   }
 
   /** The observed page at tool entry, so a batch compares against all of its actions. */
