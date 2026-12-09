@@ -38,6 +38,12 @@ export function mayCommit(action: BrowserAction) {
  * nothing of the owner's, skips the step check on this.
  */
 export function keepsNothing(action: BrowserAction, element?: AriaElement) {
+  // A click at a point is judged by the element there, as its check would be; a link there is
+  // not, since a link followed by a point opens a page without the owner's rules for it.
+  if (action.type === "click_at")
+    return (
+      element !== undefined && element.role !== "link" && keepsNothingOn({ type: "click" }, element)
+    );
   return keepsNothingOn(
     { type: action.type, ...(action.type === "type" && action.submit ? { submit: true } : {}) },
     element,

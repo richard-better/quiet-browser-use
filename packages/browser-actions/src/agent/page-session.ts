@@ -424,8 +424,9 @@ export class PageSession {
       return named(page.text) ?? (page === this.latest ? this.known.get(ref) : undefined);
     }
     if (action.type !== "click_at") return undefined;
-    // It only names the click for the check, which every click at a point still gets: the page
-    // may change between this reading and the click.
+    // It names the click for the check, which a public helper skips only when the element there
+    // plainly keeps nothing and is no link (`keepsNothing`). The page may change between this
+    // reading and the click, which the check, reading the same element, could not see either.
     const found = await session.elementAt(action.x, action.y).catch(() => undefined);
     return found && elements().find((candidate) => candidate.ref === found.ref);
   }
