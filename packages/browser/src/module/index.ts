@@ -2392,25 +2392,15 @@ export class BrowserModule {
             "The page changed after the preceding step. Observe fresh state before continuing.",
           );
         }
-        let action: BrowserAction;
-        if ("named" in step) {
-          const found = await this.findNamed(
-            task,
-            tab,
-            step.named,
-            step.type === "fill",
-            batchSignal,
-          );
+        const next = steps[index + 1];
+        const submit = step.type === "fill" && next?.type === "press" && next.key === "Enter";
+        /** The step on the element `named` finds now, held to `plain`'s rule; skip when missing. */
+        const onNamed = async (
+          named: BrowserNamedBatchAction["named"],
+        ): Promise<BrowserAction | { skip: string }> => {
+          const found = await this.findNamed(task, tab, named, step.type === "fill", batchSignal);
           if ("error" in found) {
-            if (found.missing && step.named.optional) {
-              batch.steps[index] = {
-                index,
-                status: "succeeded",
-                message: `Skipped: ${this.redact(task, found.error)}`,
-              };
-              batch.completed++;
-              continue;
-            }
+            if (found.missing && named.optional) return { skip: found.error };
             throw new BrowserFailure(found.error);
           }
           // Finding it read the page again: anything it shows now must still be the batch's page.
@@ -2420,10 +2410,8 @@ export class BrowserModule {
               "The page changed after the preceding step. Observe fresh state before continuing.",
             );
           }
-          const next = steps[index + 1];
-          const submit = step.type === "fill" && next?.type === "press" && next.key === "Enter";
           if (
-            step.named.plain &&
+            named.plain &&
             (found.role === "link" ||
               !keepsNothing(
                 { type: step.type === "fill" ? "type" : step.type, ...(submit ? { submit } : {}) },
@@ -2435,19 +2423,49 @@ export class BrowserModule {
               `${found.role} ${JSON.stringify(found.name)} may keep something on the site or open a page, so it needs a step of its own with its check.`,
             );
           }
-          const { named: _named, ...rest } = step;
-          action = { ...rest, target: found.ref } as BrowserAction;
-        } else action = step;
-        // Checked again with no wait before the step, whose own check catches anything later.
-        if (index > 0 && (tab.dialog || tab.interruptions !== startInterruptions)) {
-          interruptedBeforeDispatch = true;
-          throw new BrowserFailure(
-            "The page changed after the preceding step. Observe fresh state before continuing.",
-          );
+          const { named: _named, ...rest } = step as BrowserNamedBatchAction;
+          return { ...rest, target: found.ref } as BrowserAction;
+        };
+        const dispatch = async (action: BrowserAction) => {
+          // Checked again with no wait before the step, whose own check catches anything later.
+          if (index > 0 && (tab.dialog || tab.interruptions !== startInterruptions)) {
+            interruptedBeforeDispatch = true;
+            throw new BrowserFailure(
+              "The page changed after the preceding step. Observe fresh state before continuing.",
+            );
+          }
+          completed = this.options.procedures?.prepare(tab.id, action, this.artifacts(task));
+          last = action;
+          return this.perform(task, tab, action, batchSignal, false);
+        };
+        const action = "named" in step ? await onNamed(step.named) : step;
+        if ("skip" in action) {
+          batch.steps[index] = {
+            index,
+            status: "succeeded",
+            message: `Skipped: ${this.redact(task, action.skip)}`,
+          };
+          batch.completed++;
+          continue;
         }
-        completed = this.options.procedures?.prepare(tab.id, action, this.artifacts(task));
-        last = action;
-        result = await this.perform(task, tab, action, batchSignal, false);
+        try {
+          result = await dispatch(action);
+        } catch (error) {
+          // A page that redraws its form as it is filled replaces an element between finding it
+          // and the step reaching it; nothing was done, so a named step is tried once more on the
+          // element its name finds now. A ref names that one element, never its replacement.
+          if (
+            !(error instanceof BrowserFailure) ||
+            error.failureCode !== "stale_target" ||
+            batchSignal.aborted ||
+            (await interrupted().catch(() => true))
+          )
+            throw error;
+          const again =
+            "named" in step ? await onNamed({ ...step.named, optional: false }) : undefined;
+          if (!again || "skip" in again) throw error;
+          result = await dispatch(again);
+        }
       } catch (error) {
         interruptedBeforeDispatch ||=
           batchSignal.aborted ||

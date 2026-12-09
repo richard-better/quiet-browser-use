@@ -17,7 +17,10 @@ export function elementGone(error: Error) {
 
 /** Playwright's error for an element that left the page before its action sent any input. */
 export function detachedBeforeInput(error: Error) {
-  return /Element is not attached to the DOM/.test(error.message);
+  // Scrolling the element into view comes before any input; its object gone means it went away.
+  return /Element is not attached to the DOM|DOM\.scrollIntoViewIfNeeded\): Could not find object/.test(
+    error.message,
+  );
 }
 
 /** What Playwright's call log says kept a timed-out element action from happening. */
