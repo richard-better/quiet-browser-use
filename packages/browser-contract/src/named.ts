@@ -35,7 +35,7 @@ export function resolveNamed(
   texts: readonly string[],
   target: NamedTarget,
   typing: boolean,
-): { ref: string } | { error: string } {
+): { ref: string; role: string; name: string } | { error: string } {
   const elements = new Map<string, AriaElement>();
   for (const text of texts)
     for (const element of ariaElements(text))
@@ -55,7 +55,8 @@ export function resolveNamed(
     if (!tier.length) continue;
     const onPage = tier.filter((element) => !element.states.includes("offscreen"));
     const chosen = onPage.length ? onPage : tier;
-    if (chosen.length === 1) return { ref: chosen[0]!.ref };
+    if (chosen.length === 1)
+      return { ref: chosen[0]!.ref, role: chosen[0]!.role, name: chosen[0]!.name };
     return {
       error: `${chosen.length} elements match ${describe(target)}: ${chosen.slice(0, 5).map(shown).join("; ")}. Use one's ref, or a fuller name.`,
     };

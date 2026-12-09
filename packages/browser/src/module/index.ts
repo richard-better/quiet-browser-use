@@ -109,6 +109,7 @@ import {
 export { BrowserFailure } from "./task";
 import {
   browserTools,
+  keepsNothing,
   resolveNamed,
   tagSnapshotRefs,
   type BrowserAccount,
@@ -2272,14 +2273,19 @@ export class BrowserModule {
     named: BrowserNamedBatchAction["named"],
     typing: boolean,
     signal: AbortSignal,
-  ): Promise<{ ref: string } | { error: string; missing: boolean }> {
+  ): Promise<{ ref: string; role: string; name: string } | { error: string; missing: boolean }> {
     const deadline = performance.now() + NAMED_WAIT_MILLISECONDS;
+    // The batch's steps were chosen for the document it started on; a new one is not looked in.
+    const anew = async () =>
+      tab.document === undefined || (await documentOf(tab.page, this.timeout)) !== tab.document;
     // A menu still animating open moves under the pointer, and a click there closed it (Google
     // Flights' trip type): its element is found once the animation has ended.
     if (!tab.dialog) await animationsEnd(tab.page);
     let error = "";
     for (let attempt = 0; ; attempt++) {
       if (attempt) await sleep(NAMED_RETRY_MILLISECONDS, undefined, { signal });
+      if (await anew().catch(() => true))
+        return { error: "The page loaded a new document.", missing: false };
       const baseline = {
         whole: tab.previousWhole,
         text: tab.previousText,
@@ -2305,7 +2311,7 @@ export class BrowserModule {
         const element = await observedElement(tab.page, found.ref).catch(() => null);
         const visible = (await element?.isVisible().catch(() => false)) ?? false;
         await element?.dispose().catch(() => {});
-        if (visible) return { ref: `${tab.tag}:${found.ref}` };
+        if (visible) return { ...found, ref: `${tab.tag}:${found.ref}` };
         error = `The element ${named.role ? `${named.role} ` : ""}${JSON.stringify(named.name)} is not shown on the page.`;
       } else {
         error = found.error;
@@ -2382,6 +2388,28 @@ export class BrowserModule {
               continue;
             }
             throw new BrowserFailure(found.error);
+          }
+          // Finding it read the page again: anything it shows now must still be the batch's page.
+          if (await interrupted().catch(() => true)) {
+            interruptedBeforeDispatch = true;
+            throw new BrowserFailure(
+              "The page changed after the preceding step. Observe fresh state before continuing.",
+            );
+          }
+          const next = steps[index + 1];
+          const submit = step.type === "fill" && next?.type === "press" && next.key === "Enter";
+          if (
+            step.named.plain &&
+            (found.role === "link" ||
+              !keepsNothing(
+                { type: step.type === "fill" ? "type" : step.type, ...(submit ? { submit } : {}) },
+                found,
+              ))
+          ) {
+            interruptedBeforeDispatch = true;
+            throw new BrowserFailure(
+              `${found.role} ${JSON.stringify(found.name)} may keep something on the site or open a page, so it needs a step of its own with its check.`,
+            );
           }
           const { named: _named, ...rest } = step;
           action = { ...rest, target: found.ref } as BrowserAction;

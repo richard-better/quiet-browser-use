@@ -624,8 +624,8 @@ test("a public agent's page_act list goes to the browser as one batch", async ()
   const batches = site.calls.filter((entry) => entry.name === "browser_batch");
   assert.equal(batches.length, 1);
   assert.deepEqual(batches[0]!.input.actions, [
-    { type: "fill", named: { name: "Reference" }, text: "A-1" },
-    { type: "click", named: { role: "button", name: "Done", optional: true } },
+    { type: "fill", named: { name: "Reference", plain: true }, text: "A-1" },
+    { type: "click", named: { role: "button", name: "Done", optional: true, plain: true } },
   ]);
 });
 
