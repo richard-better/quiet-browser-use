@@ -726,14 +726,19 @@ export class PageSession {
     final = false,
   ): Promise<{ report: Report } | { retry: string }> {
     // Scrolling the evidence into view changes no text the check reads, so it runs beside the
-    // check, and the page it leaves is recorded once the check has read the one before it.
+    // check's model call, and the page it leaves is recorded once the check has read the one
+    // before it. It waits for the check's own reads of the tab, which it would hold up: a search
+    // of the page queued 0.4 s behind it on every fast-mode Flights run.
+    let readsDone = () => {};
+    const reads = new Promise<void>((resolve) => (readsDone = resolve));
     const revealing =
       report.status === "done"
-        ? this.revealEvidence(report.evidence ?? []).catch(() => undefined)
+        ? reads.then(() => this.revealEvidence(report.evidence ?? [])).catch(() => undefined)
         : Promise.resolve(undefined);
     try {
-      return await this.checkFindings(report, signal, final);
+      return await this.checkFindings(report, signal, final, readsDone);
     } finally {
+      readsDone();
       const revealed = await revealing;
       if (revealed) this.saw(revealed);
     }
@@ -743,6 +748,8 @@ export class PageSession {
     report: Report,
     signal: AbortSignal,
     final: boolean,
+    /** Called once the check has read the tab, before its model call. */
+    readsDone: () => void,
   ): Promise<{ report: Report } | { retry: string }> {
     const quoted = (report.evidence ?? []).flatMap((line) => {
       const evidence = this.evidence(line);
@@ -803,6 +810,7 @@ export class PageSession {
                 .then((image) => ({ mediaType: image.mimeType, data: image.data }))
                 .catch(() => undefined)
             : undefined;
+        readsDone();
         verdict = await this.check(
           "finish",
           checks,
