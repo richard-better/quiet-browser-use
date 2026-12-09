@@ -5,6 +5,7 @@
  */
 import type { BrowserIdentity } from "@quietlabs/browser-contract";
 import type { BrowserServiceClient } from "@quietlabs/browser-contract/client";
+import type { Tracer } from "../tracing";
 
 export type TestBrowserServiceOptions = {
   stateDirectory: string;
@@ -18,6 +19,8 @@ export type TestBrowserServiceOptions = {
   timezoneId?: string;
   /** Origins the eval serves itself, so a fixture site can stand at a real site's address. */
   sites?: readonly { origin: string; fetch(request: Request): Promise<Response> }[];
+  /** Receives the browser's spans: each tool call and its stages, such as settle and observation. */
+  tracer?: Tracer;
 };
 
 export declare function startTestBrowserService(options: TestBrowserServiceOptions): Promise<{

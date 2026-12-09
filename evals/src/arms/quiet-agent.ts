@@ -14,6 +14,7 @@ import { appendFile, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { createBrowserAgent, type KeptStep } from "@quietlabs/browser-actions/agent";
+import type { Tracer } from "@quietlabs/browser";
 import { startTestBrowserService } from "@quietlabs/browser/testing/service";
 import actionsPackage from "../../../packages/browser-actions/package.json" with { type: "json" };
 import patchrightPackage from "patchright/package.json" with { type: "json" };
@@ -71,7 +72,26 @@ export const quietAgentArm: Arm = {
     const record = (entry: unknown) => {
       writes = writes.then(() => appendFile(tracePath, JSON.stringify(entry) + "\n"));
     };
+    // The agent's spans and the browser's own (each tool and its stages: settle, observation,
+    // action) go to the trace alike, so a run shows where a step's time went.
+    const tracer: Tracer = {
+      start(name, attributes) {
+        const started = Date.now();
+        let values = attributes;
+        return {
+          with: (operation) => operation(),
+          attributes(more) {
+            values = { ...values, ...more };
+          },
+          end(status) {
+            record({ type: "span", name, status, ms: Date.now() - started, ...values });
+          },
+        };
+      },
+      withRemoteParent: (_traceparent, operation) => operation(),
+    };
     const service = await startTestBrowserService({
+      tracer,
       stateDirectory: run.directory,
       identities: ["temporary"],
       headless: run.chromium.headless,
@@ -105,20 +125,7 @@ export const quietAgentArm: Arm = {
           ? { access: "owner" as const, approveStep: approveOn(origin) }
           : { access: "public" as const }),
         onEvent: record,
-        tracer: {
-          start(name, attributes) {
-            const started = Date.now();
-            let values = attributes;
-            return {
-              attributes(more) {
-                values = { ...values, ...more };
-              },
-              end(status) {
-                record({ type: "span", name, status, ms: Date.now() - started, ...values });
-              },
-            };
-          },
-        },
+        tracer,
       });
       const result = await agent.run({
         signal: AbortSignal.any([AbortSignal.timeout(run.timeoutMs), run.signal]),
