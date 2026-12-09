@@ -44,6 +44,7 @@ function shop() {
           "- generic [ref=k1:e6]",
           '- button "Submit order" [ref=k1:e3]',
           '- button "Confirm order" [ref=k1:e4]',
+          '- button "Show more" [ref=k1:e8]',
           ...(receipt ? [`- status [ref=k1:e5]: Receipt: ${receipt}`] : []),
         ].join("\n"),
     elements: [],
@@ -77,7 +78,9 @@ function shop() {
               ? { ref: "k1:e3", role: "button", name: "Submit order" }
               : at.y < 100
                 ? { ref: "k1:e1", role: "link", name: "Blue kettle" }
-                : undefined;
+                : at.y < 150
+                  ? { ref: "k1:e8", role: "button", name: "Show more" }
+                  : undefined;
           return {
             status: "succeeded",
             tab: "k1",
@@ -954,12 +957,16 @@ test("a click at a point of the screenshot is checked by the element there", asy
     'click at (120, 40) on the screenshot, on button "Submit order"',
   ]);
   assert.equal(button.acts.length, 0);
-  // Even a link is checked: the page may change between reading the point and clicking it.
+  // A link is checked: followed by a point, it would open a page without the owner's rules.
   const link = await clickAt({ x: 120, y: 80 });
   assert.deepEqual(link.asked, ['click at (120, 80) on the screenshot, on link "Blue kettle"']);
   // A point on nothing the snapshot shows, such as a canvas, is checked by its coordinates.
   const canvas = await clickAt({ x: 120, y: 300 });
   assert.deepEqual(canvas.asked, ["click at (120, 300) on the screenshot"]);
+  // A plain button there keeps nothing, so a public helper clicks it unchecked.
+  const plain = await clickAt({ x: 120, y: 120 });
+  assert.deepEqual(plain.asked, []);
+  assert.equal(plain.acts.length, 1);
 });
 
 test("each model call and tool call is timed apart, so a trace splits model time from browser time", async () => {
