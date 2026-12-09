@@ -762,7 +762,7 @@ test("finding text reveals its first match without re-observing the page", async
   assert.equal(site.calls.filter((entry) => entry.name === "browser_observe").length, 1);
 });
 
-test("a done report scrolls its first cited line into view before it is checked", async () => {
+test("a done report scrolls its first cited line into view while it is checked, before it returns", async () => {
   const site = shop();
   const { model } = scripted([
     () => ({ calls: [open] }),
@@ -782,8 +782,11 @@ test("a done report scrolls its first cited line into view before it is checked"
       return site.capability.execute(name, input, signal);
     },
   };
-  await agent({ model, browser: capability, checks: verdicts.checks }).run().result;
-  assert.deepEqual(order.slice(0, 2), ["reveal k1:e1", "finish"]);
+  const result = await agent({ model, browser: capability, checks: verdicts.checks }).run().result;
+  order.push("returned");
+  assert.equal(result.status, "done");
+  assert.deepEqual([...order].sort(), ["finish", "returned", "reveal k1:e1"]);
+  assert.equal(order.at(-1), "returned");
 });
 
 test("an unnamed control is checked with what sits beside it", async () => {
