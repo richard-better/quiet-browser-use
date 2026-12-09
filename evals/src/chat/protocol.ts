@@ -28,7 +28,8 @@ export function dialectOf(model: string): "chat" | "responses" {
 
 /** The reasoning efforts each dialect's models take: GLM's are `low`, `high` and `max`. */
 export const CHAT_EFFORTS = ["low", "high", "max"] as const;
-export const RESPONSES_EFFORTS = ["low", "medium", "high", "xhigh"] as const;
+/** `off` asks for no reasoning, which pi sends as `reasoning.effort: "none"` where a model has it. */
+export const RESPONSES_EFFORTS = ["off", "low", "medium", "high", "xhigh"] as const;
 
 const json = z.json();
 
