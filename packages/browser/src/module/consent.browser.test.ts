@@ -58,7 +58,7 @@ test("Google's consent page is declined on the way to the site", async () => {
   const choices: string[] = [];
   await serve(context, choices);
   const module = new BrowserModule({
-    sessions: testSessions({ contexts: { owner: context }, temporaryContext: () => context }),
+    sessions: testSessions({ contexts: { owner: context }, temporaryContext: async () => context }),
     credentials: fixture.credentials,
     artifactDirectory: directory,
     timeoutMs: 5_000,
@@ -81,6 +81,42 @@ test("Google's consent page is declined on the way to the site", async () => {
   }
 });
 
+test("Google's consent page that draws plain buttons is declined by its Reject all button", async () => {
+  const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
+  const clicked: string[] = [];
+  await context.exposeBinding("chose", (_source, choice: string) => clicked.push(choice));
+  await context.route("https://consent.google.com/**", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><title>Before you continue to Google</title>
+        <button onclick="chose('accept'); location.replace('${SITE}')">Accept all</button>
+        <button onclick="chose('reject'); location.replace('${SITE}')">Reject all</button>`,
+    }),
+  );
+  await context.route(SITE, (route) =>
+    route.fulfill({ contentType: "text/html", body: `<!doctype html><h1>Find flights</h1>` }),
+  );
+  const module = new BrowserModule({
+    sessions: testSessions({ contexts: { owner: context }, temporaryContext: async () => context }),
+    credentials: fixture.credentials,
+    artifactDirectory: directory,
+    timeoutMs: 5_000,
+    onHandoff: async () => {},
+  });
+  try {
+    const opened = await module.bind(crypto.randomUUID(), ["owner"]).execute("browser_open", {
+      url: `https://consent.google.com/c/o?continue=${encodeURIComponent(SITE)}`,
+      identity: "owner",
+    });
+    assert.equal(opened.status, "succeeded", opened.message);
+    assert.deepEqual(clicked, ["reject"]);
+    assert.equal(opened.observation?.url, SITE);
+  } finally {
+    await module.close();
+    await context.close();
+  }
+});
+
 test("another page with a consent form is left to the agent", async () => {
   const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
   const choices: string[] = [];
@@ -88,7 +124,7 @@ test("another page with a consent form is left to the agent", async () => {
     route.fulfill({ contentType: "text/html", body: consentPage }),
   );
   const module = new BrowserModule({
-    sessions: testSessions({ contexts: { owner: context }, temporaryContext: () => context }),
+    sessions: testSessions({ contexts: { owner: context }, temporaryContext: async () => context }),
     credentials: fixture.credentials,
     artifactDirectory: directory,
     timeoutMs: 5_000,

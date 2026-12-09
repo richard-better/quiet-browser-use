@@ -3,7 +3,8 @@
  * and the site itself (`consent.google.com/m?continue=...`). It asks nothing the task is about,
  * yet passing it cost the agent a model turn and a click on every run of Google Flights. The
  * browser declines it, sharing the least: the "Reject all" form, found by what it posts
- * (`set_eom=true`) rather than by its words, which follow the page's language.
+ * (`set_eom=true`) rather than by its words, or on the variant without that form the button
+ * named "Reject all".
  */
 import type { Page } from "patchright";
 import { clickElement, type Guard } from "./human-input";
@@ -21,8 +22,15 @@ export async function declineGoogleConsent(
   signal?: AbortSignal,
 ) {
   if (!onConsentPage(page)) return false;
-  const button = await page
-    .waitForSelector(REJECT_ALL, { state: "visible", timeout: CONSENT_MILLISECONDS })
+  // Its /m page posts a form; its /c/o page draws plain buttons, named in the language the
+  // browser asks for, which is English.
+  const reject = page
+    .locator(REJECT_ALL)
+    .or(page.getByRole("button", { name: "Reject all", exact: true }))
+    .first();
+  const button = await reject
+    .waitFor({ state: "visible", timeout: CONSENT_MILLISECONDS })
+    .then(() => reject.elementHandle())
     .catch(() => null);
   if (!button) return false;
   try {
