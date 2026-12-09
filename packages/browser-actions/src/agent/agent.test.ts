@@ -7,8 +7,10 @@ import {
   type AssistantMessage,
   type JsonObject,
 } from "@earendil-works/pi-ai";
+import { resolveNamed } from "@quietlabs/browser-contract";
 import type {
   BrowserCapability,
+  BrowserInput,
   BrowserObservation,
   BrowserResult,
   BrowserToolName,
@@ -108,6 +110,23 @@ function shop() {
               : {}),
           };
         return result;
+      }
+      if (name === "browser_batch") {
+        // Each step as browser_act runs it, with a named element found in the page as it is.
+        for (const step of given.actions as Record<string, unknown>[]) {
+          const named = step.named as { role?: string; name: string } | undefined;
+          const found = named
+            ? resolveNamed([observation().text], named, step.type === "fill")
+            : undefined;
+          if (found && "error" in found) {
+            if ((step.named as { optional?: boolean }).optional) continue;
+            return { status: "failed", message: found.error };
+          }
+          const action = found ? { ...step, named: undefined, target: found.ref } : step;
+          await this.execute("browser_act", { tab: "k1", action } as BrowserInput);
+          calls.pop();
+        }
+        return { status: "succeeded", tab: "k1", observation: observation() };
       }
       if (name === "browser_act") {
         const action = given.action as Record<string, unknown>;
@@ -583,6 +602,31 @@ test("the finish check looks for all of an answer's unshown values in one search
   );
   assert.equal(searches.length, 1);
   assert.equal(searches[0]!.input.search, "/17|19/i");
+});
+
+test("a public agent's page_act list goes to the browser as one batch", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({
+      calls: [
+        call("page_act", {
+          actions: [
+            { type: "type", name: "Reference", text: "A-1" },
+            { type: "click", role: "button", name: "Done", optional: true },
+          ],
+        }),
+      ],
+    }),
+    () => ({ calls: [report("Typed.", ["k1:e2"])] }),
+  ]);
+  await agent({ model, browser: site.capability }).run().result;
+  const batches = site.calls.filter((entry) => entry.name === "browser_batch");
+  assert.equal(batches.length, 1);
+  assert.deepEqual(batches[0]!.input.actions, [
+    { type: "fill", named: { name: "Reference" }, text: "A-1" },
+    { type: "click", named: { role: "button", name: "Done", optional: true } },
+  ]);
 });
 
 test("a page_act action finds its element by name when it runs", async () => {

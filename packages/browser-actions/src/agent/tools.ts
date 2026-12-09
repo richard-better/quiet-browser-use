@@ -12,7 +12,7 @@
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { z } from "zod";
 import { browserWaitFields, type BrowserDetails } from "@quietlabs/browser-contract";
-import { browserAction, type ActResult, type BrowserAction } from "../actions";
+import { browserAction, type ActResult, type BatchStep, type BrowserAction } from "../actions";
 import { snapshotRef } from "../page";
 import type { PageSession, Report } from "./page-session";
 import { REPORT_TOOL } from "./prompt";
@@ -408,6 +408,33 @@ export function agentTools(options: {
             };
           }
           return acted(await page.perform(toolCallId, action, signal), before);
+        }
+        // A list a public agent may take without checks goes to the browser as one batch, which
+        // finds named elements and waits for the page once, at the end: each step's own wait and
+        // reading of the page took about 0.45 s (Google Flights' form, 7 steps).
+        const steps: BatchStep[] | undefined = (() => {
+          try {
+            return input.actions.map(batchStep);
+          } catch {
+            return undefined;
+          }
+        })();
+        if (steps && page.batchable(steps))
+          return acted(await page.performBatch(steps, signal), before);
+        function batchStep(entry: BatchAction): BatchStep {
+          const { name, role, optional, ...rest } = entry as BatchAction & {
+            name?: string;
+            role?: string;
+            optional?: boolean;
+          };
+          const type = entry.type.replace(/^page_/, "");
+          const action = { ...rest, type, ...(name ? { ref: "" } : {}) } as BrowserAction;
+          return name
+            ? {
+                action,
+                named: { name, ...(role ? { role } : {}), ...(optional ? { optional } : {}) },
+              }
+            : { action: browserAction.parse({ ...rest, type }) };
         }
         const beforeState = page.state();
         let result: ActResult | undefined;
