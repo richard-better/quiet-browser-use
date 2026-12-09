@@ -1427,9 +1427,12 @@ export class BrowserModule {
           // no action, so a page already found quiet with no request since needs no new window,
           // nor does one just waited for whose document was parsed already.
           const parsed = performance.now() - parsing < PARSED_ALREADY_MILLISECONDS;
-          await this.timings.measure("settle", () =>
-            this.settle(tab, undefined, SETTLE_MAX_MILLISECONDS, parsed ? "recent" : true),
-          );
+          // A search reads the page as it is for text in it, as the finish check does for an
+          // answer's values on a page the agent has just read; it waits for no network.
+          if (!(options.search && parsed))
+            await this.timings.measure("settle", () =>
+              this.settle(tab, undefined, SETTLE_MAX_MILLISECONDS, parsed ? "recent" : true),
+            );
         }
         const observation = await this.timings.measure("observation", () =>
           this.captureObservation(task, tab, options, root, after),
@@ -2303,8 +2306,9 @@ export class BrowserModule {
     const anew = async () =>
       tab.document === undefined || (await documentOf(tab.page, this.timeout)) !== tab.document;
     // A menu still animating open moves under the pointer, and a click there closed it (Google
-    // Flights' trip type): its element is found once the animation has ended.
-    if (!tab.dialog) await animationsEnd(tab.page);
+    // Flights' trip type): its element is found once the animation has ended. A field to type
+    // into is only focused, wherever it is.
+    if (!tab.dialog && !typing) await animationsEnd(tab.page);
     let error = "";
     for (let attempt = 0; ; attempt++) {
       if (attempt) await sleep(NAMED_RETRY_MILLISECONDS, undefined, { signal });
@@ -2325,6 +2329,11 @@ export class BrowserModule {
           ),
         );
         whole = tab.previousWhole?.text ?? "";
+      } catch (failure) {
+        // A page that rewrote itself while it was read is read again, until the deadline.
+        if (!(failure instanceof BrowserFailure) || performance.now() >= deadline) throw failure;
+        error = "The page kept changing while it was read.";
+        continue;
       } finally {
         tab.previousWhole = baseline.whole;
         tab.previousText = baseline.text;

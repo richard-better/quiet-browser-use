@@ -10,7 +10,7 @@ import type { ElementHandle, Page } from "patchright";
  * or loaded anew, or the handle was let go.
  */
 export function elementGone(error: Error) {
-  return /JSHandle is disposed|Execution context was destroyed|Element is not attached to the DOM|Frame was detached/i.test(
+  return /JSHandle is disposed|Execution context was destroyed|Element is not attached to the DOM|Frame was detached|Could not find object with given id/i.test(
     error.message,
   );
 }
