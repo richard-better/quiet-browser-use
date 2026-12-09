@@ -24,12 +24,13 @@ import { quietAgentModel } from "./agent-model";
 export const FIXTURE_AUTHORIZATION = "Local fixture form submissions are authorized.";
 
 /**
- * The checks' effort. Quiet answers its page checks at low effort (`clampThinkingLevel`); at low
- * effort GLM-5.3-Flash passed every SmartAsset-style answer computed on the wrong income, and at
- * high effort it caught one and the agent fixed it (failure-cause batch
- * 2026-11-22T17-23-38.674Z: city-combobox 3/6 against 0/6). A check is one short call a run.
+ * The checks' effort, low as Quiet answers its page checks (`clampThinkingLevel`). At low effort
+ * GLM-5.3-Flash once passed every SmartAsset-style answer computed on the wrong income, which high
+ * effort caught (failure-cause batch 2026-11-22T17-23-38.674Z); on gpt-6.1-terra a check before
+ * an action took a median 4.6 s at high effort and a finish check up to 12 s, across 24
+ * Online-Mind2Web tasks (batch 2026-12-09T18-09-12.146Z).
  */
-const CHECK_EFFORT = "high";
+const CHECK_EFFORT = "low";
 
 /**
  * The origin whose kept steps the task authorizes: the fixture it starts at, when the task says
