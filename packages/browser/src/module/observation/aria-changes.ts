@@ -165,8 +165,11 @@ export function ariaEffect(before: string, after: string): BrowserEffect & { add
 }
 
 /**
- * The part an action's result shows: the one where the most changed text is, then the one with
- * the element acted on, then the one the model last read.
+ * The part an action's result shows: the first when at least half the page is new, as after a
+ * search loads its results in place, since such a page reads from its start; else the one where
+ * the most changed text is, then the one with the element acted on, then the one the model last
+ * read. Showing the heaviest part of a page that was mostly new sent the agent back to read the
+ * first part itself (fast-mode Flights batch 2026-12-09T11-28-27.017Z, 4 of 5 runs).
  */
 export function partToShow(options: {
   lines: string[];
@@ -183,6 +186,7 @@ export function partToShow(options: {
   };
   const at = target ? lines.findIndex((line) => line.includes(`[ref=${target}]`)) : -1;
   const near = at === -1 ? undefined : partOf(at);
+  if (added && added.length * 2 >= lines.length) return 0;
   if (added?.length) {
     const weight = new Map<number, number>();
     for (const index of added) {
