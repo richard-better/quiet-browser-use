@@ -12,7 +12,7 @@
  */
 import { appendFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createBrowserAgent, type KeptStep } from "@quietlabs/browser-actions/agent";
+import { createBrowserAgent, modelChecks, type KeptStep } from "@quietlabs/browser-actions/agent";
 import type { Tracer } from "@quietlabs/browser";
 import { startTestBrowserService } from "@quietlabs/browser/testing/service";
 import actionsPackage from "../../../packages/browser-actions/package.json" with { type: "json" };
@@ -24,13 +24,15 @@ import { quietAgentModel } from "./agent-model";
 export const FIXTURE_AUTHORIZATION = "Local fixture form submissions are authorized.";
 
 /**
- * The checks' effort, low as Quiet answers its page checks (`clampThinkingLevel`). At low effort
- * GLM-5.3-Flash once passed every SmartAsset-style answer computed on the wrong income, which high
- * effort caught (failure-cause batch 2026-11-22T17-23-38.674Z); on gpt-6.1-terra a check before
- * an action took a median 4.6 s at high effort and a finish check up to 12 s, across 24
- * Online-Mind2Web tasks (batch 2026-12-09T18-09-12.146Z).
+ * The checks' efforts. A check before a step runs at low effort, as Quiet answers its page checks
+ * (`clampThinkingLevel`): at high effort one took a median 4.6 s on gpt-6.1-terra across 24
+ * Online-Mind2Web tasks (batch 2026-12-09T18-09-12.146Z). The finish check stays at high effort:
+ * at low it passed a SmartAsset tax answer that misread the result ($27,748 for $27,107, batch
+ * 2026-12-09T19-25-22.542Z), as GLM-5.3-Flash did before (failure-cause batch
+ * 2026-11-22T17-23-38.674Z).
  */
-const CHECK_EFFORT = "low";
+const STEP_CHECK_EFFORT = "low";
+const FINISH_CHECK_EFFORT = "high";
 
 /**
  * The origin whose kept steps the task authorizes: the fixture it starts at, when the task says
@@ -121,18 +123,23 @@ export const quietAgentArm: Arm = {
       };
       const origin = authorizedOrigin(run.task);
       const start = startPage(run.task);
+      const checkModel = (reasoningEffort: string) =>
+        quietAgentModel({
+          ...endpoint,
+          reasoningEffort,
+          promptCacheKey: `${promptCacheKey}:checks:${reasoningEffort}`,
+          purpose: "check",
+        });
       const agent = createBrowserAgent({
         model: quietAgentModel({
           ...endpoint,
           reasoningEffort: run.reasoningEffort,
           promptCacheKey,
         }),
-        checkModel: quietAgentModel({
-          ...endpoint,
-          reasoningEffort: CHECK_EFFORT,
-          promptCacheKey: `${promptCacheKey}:checks`,
-          purpose: "check",
-        }),
+        checks: {
+          ...modelChecks(checkModel(STEP_CHECK_EFFORT)),
+          finish: modelChecks(checkModel(FINISH_CHECK_EFFORT)).finish,
+        },
         browser,
         task: run.task,
         ...(start ? { start } : {}),
