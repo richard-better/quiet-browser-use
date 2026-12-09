@@ -54,6 +54,7 @@ import { keepObservedElements, observedElement } from "./observation/observed-el
 import { waitForCondition } from "./wait-action";
 import { changesLater, textSignature } from "./late-change";
 import { animationsEnd } from "./animations";
+import { declineGoogleConsent } from "./consent";
 import {
   classifyChallenge,
   clickVerification,
@@ -2157,6 +2158,11 @@ export class BrowserModule {
         if (observeAfter && resultTab !== tab) await this.settle(resultTab, signal);
         if (!resultTab.dialog)
           await waitOutInterstitial(resultTab.page, resultTab.httpStatus, this.timeout, guard);
+        const consentDeclined =
+          !resultTab.dialog &&
+          (await declineGoogleConsent(resultTab.page, this.humanInput, guard, signal));
+        if (consentDeclined && observeAfter)
+          await this.timings.measure("settle", () => this.settle(resultTab, signal));
         // A popup is a page of its own; on the same tab the result reads what the action changed.
         const observation = observeAfter
           ? await this.observeResult(
@@ -2181,6 +2187,9 @@ export class BrowserModule {
                 ? `After two covered-click refusals, clicked the target's centre with the pointer. The click reached ${coveredClickRecipient}.`
                 : undefined,
               resultTab !== tab ? "Opened and followed the new tab." : undefined,
+              consentDeclined
+                ? "Declined Google's cookie consent page (Reject all), which went on to the site."
+                : undefined,
             ]
               .filter(Boolean)
               .join(" ") || undefined,
