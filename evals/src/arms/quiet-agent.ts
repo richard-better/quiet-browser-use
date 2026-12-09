@@ -11,7 +11,6 @@
  * helper, and every kept step (a purchase, a sign-up, a post) is refused.
  */
 import { appendFile, writeFile } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { createBrowserAgent, type KeptStep } from "@quietlabs/browser-actions/agent";
 import type { Tracer } from "@quietlabs/browser";
@@ -109,7 +108,10 @@ export const quietAgentArm: Arm = {
     });
     try {
       const browser = service.capability("benchmark");
-      const promptCacheKey = randomUUID();
+      // One key for every run of the agent on a model, as the backend serves a cached prefix only
+      // to requests with its key: each run's first call and first check then read the system
+      // prompt and tools from the cache instead of paying for them anew.
+      const promptCacheKey = `quiet-agent:${run.model}`;
       const endpoint = {
         apiUrl: run.endpoint.apiUrl,
         token: run.endpoint.token,
