@@ -166,6 +166,13 @@ function batchStepStatus(interruptedBeforeDispatch: boolean, status: BrowserResu
 }
 
 /** How recently a wait for the network must have ended for a read of the page to skip its own. */
+/**
+ * How long asking whether the page still has the same document may take. A page in the middle
+ * of loading another can hold the question for the whole action timeout (17 s for a Google
+ * Finance quote page); one that cannot answer this soon is treated as changed.
+ */
+const DOCUMENT_CHECK_MILLISECONDS = 500;
+
 const SETTLED_RECENTLY_MILLISECONDS = 1_500;
 /** A document-ready check shorter than this found the document parsed already. */
 const PARSED_ALREADY_MILLISECONDS = 30;
@@ -1954,7 +1961,7 @@ export class BrowserModule {
         revision !== tab.revision &&
         (tab.interruptions !== interruptions ||
           documentBefore === undefined ||
-          (await documentOf(page, this.timeout)) !== documentBefore)
+          (await documentOf(page, DOCUMENT_CHECK_MILLISECONDS)) !== documentBefore)
       )
         throw new BrowserFailure("Page changed before dispatch. Observe again.", "stale_target");
       if ("target" in action && action.target && !verification)
@@ -2216,11 +2223,11 @@ export class BrowserModule {
         const popup = task.activeTab !== tab.id ? task.tabs.get(task.activeTab ?? "") : undefined;
         const resultTab = popup?.opener === tab.id && !tabsBefore.has(popup.id) ? popup : tab;
         if (observeAfter && resultTab !== tab) await this.settle(resultTab, signal);
-        if (!resultTab.dialog)
+        const consentDeclined = await this.timings.measure("verification", async () => {
+          if (resultTab.dialog) return false;
           await waitOutInterstitial(resultTab.page, resultTab.httpStatus, this.timeout, guard);
-        const consentDeclined =
-          !resultTab.dialog &&
-          (await declineGoogleConsent(resultTab.page, this.humanInput, guard, signal));
+          return declineGoogleConsent(resultTab.page, this.humanInput, guard, signal);
+        });
         if (consentDeclined && observeAfter)
           await this.timings.measure("settle", () => this.settle(resultTab, signal));
         // A popup is a page of its own; on the same tab the result reads what the action changed.
@@ -2304,7 +2311,8 @@ export class BrowserModule {
     const deadline = performance.now() + NAMED_WAIT_MILLISECONDS;
     // The batch's steps were chosen for the document it started on; a new one is not looked in.
     const anew = async () =>
-      tab.document === undefined || (await documentOf(tab.page, this.timeout)) !== tab.document;
+      tab.document === undefined ||
+      (await documentOf(tab.page, DOCUMENT_CHECK_MILLISECONDS)) !== tab.document;
     // A menu still animating open moves under the pointer, and a click there closed it (Google
     // Flights' trip type): its element is found once the animation has ended. A field to type
     // into is only focused, wherever it is.
@@ -2377,7 +2385,8 @@ export class BrowserModule {
     const moved = async () =>
       tab.page.isClosed() ||
       pathOf(tab.page.url()) !== startPath ||
-      (startDocument !== undefined && (await documentOf(tab.page, this.timeout)) !== startDocument);
+      (startDocument !== undefined &&
+        (await documentOf(tab.page, DOCUMENT_CHECK_MILLISECONDS)) !== startDocument);
     const startInterruptions = tab.interruptions;
     const startArtifacts = task.artifacts.size;
     /** Whether the steps so far left the page needing fresh state. */
@@ -2385,7 +2394,7 @@ export class BrowserModule {
       Boolean(tab.dialog) ||
       tab.interruptions !== startInterruptions ||
       task.artifacts.size !== startArtifacts ||
-      (await moved());
+      (await this.timings.measure("verification", moved));
     let last: BrowserAction | undefined;
     for (const [index, step] of steps.entries()) {
       let result: BrowserResult;
