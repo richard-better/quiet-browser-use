@@ -165,6 +165,11 @@ function batchStepStatus(interruptedBeforeDispatch: boolean, status: BrowserResu
   return status === "uncertain" ? "uncertain" : "failed";
 }
 
+/** How recently a wait for the network must have ended for a read of the page to skip its own. */
+const SETTLED_RECENTLY_MILLISECONDS = 1_500;
+/** A document-ready check shorter than this found the document parsed already. */
+const PARSED_ALREADY_MILLISECONDS = 30;
+
 /** How often, and how long, a batch step's named element is looked for until it is shown. */
 const NAMED_RETRY_MILLISECONDS = 100;
 const NAMED_WAIT_MILLISECONDS = 1_500;
@@ -1230,10 +1235,11 @@ export class BrowserModule {
     tab: Tab,
     signal?: AbortSignal,
     timeout = SETTLE_MAX_MILLISECONDS,
-    again = false,
+    /** A page found quiet since needs no new window; `recent` also skips one just waited for. */
+    again: boolean | "recent" = false,
   ) {
     const started = performance.now();
-    const { quietAt } = tab.network;
+    const { quietAt, settledAt } = tab.network;
     if (
       again &&
       quietAt !== undefined &&
@@ -1241,6 +1247,17 @@ export class BrowserModule {
       tab.network.activity <= quietAt
     )
       return true;
+    // A page that polls never goes quiet: one that has just been waited for, out to the limit,
+    // is read as it is rather than waited for again (each result on Google Flights' results page
+    // waited twice, 1 s each). A document loaded since, or parsed only now, is waited for: its
+    // own scripts start the fetches that fill it.
+    if (
+      again === "recent" &&
+      settledAt !== undefined &&
+      started - settledAt < SETTLED_RECENTLY_MILLISECONDS &&
+      tab.network.committed <= settledAt
+    )
+      return false;
     for (const [request, began] of tab.network.pending)
       if (
         ["fetch", "xhr"].includes(request.resourceType()) &&
@@ -1254,10 +1271,14 @@ export class BrowserModule {
         now - Math.max(started, tab.network.activity) >= SETTLE_QUIET_MILLISECONDS;
       if (quiet) {
         tab.network.quietAt = now;
+        tab.network.settledAt = now;
         return true;
       }
       if (tab.dialog || tab.page.isClosed() || signal?.aborted) return false;
-      if (now - started >= timeout) return false;
+      if (now - started >= timeout) {
+        tab.network.settledAt = now;
+        return false;
+      }
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
   }
@@ -1400,11 +1421,14 @@ export class BrowserModule {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         if (!tab.dialog) {
+          const parsing = performance.now();
           await this.timings.measure("documentReady", () => this.documentReady(task, tab));
           // DOMContentLoaded handlers can start the fetch that renders the result. Observing is
-          // no action, so a page already found quiet with no request since needs no new window.
+          // no action, so a page already found quiet with no request since needs no new window,
+          // nor does one just waited for whose document was parsed already.
+          const parsed = performance.now() - parsing < PARSED_ALREADY_MILLISECONDS;
           await this.timings.measure("settle", () =>
-            this.settle(tab, undefined, SETTLE_MAX_MILLISECONDS, true),
+            this.settle(tab, undefined, SETTLE_MAX_MILLISECONDS, parsed ? "recent" : true),
           );
         }
         const observation = await this.timings.measure("observation", () =>

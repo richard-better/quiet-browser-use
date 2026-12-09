@@ -180,6 +180,25 @@ test("an endless animation does not hold an action's result", async () => {
   }
 });
 
+test("an action on a page that never stops polling waits for the network once, not twice", async () => {
+  const s = await setup(
+    `<script>setInterval(() => fetch(location.href + "?poll=" + Date.now()).catch(() => {}), 50)</script>
+     <button onclick="this.textContent = 'Searched'">Search</button>`,
+  );
+  try {
+    const observed = await s.capability.execute("browser_observe", { tab: s.tab });
+    const started = performance.now();
+    const clicked = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "click", target: refAt(observed.observation!.text, /button "Search"/) },
+    });
+    assert.match(clicked.observation!.text, /Searched/);
+    assert.ok(performance.now() - started < 1_900, `${Math.round(performance.now() - started)} ms`);
+  } finally {
+    await s.close();
+  }
+});
+
 test("an action that loads a new document says it navigated", async () => {
   const s = await setup(`<a href="${"/"}">Home</a>`);
   try {
