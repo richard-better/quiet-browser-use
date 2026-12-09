@@ -26,11 +26,13 @@ import { detectVerification, EMPTY_VERIFICATION, type VerificationElement } from
 
 /**
  * One page of snapshot text; a longer snapshot continues on `nextPage`. A model's request takes
- * longer the more it carries (a median 1.8 s under 8,000 tokens, 3.0 s over 30,000 on Google
- * Flights), and a page's first part holds what a task acts on first, so parts are short. Not too
- * short: at 16,000 characters, January 20 fell out of the date picker's first part.
+ * longer and costs more the more it carries (a median 1.8 s under 8,000 tokens, 3.0 s over 30,000
+ * on Google Flights), and a page's first part holds what a task acts on first, so parts are short.
+ * At 16,000 characters January 20 once fell out of the date picker's first part, when the agent
+ * picked days by clicking; it now types dates, and a part is sent twice at the end of a task, to
+ * the model and to the finish check.
  */
-export const ARIA_PAGE_CHARACTERS = 24_000;
+export const ARIA_PAGE_CHARACTERS = 12_000;
 const SNAPSHOT_TIMEOUT = 8_000;
 
 export type AriaObservation = Pick<
