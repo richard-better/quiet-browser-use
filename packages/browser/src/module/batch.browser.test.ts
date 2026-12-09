@@ -390,3 +390,70 @@ test("type with submit presses the focused replacement after suggestions re-rend
     await s.close();
   }
 });
+
+test("batch steps find named elements an earlier step reveals, and skip an optional one", async () => {
+  const s = await setup(
+    `<button aria-expanded="false" onclick="document.querySelector('[role=listbox]').hidden=false;this.setAttribute('aria-expanded','true')">Trip type</button>
+     <ul role="listbox" hidden><li role="option" onclick="document.querySelector('output').textContent='one way';this.parentElement.hidden=true">One way</li></ul>
+     <label>Where to?<input></label><output></output>`,
+  );
+  try {
+    const result = await s.capability.execute("browser_batch", {
+      tab: s.tab,
+      actions: [
+        { type: "click", target: s.ref("Trip type") },
+        { type: "click", named: { role: "option", name: "One way" } },
+        { type: "click", named: { role: "button", name: "Done", optional: true } },
+        { type: "fill", named: { name: "Where to?" }, text: "London" },
+      ],
+    });
+    assert.equal(result.status, "succeeded", result.message);
+    assert.equal(await s.page.locator("output").textContent(), "one way");
+    assert.equal(await s.page.getByLabel("Where to?").inputValue(), "London");
+    assert.match(
+      result.batch!.steps[2]!.message ?? "",
+      /^Skipped: No element matches button "Done"/u,
+    );
+    assert.equal(result.batch!.completed, 4);
+  } finally {
+    await s.close();
+  }
+});
+
+test("batch fails a named step that matches nothing, after the steps before it", async () => {
+  const s = await setup(`<button onclick="this.textContent='Pressed'">Press</button>`);
+  try {
+    const result = await s.capability.execute("browser_batch", {
+      tab: s.tab,
+      actions: [
+        { type: "click", target: s.ref("Press") },
+        { type: "click", named: { role: "button", name: "Search" } },
+      ],
+    });
+    assert.equal(result.status, "failed");
+    assert.match(result.message!, /No element matches button "Search"/u);
+    assert.equal(result.batch!.steps[0]!.status, "succeeded");
+  } finally {
+    await s.close();
+  }
+});
+
+test("batch goes on when a step only rewrites the address's query, as a search form does", async () => {
+  const s = await setup(
+    `<label>From<input oninput="history.replaceState(null,'','?from='+this.value)"></label><label>To<input></label>`,
+  );
+  try {
+    const result = await s.capability.execute("browser_batch", {
+      tab: s.tab,
+      actions: [
+        { type: "fill", target: s.ref("From"), text: "Zurich" },
+        { type: "fill", target: s.ref("To"), text: "London" },
+      ],
+    });
+    assert.equal(result.status, "succeeded", result.message);
+    assert.equal(await s.page.getByLabel("To").inputValue(), "London");
+    assert.match(s.page.url(), /\?from=Zurich$/u);
+  } finally {
+    await s.close();
+  }
+});

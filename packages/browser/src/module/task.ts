@@ -85,6 +85,8 @@ export type Tab = {
   };
   /** Targeted scrolls that moved their region, which the page's own scroll offset does not show. */
   regionScrolls: number;
+  /** Popups, downloads, dialogs and closes the tab has seen: each needs fresh state before input. */
+  interruptions: number;
   /** The page an open request asked for and where it landed, so a redirect still matches it. */
   opened?: { requested: string; landed: string };
   /** The tab whose page opened this one as a pop-up. */

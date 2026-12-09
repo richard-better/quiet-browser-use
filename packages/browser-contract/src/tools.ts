@@ -55,6 +55,34 @@ export const browserBatchActionSchema = z.discriminatedUnion("type", [
     .strict(),
   z.object({ type: z.literal("wait"), ...browserWaitFields }).strict(),
 ]);
+/**
+ * An element a batch step names by its role and accessible name instead of a ref, found when
+ * the step runs: a list of steps can reach an option or button an earlier step reveals.
+ * `optional` skips the step when no element matches, as a date picker's Done that may not exist.
+ */
+export const browserNamedTargetSchema = z
+  .object({
+    role: z.string().min(1).max(60).optional(),
+    name: z.string().min(1).max(500),
+    optional: z.boolean().optional(),
+  })
+  .strict();
+/** Batch steps on a named element (`browserNamedTargetSchema`). */
+export const browserNamedBatchActionSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("click"), named: browserNamedTargetSchema }).strict(),
+  z
+    .object({ type: z.literal("check"), named: browserNamedTargetSchema, checked: z.boolean() })
+    .strict(),
+  z.object({ type: z.literal("fill"), named: browserNamedTargetSchema, text }).strict(),
+  z
+    .object({
+      type: z.literal("select"),
+      named: browserNamedTargetSchema,
+      values: z.array(text).min(1).max(100),
+    })
+    .strict(),
+  z.object({ type: z.literal("hover"), named: browserNamedTargetSchema }).strict(),
+]);
 export const browserActionSchema = z.discriminatedUnion("type", [
   ...browserBatchActionSchema.options,
   z
@@ -76,6 +104,7 @@ export const browserActionSchema = z.discriminatedUnion("type", [
     .strict(),
 ]);
 export type BrowserAction = z.infer<typeof browserActionSchema>;
+export type BrowserNamedBatchAction = z.infer<typeof browserNamedBatchActionSchema>;
 export const browserTools = {
   browser_procedure: {
     description:
@@ -132,9 +161,15 @@ export const browserTools = {
   },
   browser_batch: {
     description:
-      "Run 1-20 already-known grounded actions sequentially in one tab, with one fresh observation at the end. Prefer this for filling known fields and a final submit instead of separate browser_act calls. Use references from the latest observation; each target is revalidated before input. Stops on failure, uncertainty, navigation, popup, dialog, download, cancellation or owner takeover; later steps are not_run. Read the indexed batch receipt before continuing: completed steps are not rolled back and must not be replayed blindly. Stop the sequence where new information needs judgment. Visual and dialog actions require browser_act. The batch has a 60-second dispatch budget; an in-flight operation may finish after cancellation. A succeeded batch still needs evidence of the requested outcome.",
+      "Run 1-20 already-known grounded actions sequentially in one tab, with one fresh observation at the end. Prefer this for filling known fields and a final submit instead of separate browser_act calls. Use references from the latest observation, or name an element an earlier step reveals as named:{role?,name,optional?}, found when its step runs; each target is revalidated before input. Stops on failure, uncertainty, navigation, popup, dialog, download, cancellation or owner takeover; later steps are not_run. Read the indexed batch receipt before continuing: completed steps are not rolled back and must not be replayed blindly. Stop the sequence where new information needs judgment. Visual and dialog actions require browser_act. The batch has a 60-second dispatch budget; an in-flight operation may finish after cancellation. A succeeded batch still needs evidence of the requested outcome.",
     schema: z
-      .object({ tab: handle, actions: z.array(browserBatchActionSchema).min(1).max(20) })
+      .object({
+        tab: handle,
+        actions: z
+          .array(z.union([browserBatchActionSchema, browserNamedBatchActionSchema]))
+          .min(1)
+          .max(20),
+      })
       .strict(),
   },
   browser_run: {
