@@ -117,7 +117,7 @@ const { values } = parseArgs({
     "judge-model": { type: "string", default: "gpt-6-luna" },
     "judge-effort": { type: "string", default: "medium" },
     part: { type: "string" },
-    concurrency: { type: "string", default: "8" },
+    concurrency: { type: "string", default: "2" },
     "judge-concurrency": { type: "string", default: "8" },
     "max-load": { type: "string", default: "30" },
     base: { type: "string", default: "HEAD" },
