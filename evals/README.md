@@ -42,7 +42,7 @@ mise run bench -- --suite=causes --arms=quiet-agent --reps=3
 | `--upstream`          | `live`                            | `fake` serves the model from the scripted fake backend instead.  |
 | `--max-spend-usd`     | none                              | Without it the run prints its estimate and exits.                |
 | `--part`              | the whole schedule                | `k/n` runs the k-th of n parts (below).                          |
-| `--concurrency`       | `8`                               | Runs going on at once, started in the schedule's order (below).  |
+| `--concurrency`       | `2`                               | Runs going on at once, started in the schedule's order (below).  |
 | `--judge-concurrency` | `8`                               | Online-Mind2Web: gradings going on at once, apart from the runs. |
 | `--max-load`          | `30`                              | Each run waits to start while the 1-minute load is above this.   |
 | `--judge-model`       | `gpt-6-luna`                      | Online-Mind2Web: WebJudge's model, upstream's recommendation.    |
@@ -88,7 +88,10 @@ at once without it.
 ### Several runs at once
 
 A live run spends its time waiting on the site and the model, not on the CPU, so `--concurrency=N`
-runs up to N at once. Runs start in the schedule's order, so the arms stay interleaved and rotated
+runs up to N at once. Keep it at the default of 2 for a timing comparison: at 8, every run of
+2026-12-08 shared one IP and one CPU, model calls took 2.3-2.9 s instead of 1.6-1.9 s, and Google
+Flights began serving one arm its error page and bot check partway through the night. A higher
+value suits a success-only batch on sites that do not throttle. Runs start in the schedule's order, so the arms stay interleaved and rotated
 as they are one at a time: the arms of one task run side by side rather than one after another.
 Everything a run uses is its own: its temporary directory, profile and home, its proxy token, its
 Chromium wrapper and launch log (`runs/<run>/chromium-launches.tsv`), so the observer looks only at
