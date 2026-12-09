@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { approveOn, authorizedOrigin, FIXTURE_AUTHORIZATION } from "./quiet-agent";
+import { approveOn, authorizedOrigin, FIXTURE_AUTHORIZATION, startPage } from "./quiet-agent";
 
 const step = (url: string) => ({
   id: "call-1:0",
@@ -28,4 +28,16 @@ test("a task without the owner's authorization, or one naming a live site, autho
   expect(
     authorizedOrigin(`Buy the kettle. Start at https://shop.example/. ${FIXTURE_AUTHORIZATION}`),
   ).toBe(undefined);
+});
+
+test("the page a task says to start at is opened for the agent, its sentence's full stop left off", () => {
+  expect(
+    startPage(
+      "Find flights.\nStart at https://www.google.com/travel/flights?hl=en. Work in this browser.",
+    ),
+  ).toEqual({ url: "https://www.google.com/travel/flights?hl=en" });
+  expect(startPage(`Submit.\nStart at http://127.0.0.1:61234. ${FIXTURE_AUTHORIZATION}`)).toEqual({
+    url: "http://127.0.0.1:61234",
+  });
+  expect(startPage("Find the cheapest kettle.")).toBe(undefined);
 });
