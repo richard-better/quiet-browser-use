@@ -82,6 +82,8 @@ export type Tab = {
     failed: Map<string, string>;
     /** When a settle last found the network quiet. */
     quietAt?: number;
+    /** When a settle last ended, quiet or out of time. */
+    settledAt?: number;
   };
   /** Targeted scrolls that moved their region, which the page's own scroll offset does not show. */
   regionScrolls: number;
