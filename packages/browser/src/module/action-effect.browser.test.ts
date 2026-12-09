@@ -137,6 +137,49 @@ test("an action whose page answers a moment after it is quiet says what changed"
   }
 });
 
+test("an action's result waits for the transition it starts to end", async () => {
+  // As Google Flights' date picker does: Done is renamed at once, so the result shows a change,
+  // and the picker hides when its closing transition ends, about 350 ms later.
+  const s = await setup(
+    `<style>#picker { transition: opacity 300ms; } #picker.closing { opacity: 0; }</style>
+     <div id="picker" role="dialog" aria-label="Departure"><button onclick="
+       this.textContent = 'Done. Search';
+       const picker = document.getElementById('picker');
+       picker.addEventListener('transitionend', () => (picker.hidden = true));
+       picker.classList.add('closing');
+     ">Done</button></div><p>Search flights</p>`,
+  );
+  try {
+    const observed = await s.capability.execute("browser_observe", { tab: s.tab });
+    const clicked = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "click", target: refAt(observed.observation!.text, /button "Done"/) },
+    });
+    assert.doesNotMatch(clicked.observation!.text, /Done/, clicked.observation?.text);
+  } finally {
+    await s.close();
+  }
+});
+
+test("an endless animation does not hold an action's result", async () => {
+  const s = await setup(
+    `<style>@keyframes spin { to { transform: rotate(1turn); } } #spinner { animation: spin 1s linear infinite; width: 10px; height: 10px; }</style>
+     <div id="spinner"></div><button onclick="this.textContent = 'Saved'">Save</button>`,
+  );
+  try {
+    const observed = await s.capability.execute("browser_observe", { tab: s.tab });
+    const started = performance.now();
+    const clicked = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "click", target: refAt(observed.observation!.text, /button "Save"/) },
+    });
+    assert.match(clicked.observation!.text, /Saved/);
+    assert.ok(performance.now() - started < 1_500, `${performance.now() - started} ms`);
+  } finally {
+    await s.close();
+  }
+});
+
 test("an action that loads a new document says it navigated", async () => {
   const s = await setup(`<a href="${"/"}">Home</a>`);
   try {
