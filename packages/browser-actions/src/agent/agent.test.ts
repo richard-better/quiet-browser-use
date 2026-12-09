@@ -615,6 +615,33 @@ test("a page_act action finds its element by name when it runs", async () => {
   );
 });
 
+test("an optional named action whose element is not there is skipped, and the call goes on", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({
+      calls: [
+        call("page_act", {
+          actions: [
+            { type: "type", name: "Reference", text: "A-1" },
+            { type: "click", role: "button", name: "Done", optional: true },
+            { type: "click", role: "button", name: "Submit order" },
+          ],
+        }),
+      ],
+    }),
+    () => ({ calls: [report("Ordered.", ["k1:e5"])] }),
+  ]);
+  const result = await agent({
+    model,
+    browser: site.capability,
+    access: "owner",
+    approveStep: async () => {},
+  }).run().result;
+  assert.equal(result.status, "done");
+  assert.deepEqual(site.submissions, ["A-1"]);
+});
+
 test("a page_act action whose name matches nothing stops the call, after reading the page again", async () => {
   const site = shop();
   const { model } = scripted([
