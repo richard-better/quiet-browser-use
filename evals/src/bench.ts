@@ -227,15 +227,6 @@ if (dialect === "chat") {
       `${unsupported.join(", ")} speak only the Responses API so far; ${options.model} is served over Chat Completions. Run --arms=${CHAT_ARMS.join(",")}.`,
     );
 }
-// Only the quiet agent passes the tier to its model; another arm would run at the default tier
-// while the batch said otherwise.
-if (options["service-tier"] !== "default") {
-  const unsupported = options.arms.filter((arm) => arm !== "quiet-agent");
-  if (unsupported.length)
-    throw new Error(
-      `${unsupported.join(", ")} cannot ask for a service tier yet. Run --arms=quiet-agent.`,
-    );
-}
 /** The live backend the agents' model is on, as the manifest and a baseline name it. */
 const agentUpstream = dialect === "chat" ? OPENCODE_GO_BASE_URL : CODEX_BASE_URL;
 const concurrency = options.concurrency;
@@ -631,7 +622,10 @@ async function runOne(planned: PlannedRun) {
   const scope = proxy.open(
     { run, arm: planned.arm, scenario: planned.scenario, repetition: planned.repetition },
     traceDirectory,
-    observer ? { beforeForward: (request) => observer.look(request) } : {},
+    {
+      ...(observer ? { beforeForward: (request: number) => observer.look(request) } : {}),
+      ...serviceTier,
+    },
   );
   console.error(`${run}: started.`);
   const startedAt = new Date().toISOString();

@@ -21,8 +21,8 @@ export type ArmRun = {
   model: string;
   reasoningEffort: string;
   /**
-   * A paid service tier: `priority`, Codex's fast mode, or gpt-6.2-sol's `ultrafast`. Only arms that pass it to their
-   * model honour it (`quiet-agent`); the others refuse to run with it.
+   * A paid service tier: `priority`, Codex's fast mode, or gpt-6.2-sol's `ultrafast`. The proxy sets it on
+   * every arm's requests; an arm that can also ask for it itself does (`quiet-agent`).
    */
   serviceTier?: ServiceTier;
   /** Model requests the agent may make. */

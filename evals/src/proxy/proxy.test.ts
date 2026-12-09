@@ -8,7 +8,7 @@ import { generateText } from "ai";
 import { z } from "zod";
 import { SpendMeter } from "../spend-guard";
 import { RECORDED_SSE_EVENTS } from "../fake-codex/server";
-import { startProxy, type LedgerEntry } from "./proxy";
+import { startProxy, type LedgerEntry, type ScopeOptions } from "./proxy";
 
 const credential = { access: "owner-access-token", accountId: "owner-account" };
 const stops: (() => Promise<void>)[] = [];
@@ -72,7 +72,7 @@ async function upstream(
   return { url: `http://127.0.0.1:${port}/backend-api/codex`, received };
 }
 
-async function proxyFor(url: string, cap: number) {
+async function proxyFor(url: string, cap: number, scopeOptions: ScopeOptions = {}) {
   const directory = await mkdtemp(join(tmpdir(), "bench-proxy-test-"));
   const ledgerPath = join(directory, "ledger.jsonl");
   const proxy = await startProxy({
@@ -86,6 +86,7 @@ async function proxyFor(url: string, cap: number) {
   const scope = proxy.open(
     { run: "r1", arm: "quiet", scenario: "invoice-table", repetition: 1 },
     join(directory, "trace"),
+    scopeOptions,
   );
   const ledger = async () =>
     (await readFile(ledgerPath, "utf8").catch(() => ""))
@@ -148,6 +149,23 @@ test("a call that asks for priority processing is metered at twice the list pric
     model,
     prompt: "Reply exactly OK.",
     providerOptions: { openai: { store: false, serviceTier: "priority" } },
+  });
+  expect(codex.received[0]!.body).toMatchObject({ service_tier: "priority" });
+  const [entry] = await ledger();
+  expect(entry).toMatchObject({ outcome: "ok", serviceTier: "priority" });
+  expect(entry!.usd).toBeCloseTo((2 * (26 * 2 + 5 * 10)) / 1_000_000, 12);
+});
+
+test("a scope's service tier is set on each request that names none, and metered at its price", async () => {
+  const codex = await upstream();
+  const { scope, ledger } = await proxyFor(codex.url, 5, { serviceTier: "priority" });
+  const model = createOpenAI({ baseURL: scope.responsesUrl, apiKey: scope.token }).responses(
+    "gpt-6.1-sol",
+  );
+  await generateText({
+    model,
+    prompt: "Reply exactly OK.",
+    providerOptions: { openai: { store: false } },
   });
   expect(codex.received[0]!.body).toMatchObject({ service_tier: "priority" });
   const [entry] = await ledger();

@@ -128,6 +128,12 @@ export type ScopeOptions = {
    * the model, its browser is still, so a look taken here shows what the model is deciding on.
    */
   beforeForward?: (request: number) => Promise<unknown>;
+  /**
+   * A paid service tier, such as `priority` (Codex's fast mode), set on each of the scope's
+   * Responses requests that names none, so every arm of a batch runs at the same tier whether or
+   * not its own client can ask for one.
+   */
+  serviceTier?: string;
 };
 
 type Scope = {
@@ -136,6 +142,7 @@ type Scope = {
   model: string;
   price: ModelPrice;
   beforeForward?: ScopeOptions["beforeForward"];
+  serviceTier?: string;
   summary: Omit<ScopeSummary, "efforts" | "environment"> & {
     efforts: Set<string>;
     environment: Set<string>;
@@ -572,7 +579,12 @@ export async function startProxy(options: {
     // rarely reach the cache that holds their shared prefix. Every arm gets the same treatment: a
     // request that names no key is given its run's, and one that names its own keeps it.
     const ownKey = z.object({ prompt_cache_key: z.string() }).safeParse(converted).data;
-    const body = { ...converted, prompt_cache_key: ownKey?.prompt_cache_key ?? scope.identity.run };
+    const ownTier = z.object({ service_tier: z.string() }).safeParse(converted).data;
+    const body = {
+      ...converted,
+      prompt_cache_key: ownKey?.prompt_cache_key ?? scope.identity.run,
+      ...(scope.serviceTier && !ownTier ? { service_tier: scope.serviceTier } : {}),
+    };
     const upstreamText = JSON.stringify(body);
     const effort = effortOf.safeParse(body).data ?? null;
     const serviceTier =
@@ -720,6 +732,7 @@ export async function startProxy(options: {
         model,
         price: model === options.model ? defaultPrice : listedPrice(model),
         ...(scopeOptions.beforeForward ? { beforeForward: scopeOptions.beforeForward } : {}),
+        ...(scopeOptions.serviceTier ? { serviceTier: scopeOptions.serviceTier } : {}),
         summary: {
           calls: 0,
           usd: 0,
