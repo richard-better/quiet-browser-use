@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import { quietAgentModel } from "./agent-model";
 import { approveOn, authorizedOrigin, FIXTURE_AUTHORIZATION, startPage } from "./quiet-agent";
 
@@ -61,7 +62,7 @@ test("the agent's model asks for priority processing when the batch runs in fast
     });
     const stream = await streamFn(
       model,
-      { messages: [{ role: "user", content: "Hi.", timestamp: 0 }] },
+      normalizeContext({ messages: [{ role: "user", content: "Hi.", timestamp: 0 }] }),
       { maxRetries: 0 },
     );
     for await (const _event of stream);
