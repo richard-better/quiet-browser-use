@@ -64,8 +64,13 @@ const COMMITS =
 const CONSENT =
   /\b(cookies?|consent|gdpr|tracking)\b|\b(save|confirm|apply|accept)\b[\w ]{0,20}\b(settings|preferences|choices|selection)\b|süti/iu;
 
-/** Fields a search goes into, judged by role or by name. */
-const SEARCH_FIELD = /search|find|query|keyword|where|destination|location|keres|hol|úti ?cél/iu;
+/**
+ * Fields a search goes into, judged by role or by name: what to find, where, and when, as a
+ * travel search's departure date (Enter there took a check of its own on every Google Flights
+ * run, about 1.5 s).
+ */
+const SEARCH_FIELD =
+  /search|find|query|keyword|where|destination|location|\b(?:when|dates?|depart(?:ure|ing)?|returning|arrival|check[- ]?in|check[- ]?out)\b|keres|hol|úti ?cél|indulás|érkezés|dátum/iu;
 
 /**
  * Whether `action` plainly keeps nothing on the site: filling a field without submitting it,
