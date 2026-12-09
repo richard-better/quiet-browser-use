@@ -23,7 +23,13 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "patchright";
 import { z } from "zod";
-import { meteredModel, SpendMeter, spendCapOption, startPaidRun } from "./spend-guard";
+import {
+  meteredModel,
+  SERVICE_TIERS,
+  SpendMeter,
+  spendCapOption,
+  startPaidRun,
+} from "./spend-guard";
 import { ARMS, DEFAULT_ARMS, type Arm, type ArmName, type ArmResult } from "./arms/arm";
 import { stopLeftovers } from "./arms/child";
 import { writeChromiumWrapper } from "./chromium";
@@ -190,7 +196,7 @@ const options = z
     split: z.enum(["development", "held-out"]),
     model: z.string().min(1),
     effort: effortsOf(values.model!),
-    "service-tier": z.enum(["default", "priority"]),
+    "service-tier": z.enum(["default", "priority", "ultrafast"]),
     "max-steps": z.coerce
       .number()
       .int()
@@ -222,12 +228,12 @@ if (dialect === "chat") {
     );
 }
 // Only the quiet agent passes the tier to its model; another arm would run at the default tier
-// while the batch said priority.
-if (options["service-tier"] === "priority") {
+// while the batch said otherwise.
+if (options["service-tier"] !== "default") {
   const unsupported = options.arms.filter((arm) => arm !== "quiet-agent");
   if (unsupported.length)
     throw new Error(
-      `${unsupported.join(", ")} cannot ask for priority processing yet. Run --arms=quiet-agent.`,
+      `${unsupported.join(", ")} cannot ask for a service tier yet. Run --arms=quiet-agent.`,
     );
 }
 /** The live backend the agents' model is on, as the manifest and a baseline name it. */
@@ -291,7 +297,7 @@ const judge =
     : undefined;
 /** Priority processing, Codex's fast mode, when asked for: it costs twice the list price. */
 const serviceTier =
-  options["service-tier"] === "priority" ? { serviceTier: "priority" as const } : {};
+  options["service-tier"] === "default" ? {} : { serviceTier: options["service-tier"] };
 /** What this batch measures: a baseline must have measured the same (`batches.ts`). */
 const measurement: Measurement = {
   suite,
@@ -344,7 +350,7 @@ console.error(
           `Compared against a baseline of ${baseline.arms.map((arm) => `${arm.arm} (${arm.runs} runs from ${arm.batches.length} ${arm.batches.length === 1 ? "batch" : "batches"})`).join(" and ")} on these tasks.`,
         ]
       : []),
-    `Each run: ${options.model} at ${options.effort} effort${options["service-tier"] === "priority" ? " with priority processing (fast mode, twice the price)" : ""}, at most ${maxSteps} model requests and ${maxSeconds} s; model via ${options.upstream === "fake" ? "the fake backend (no paid calls)" : dialect === "chat" ? "OpenCode Go" : "the Codex backend"}.`,
+    `Each run: ${options.model} at ${options.effort} effort${options["service-tier"] === "default" ? "" : ` at the ${options["service-tier"]} service tier (${SERVICE_TIERS[options["service-tier"]]}x the list price)`}, at most ${maxSteps} model requests and ${maxSeconds} s; model via ${options.upstream === "fake" ? "the fake backend (no paid calls)" : dialect === "chat" ? "OpenCode Go" : "the Codex backend"}.`,
     ...(suite === "online-mind2web"
       ? [
           `Each run is graded by ${JUDGE_DESCRIPTION} on ${judgeModel} at ${options["judge-effort"]} effort, through the same proxy and cap; its calls are counted apart from the arms'.`,

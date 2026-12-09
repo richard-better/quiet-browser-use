@@ -332,15 +332,20 @@ function normalizeModel(model: string): string {
 }
 
 /**
- * OpenAI's priority processing, which Codex's fast mode asks for with `service_tier: "priority"`,
- * bills twice the list price (Pi 1.6.0's `openai-responses` pricing, read 2026-12-09).
+ * What a service tier multiplies the list price by. OpenAI's priority processing, which Codex's
+ * fast mode asks for with `service_tier: "priority"`, bills twice (Pi 1.6.0's `openai-responses`
+ * pricing, read 2026-12-09). No source prices gpt-6.2-sol's `ultrafast` tier; it is metered at
+ * four times, above priority, so the cap errs early.
  */
-const PRIORITY_MULTIPLIER = 2;
-const PRIORITY_SUFFIX = "@priority";
+export const SERVICE_TIERS = { priority: 2, ultrafast: 4 } as const;
+export type ServiceTier = keyof typeof SERVICE_TIERS;
 
-/** The id a call is metered under: the model's, marked when it asked for priority processing. */
+const isTier = (tier: string | null | undefined): tier is ServiceTier =>
+  tier !== null && tier !== undefined && Object.hasOwn(SERVICE_TIERS, tier);
+
+/** The id a call is metered under: the model's, marked with the paid service tier it asked for. */
 export function meteredModel(model: string, serviceTier: string | null | undefined) {
-  return serviceTier === "priority" ? `${model}${PRIORITY_SUFFIX}` : model;
+  return isTier(serviceTier) ? `${model}@${serviceTier}` : model;
 }
 
 function scaled(rates: Rates, by: number): Rates {
@@ -355,24 +360,28 @@ function scaled(rates: Rates, by: number): Rates {
 
 /**
  * The table's price for a model: an exact id, else the longest id the model starts with. A model
- * marked by `meteredModel` for priority processing costs its list price times two.
+ * marked by `meteredModel` with a service tier costs its list price times the tier's multiplier.
  */
 export function priceOf(model: string): ModelPrice | undefined {
-  if (model.endsWith(PRIORITY_SUFFIX)) {
-    const listed = priceOf(model.slice(0, -PRIORITY_SUFFIX.length));
+  const at = model.lastIndexOf("@");
+  const tier = at > 0 ? model.slice(at + 1) : undefined;
+  if (isTier(tier)) {
+    const listed = priceOf(model.slice(0, at));
+    const by = SERVICE_TIERS[tier];
     return (
       listed && {
         ...listed,
-        ...scaled(listed, PRIORITY_MULTIPLIER),
+        ...scaled(listed, by),
         ...(listed.longInput
           ? {
               longInput: {
-                ...scaled(listed.longInput, PRIORITY_MULTIPLIER),
+                ...scaled(listed.longInput, by),
                 inputTokensAbove: listed.longInput.inputTokensAbove,
               },
             }
           : {}),
-        source: `${listed.source}, at priority processing's ${PRIORITY_MULTIPLIER}x`,
+        source: `${listed.source}, at the ${tier} tier's ${by}x`,
+        ...(tier === "ultrafast" ? { uncertain: true } : {}),
       }
     );
   }

@@ -59,7 +59,7 @@ export type LedgerEntry = RunIdentity & {
   route: Route;
   model: string;
   effort: string | null;
-  /** `priority` for a call that asked for priority processing, Codex's fast mode: it costs twice. */
+  /** The paid service tier a call asked for, such as `priority` (Codex's fast mode), metered at its price. */
   serviceTier?: string;
   outcome: "ok" | "refused-cap" | "upstream-error" | "stream-error" | "bad-request";
   status: number;
@@ -306,7 +306,7 @@ export async function startProxy(options: {
     serviceTier: string | null = null,
   ) {
     const { scope, route, number, started, requestBytes } = call;
-    // A call that asks for priority processing is metered at its price; the ledger says so.
+    // A call that asks for a paid service tier is metered at its price; the ledger says so.
     const metered = meteredModel(scope.model, serviceTier);
     const price = priceOf(metered) ?? scope.price;
     const tier = serviceTier ? { serviceTier } : {};

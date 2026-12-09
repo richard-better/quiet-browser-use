@@ -1,4 +1,6 @@
 /** What every arm gets and returns, so the runner treats Quiet and its competitors alike. */
+import type { ServiceTier } from "../spend-guard";
+
 export const ARMS = [
   "quiet",
   "browse-execute",
@@ -19,10 +21,10 @@ export type ArmRun = {
   model: string;
   reasoningEffort: string;
   /**
-   * `priority` to ask for priority processing, Codex's fast mode. Only arms that pass it to their
+   * A paid service tier: `priority`, Codex's fast mode, or gpt-6.2-sol's `ultrafast`. Only arms that pass it to their
    * model honour it (`quiet-agent`); the others refuse to run with it.
    */
-  serviceTier?: "priority";
+  serviceTier?: ServiceTier;
   /** Model requests the agent may make. */
   maxSteps: number;
   /** The agent's own time limit; the runner stops it a little after. */
