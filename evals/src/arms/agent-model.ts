@@ -60,7 +60,15 @@ export function quietAgentModel(run: QuietModelOptions): BrowserAgentModel {
       ...options,
       apiKey: run.token,
       maxRetries: MAX_RETRIES,
-      ...(run.serviceTier ? { serviceTier: run.serviceTier } : {}),
+      // pi's simple stream drops `serviceTier`, so the tier is set on the request itself.
+      ...(run.serviceTier
+        ? {
+            onPayload: async (params: unknown, payloadModel: Model<Api>) => {
+              const given = (await options?.onPayload?.(params, payloadModel)) ?? params;
+              return { ...(given as object), service_tier: run.serviceTier };
+            },
+          }
+        : {}),
       ...(run.purpose ? { headers: { [BENCH_PURPOSE_HEADER]: run.purpose } } : {}),
       ...(run.fetch ? { fetch: run.fetch } : {}),
     });
