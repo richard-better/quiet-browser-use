@@ -42,6 +42,16 @@ export function authorizedOrigin(task: string) {
   return start ? new URL(start).origin : undefined;
 }
 
+/**
+ * The page the task says to start at, which the agent opens before its first model call, as
+ * Quiet hands a helper the page to work on: deciding to open it cost a model turn of its own.
+ */
+export function startPage(task: string) {
+  const url = /Start at (\S+?)\.(?:\s|$)/u.exec(task)?.[1];
+  if (!url || !URL.canParse(url)) return undefined;
+  return { url };
+}
+
 /** Approves a kept step on `origin` and refuses one anywhere else, as the owner's word allows. */
 export function approveOn(origin: string) {
   return async (step: KeptStep) => {
@@ -106,6 +116,7 @@ export const quietAgentArm: Arm = {
         model: run.model,
       };
       const origin = authorizedOrigin(run.task);
+      const start = startPage(run.task);
       const agent = createBrowserAgent({
         model: quietAgentModel({
           ...endpoint,
@@ -120,6 +131,7 @@ export const quietAgentArm: Arm = {
         }),
         browser,
         task: run.task,
+        ...(start ? { start } : {}),
         maxSteps: run.maxSteps,
         ...(origin
           ? { access: "owner" as const, approveStep: approveOn(origin) }
