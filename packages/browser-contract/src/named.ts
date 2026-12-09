@@ -7,8 +7,11 @@
  */
 import { ariaElements, type AriaElement } from "./aria";
 
-/** An element as an action names it: the accessible name it shows, and its role when given. */
-export type NamedTarget = { name: string; role?: string };
+/**
+ * An element as an action names it: the accessible name it shows, and its role when given.
+ * `exact` takes only an element with exactly that name, never one whose name it begins.
+ */
+export type NamedTarget = { name: string; role?: string; exact?: boolean };
 
 const INPUT_ROLES = ["textbox", "searchbox", "combobox", "spinbutton"];
 
@@ -51,7 +54,7 @@ export function resolveNamed(
   );
   const exact = candidates.filter((element) => normal(element.name) === wanted);
   const begun = candidates.filter((element) => startsAsWords(normal(element.name), wanted));
-  for (const tier of [exact, begun]) {
+  for (const tier of target.exact ? [exact] : [exact, begun]) {
     if (!tier.length) continue;
     const onPage = tier.filter((element) => !element.states.includes("offscreen"));
     const chosen = onPage.length ? onPage : tier;

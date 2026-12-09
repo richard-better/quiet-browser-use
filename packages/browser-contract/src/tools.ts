@@ -69,6 +69,8 @@ export const browserNamedTargetSchema = z
     name: z.string().min(1).max(500),
     optional: z.boolean().optional(),
     plain: z.boolean().optional(),
+    /** Only an element with exactly this name, not one whose name it begins. */
+    exact: z.boolean().optional(),
   })
   .strict();
 /** Batch steps on a named element (`browserNamedTargetSchema`). */

@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { detachedBeforeInput } from "./actionability";
+
+test("an element gone before scrolling it into view got no input", () => {
+  assert.equal(detachedBeforeInput(new Error("Element is not attached to the DOM")), true);
+  assert.equal(
+    detachedBeforeInput(
+      new Error(
+        "elementHandle.click: Protocol error (DOM.scrollIntoViewIfNeeded): Could not find object with given id",
+      ),
+    ),
+    true,
+  );
+  assert.equal(detachedBeforeInput(new Error("Timeout 5000ms exceeded.")), false);
+});
