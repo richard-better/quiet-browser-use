@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { costOf, priceOf } from "./index";
+import { costOf, meteredModel, priceOf } from "./index";
 
 test("a call pays its model's long-input rates only past the threshold, and cache reads at their rate", () => {
   const luna = priceOf("openai-codex/gpt-6-luna")!;
@@ -8,4 +8,13 @@ test("a call pays its model's long-input rates only past the threshold, and cach
   expect(cost(272_000)).toBeCloseTo(0.0272 + 0.5);
   expect(cost(272_001)).toBeCloseTo(0.0544002 + 0.75);
   expect(cost(200_000, 100_000)).toBeCloseTo(0.01 + 0.001 + 0.5);
+});
+
+test("priority processing costs twice the list price, long input included", () => {
+  const usage = { inputTokens: 300_000, cachedInputTokens: 100_000, outputTokens: 1_000 };
+  const listed = costOf(priceOf("gpt-6.1-terra")!, usage);
+  expect(costOf(priceOf(meteredModel("gpt-6.1-terra", "priority"))!, usage)).toBeCloseTo(
+    2 * listed,
+  );
+  expect(meteredModel("gpt-6.1-terra", null)).toBe("gpt-6.1-terra");
 });

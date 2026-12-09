@@ -27,6 +27,8 @@ export type QuietModelOptions = {
   token: string;
   model: string;
   reasoningEffort: string;
+  /** `priority` asks the backend for priority processing, Codex's fast mode. */
+  serviceTier?: "priority";
   /** One conversation's key, the same on each of its requests (see `quietModel`). */
   promptCacheKey: string;
   /**

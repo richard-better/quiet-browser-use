@@ -18,6 +18,11 @@ export type ArmRun = {
   task: string;
   model: string;
   reasoningEffort: string;
+  /**
+   * `priority` to ask for priority processing, Codex's fast mode. Only arms that pass it to their
+   * model honour it (`quiet-agent`); the others refuse to run with it.
+   */
+  serviceTier?: "priority";
   /** Model requests the agent may make. */
   maxSteps: number;
   /** The agent's own time limit; the runner stops it a little after. */

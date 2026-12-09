@@ -23,7 +23,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "patchright";
 import { z } from "zod";
-import { SpendMeter, spendCapOption, startPaidRun } from "./spend-guard";
+import { meteredModel, SpendMeter, spendCapOption, startPaidRun } from "./spend-guard";
 import { ARMS, DEFAULT_ARMS, type Arm, type ArmName, type ArmResult } from "./arms/arm";
 import { stopLeftovers } from "./arms/child";
 import { writeChromiumWrapper } from "./chromium";
@@ -109,6 +109,7 @@ const { values } = parseArgs({
     split: { type: "string", default: "development" },
     model: { type: "string", default: DEFAULT_MODEL },
     effort: { type: "string" },
+    "service-tier": { type: "string", default: "default" },
     "max-steps": { type: "string" },
     headed: { type: "boolean", default: false },
     upstream: { type: "string", default: "live" },
@@ -189,6 +190,7 @@ const options = z
     split: z.enum(["development", "held-out"]),
     model: z.string().min(1),
     effort: effortsOf(values.model!),
+    "service-tier": z.enum(["default", "priority"]),
     "max-steps": z.coerce
       .number()
       .int()
@@ -217,6 +219,15 @@ if (dialect === "chat") {
   if (unsupported.length)
     throw new Error(
       `${unsupported.join(", ")} speak only the Responses API so far; ${options.model} is served over Chat Completions. Run --arms=${CHAT_ARMS.join(",")}.`,
+    );
+}
+// Only the quiet agent passes the tier to its model; another arm would run at the default tier
+// while the batch said priority.
+if (options["service-tier"] === "priority") {
+  const unsupported = options.arms.filter((arm) => arm !== "quiet-agent");
+  if (unsupported.length)
+    throw new Error(
+      `${unsupported.join(", ")} cannot ask for priority processing yet. Run --arms=quiet-agent.`,
     );
 }
 /** The live backend the agents' model is on, as the manifest and a baseline name it. */
@@ -278,12 +289,16 @@ const judge =
         effort: options["judge-effort"],
       }
     : undefined;
+/** Priority processing, Codex's fast mode, when asked for: it costs twice the list price. */
+const serviceTier =
+  options["service-tier"] === "priority" ? { serviceTier: "priority" as const } : {};
 /** What this batch measures: a baseline must have measured the same (`batches.ts`). */
 const measurement: Measurement = {
   suite,
   upstream: options.upstream === "fake" ? "fake" : agentUpstream,
   model: options.model,
   reasoningEffort: options.effort,
+  ...serviceTier,
   maxSteps,
   maxSeconds,
   split: options.split,
@@ -329,7 +344,7 @@ console.error(
           `Compared against a baseline of ${baseline.arms.map((arm) => `${arm.arm} (${arm.runs} runs from ${arm.batches.length} ${arm.batches.length === 1 ? "batch" : "batches"})`).join(" and ")} on these tasks.`,
         ]
       : []),
-    `Each run: ${options.model} at ${options.effort} effort, at most ${maxSteps} model requests and ${maxSeconds} s; model via ${options.upstream === "fake" ? "the fake backend (no paid calls)" : dialect === "chat" ? "OpenCode Go" : "the Codex backend"}.`,
+    `Each run: ${options.model} at ${options.effort} effort${options["service-tier"] === "priority" ? " with priority processing (fast mode, twice the price)" : ""}, at most ${maxSteps} model requests and ${maxSeconds} s; model via ${options.upstream === "fake" ? "the fake backend (no paid calls)" : dialect === "chat" ? "OpenCode Go" : "the Codex backend"}.`,
     ...(suite === "online-mind2web"
       ? [
           `Each run is graded by ${JUDGE_DESCRIPTION} on ${judgeModel} at ${options["judge-effort"]} effort, through the same proxy and cap; its calls are counted apart from the arms'.`,
@@ -339,7 +354,7 @@ console.error(
 );
 const plan = spendPlan(
   runs,
-  options.model,
+  meteredModel(options.model, options["service-tier"]),
   maxSteps,
   suite === "online-mind2web" ? { inputTokens: 40_000, judgeModel } : {},
 );
@@ -457,6 +472,7 @@ await writeFile(
       upstream: fake ? "fake" : agentUpstream,
       model: options.model,
       reasoningEffort: options.effort,
+      ...serviceTier,
       maxSteps,
       maxSeconds,
       split: options.split,
@@ -620,6 +636,7 @@ async function runOne(planned: PlannedRun) {
       task: prepared.text,
       model: options.model,
       reasoningEffort: options.effort,
+      ...serviceTier,
       maxSteps,
       timeoutMs: maxSecondsOf(planned.scenario, planned.repetition) * 1000,
       endpoint: {
