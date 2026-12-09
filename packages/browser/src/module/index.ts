@@ -109,11 +109,13 @@ import {
 export { BrowserFailure } from "./task";
 import {
   browserTools,
+  resolveNamed,
   tagSnapshotRefs,
   type BrowserAccount,
   type BrowserLoginTarget,
   type BrowserNearbyAccount,
   type BrowserAction,
+  type BrowserNamedBatchAction,
   type BrowserAccountScope,
   type BrowserHandoff,
   type BrowserArtifact,
@@ -160,6 +162,20 @@ function batchStepStatus(interruptedBeforeDispatch: boolean, status: BrowserResu
   if (interruptedBeforeDispatch) return "not_run";
   if (status === "succeeded") return "succeeded";
   return status === "uncertain" ? "uncertain" : "failed";
+}
+
+/** How often, and how long, a batch step's named element is looked for until it is shown. */
+const NAMED_RETRY_MILLISECONDS = 100;
+const NAMED_WAIT_MILLISECONDS = 1_500;
+
+/** An address's origin and path, without the query and fragment a page rewrites in place. */
+function pathOf(url: string) {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return url;
+  }
 }
 
 /** How recent a pending request must be to count as the page still loading during a wait. */
@@ -1017,6 +1033,7 @@ export class BrowserModule {
         failed: new Map(),
       },
       regionScrolls: 0,
+      interruptions: 0,
       opener,
       usedAt: Date.now(),
       running: 0,
@@ -1036,6 +1053,7 @@ export class BrowserModule {
         tab.accountProof = null;
     };
     const closed = () => {
+      tab.interruptions++;
       this.invalidate(tab);
       tab.control = "released";
       tab.handoff = undefined;
@@ -1049,6 +1067,7 @@ export class BrowserModule {
       void this.code.dispose(`${task.id}:${tab.id}`);
     };
     const popupOpened = (popup: Page) => {
+      tab.interruptions++;
       this.unsettle(tab);
       if (task.closed || tab.control !== "agent") {
         void popup.close().catch(() => {});
@@ -1057,6 +1076,7 @@ export class BrowserModule {
       this.register(task, popup, identity, accountScope, tab.id);
     };
     const downloaded = (download: Download) => {
+      tab.interruptions++;
       this.invalidate(tab);
       if (task.closed || tab.control !== "agent") {
         void download.cancel();
@@ -1102,6 +1122,7 @@ export class BrowserModule {
       void save.finally(() => task.downloads.delete(save));
     };
     const dialogOpened = (value: Dialog) => {
+      tab.interruptions++;
       this.invalidate(tab);
       tab.dialog = { id: randomUUID(), value };
     };
@@ -1743,6 +1764,8 @@ export class BrowserModule {
   ): Promise<BrowserResult> {
     const page = tab.page;
     const revision = tab.revision;
+    const interruptions = tab.interruptions;
+    const documentBefore = tab.document;
     const tabsBefore = new Set(task.tabs.keys());
     if ("screenshot" in action) {
       try {
@@ -1896,7 +1919,15 @@ export class BrowserModule {
           }
         : undefined;
       this.checkControl(task, tab, signal);
-      if (revision !== tab.revision)
+      // A page that only rewrote its address within its document, as a search form does on each
+      // change, keeps its elements, and the target is checked again below; a new document, a
+      // popup, a download or a dialog is a page to read again.
+      if (
+        revision !== tab.revision &&
+        (tab.interruptions !== interruptions ||
+          documentBefore === undefined ||
+          (await documentOf(page, this.timeout)) !== documentBefore)
+      )
         throw new BrowserFailure("Page changed before dispatch. Observe again.", "stale_target");
       if ("target" in action && action.target && !verification)
         await this.target(tab, action.target, action.type === "wait");
@@ -2226,40 +2257,151 @@ export class BrowserModule {
     }
   }
 
+  /**
+   * The ref of the element `named` names in the page now, read without waiting for the network.
+   * The step before it has only dispatched, so a menu it opens may not be drawn yet or still be
+   * moving into place, and a page
+   * can keep a hidden copy of it meanwhile (Google Flights' trip-type options): an element is
+   * taken once it is visible, and the page is read again every `NAMED_RETRY_MILLISECONDS` until
+   * `NAMED_WAIT_MILLISECONDS`. The page's diff baseline is left as the batch found it, so the
+   * batch's result says what the whole batch changed.
+   */
+  private async findNamed(
+    task: Task,
+    tab: Tab,
+    named: BrowserNamedBatchAction["named"],
+    typing: boolean,
+    signal: AbortSignal,
+  ): Promise<{ ref: string } | { error: string; missing: boolean }> {
+    const deadline = performance.now() + NAMED_WAIT_MILLISECONDS;
+    // A menu still animating open moves under the pointer, and a click there closed it (Google
+    // Flights' trip type): its element is found once the animation has ended.
+    if (!tab.dialog) await animationsEnd(tab.page);
+    let error = "";
+    for (let attempt = 0; ; attempt++) {
+      if (attempt) await sleep(NAMED_RETRY_MILLISECONDS, undefined, { signal });
+      const baseline = {
+        whole: tab.previousWhole,
+        text: tab.previousText,
+        shown: tab.shownPage,
+      };
+      let whole = "";
+      try {
+        await this.timings.measure("observation", () =>
+          this.captureObservation(
+            task,
+            tab,
+            browserTools.browser_observe.schema.parse({ tab: tab.id }),
+          ),
+        );
+        whole = tab.previousWhole?.text ?? "";
+      } finally {
+        tab.previousWhole = baseline.whole;
+        tab.previousText = baseline.text;
+        tab.shownPage = baseline.shown;
+      }
+      const found = resolveNamed([whole], named, typing);
+      if ("ref" in found) {
+        const element = await observedElement(tab.page, found.ref).catch(() => null);
+        const visible = (await element?.isVisible().catch(() => false)) ?? false;
+        await element?.dispose().catch(() => {});
+        if (visible) return { ref: `${tab.tag}:${found.ref}` };
+        error = `The element ${named.role ? `${named.role} ` : ""}${JSON.stringify(named.name)} is not shown on the page.`;
+      } else {
+        error = found.error;
+        if (!error.startsWith("No element")) break;
+      }
+      if (performance.now() >= deadline) break;
+    }
+    return { error, missing: error.startsWith("No element") };
+  }
+
   private async performBatch(
     task: Task,
     tab: Tab,
-    actions: BrowserAction[],
+    steps: (BrowserAction | BrowserNamedBatchAction)[],
     signal?: AbortSignal,
   ): Promise<BrowserResult> {
     const deadline = AbortSignal.timeout(60_000);
     const batchSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
     const batch: NonNullable<BrowserResult["batch"]> = {
       completed: 0,
-      steps: actions.map((_, index) => ({ index, status: "not_run" })),
+      steps: steps.map((_, index) => ({ index, status: "not_run" })),
     };
     let status: BrowserResult["status"] = "succeeded";
     let message: string | undefined;
-    const batchRevision = tab.revision;
-    for (const [index, action] of actions.entries()) {
-      const revision = batchRevision;
-      const artifactCount = task.artifacts.size;
-      const completed = this.options.procedures?.prepare(tab.id, action, this.artifacts(task));
+    // A page that rewrites its address within its document, as Google Flights does on each change
+    // to its form, keeps its refs; a new document, another path, a popup, a dialog or a download
+    // needs fresh state.
+    const startDocument = tab.document;
+    const startPath = pathOf(tab.page.url());
+    const moved = async () =>
+      tab.page.isClosed() ||
+      pathOf(tab.page.url()) !== startPath ||
+      (startDocument !== undefined && (await documentOf(tab.page, this.timeout)) !== startDocument);
+    const startInterruptions = tab.interruptions;
+    const startArtifacts = task.artifacts.size;
+    /** Whether the steps so far left the page needing fresh state. */
+    const interrupted = async () =>
+      Boolean(tab.dialog) ||
+      tab.interruptions !== startInterruptions ||
+      task.artifacts.size !== startArtifacts ||
+      (await moved());
+    let last: BrowserAction | undefined;
+    for (const [index, step] of steps.entries()) {
       let result: BrowserResult;
       let interruptedBeforeDispatch = false;
+      let completed: ((result: BrowserResult) => void) | undefined;
       try {
         this.checkControl(task, tab, batchSignal);
-        if (tab.revision !== batchRevision)
+        // A popup, download or dialog can arrive a moment after the step that caused it.
+        // A page that cannot say whether it changed is treated as changed.
+        if (index > 0 && (await interrupted().catch(() => true))) {
+          interruptedBeforeDispatch = true;
           throw new BrowserFailure(
             "The page changed after the preceding step. Observe fresh state before continuing.",
           );
+        }
+        let action: BrowserAction;
+        if ("named" in step) {
+          const found = await this.findNamed(
+            task,
+            tab,
+            step.named,
+            step.type === "fill",
+            batchSignal,
+          );
+          if ("error" in found) {
+            if (found.missing && step.named.optional) {
+              batch.steps[index] = {
+                index,
+                status: "succeeded",
+                message: `Skipped: ${this.redact(task, found.error)}`,
+              };
+              batch.completed++;
+              continue;
+            }
+            throw new BrowserFailure(found.error);
+          }
+          const { named: _named, ...rest } = step;
+          action = { ...rest, target: found.ref } as BrowserAction;
+        } else action = step;
+        // Checked again with no wait before the step, whose own check catches anything later.
+        if (index > 0 && (tab.dialog || tab.interruptions !== startInterruptions)) {
+          interruptedBeforeDispatch = true;
+          throw new BrowserFailure(
+            "The page changed after the preceding step. Observe fresh state before continuing.",
+          );
+        }
+        completed = this.options.procedures?.prepare(tab.id, action, this.artifacts(task));
+        last = action;
         result = await this.perform(task, tab, action, batchSignal, false);
       } catch (error) {
-        interruptedBeforeDispatch =
+        interruptedBeforeDispatch ||=
           batchSignal.aborted ||
           task.closed ||
           tab.control !== "agent" ||
-          tab.revision !== batchRevision;
+          tab.interruptions !== startInterruptions;
         result = {
           status: "failed",
           message:
@@ -2282,10 +2424,7 @@ export class BrowserModule {
         break;
       }
       batch.completed++;
-      if (
-        index + 1 < actions.length &&
-        (tab.revision !== revision || task.artifacts.size !== artifactCount)
-      ) {
+      if (index + 1 < steps.length && (await interrupted().catch(() => true))) {
         status = "failed";
         message = `Batch stopped after step ${index + 1} because navigation, a popup, a dialog or a download requires fresh state. Later steps were not run.`;
         break;
@@ -2305,7 +2444,6 @@ export class BrowserModule {
         if (!resultTab.dialog) await animationsEnd(resultTab.page);
       });
       this.checkControl(task, tab, batchSignal);
-      const last = actions.at(-1);
       observation = await this.observeResult(
         task,
         resultTab,
@@ -2387,15 +2525,16 @@ export class BrowserModule {
     const action = parsed.data[0]!;
     const before = await this.progress(task, tab);
     const dialogBefore = tab.dialog;
+    // browser_act's schema has no named steps; only a batch's may.
     const completed =
       name === "browser_act"
-        ? this.options.procedures?.prepare(tab.id, action, this.artifacts(task))
+        ? this.options.procedures?.prepare(tab.id, action as BrowserAction, this.artifacts(task))
         : undefined;
     let result: BrowserResult;
     try {
       result =
         name === "browser_act"
-          ? await this.perform(task, tab, action, signal, observeAfter)
+          ? await this.perform(task, tab, action as BrowserAction, signal, observeAfter)
           : await this.performBatch(task, tab, parsed.data, signal);
     } catch (error) {
       result = {

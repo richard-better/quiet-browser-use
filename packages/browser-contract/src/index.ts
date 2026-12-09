@@ -13,6 +13,7 @@ export {
 } from "./tools";
 export type {
   BrowserAction,
+  BrowserNamedBatchAction,
   BrowserCapability,
   BrowserInput,
   BrowserModelCall,
@@ -45,6 +46,8 @@ export { procedureStepSchema } from "./procedure";
 export type { ProcedureResult, ProcedureStep } from "./procedure";
 export { ariaElements, parseAriaLine, snapshotSearch } from "./aria";
 export type { AriaElement, AriaLine } from "./aria";
+export { resolveNamed } from "./named";
+export type { NamedTarget } from "./named";
 export {
   SNAPSHOT_REF,
   SNAPSHOT_REF_HINT,
