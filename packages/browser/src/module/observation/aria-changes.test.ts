@@ -132,6 +132,9 @@ describe("partToShow", () => {
   test("shows the part where the most changed text is", () => {
     assert.equal(partToShow({ lines, starts: [0, 2], added: [0, 3], target: "e2", last: 0 }), 1);
   });
+  test("a page at least half new shows from its first part", () => {
+    assert.equal(partToShow({ lines, starts: [0, 2], added: [2, 3, 4], target: "e2", last: 1 }), 0);
+  });
   test("with no change, the part with the element acted on, else the last part read", () => {
     assert.equal(partToShow({ lines, starts: [0, 2], target: "e2", last: 1 }), 0);
     assert.equal(partToShow({ lines, starts: [0, 2], last: 1 }), 1);
