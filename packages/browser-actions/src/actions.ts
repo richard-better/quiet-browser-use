@@ -109,7 +109,7 @@ export type ActResult = {
  */
 export type BatchStep = {
   action: BrowserAction;
-  named?: { role?: string; name: string; optional?: boolean };
+  named?: { role?: string; name: string; optional?: boolean; exact?: boolean };
 };
 
 export type BrowserSession = {

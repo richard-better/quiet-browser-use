@@ -468,6 +468,31 @@ export class PageSession {
     });
   }
 
+  /**
+   * `steps` with each ref after the first turned into its element's role and exact name, where
+   * the page shows no other element so named: a page that redraws its form as it is filled, as
+   * Google Flights does after a trip type is chosen, replaces the element a ref named, and the
+   * batch failed there (fast-mode Flights batch 2026-12-09T14-23-02.613Z, run 002).
+   */
+  private byName(steps: BatchStep[]): BatchStep[] {
+    const page = this.latest;
+    if (!page) return steps;
+    const elements = ariaElements(page.full);
+    return steps.map((step, index) => {
+      if (index === 0 || step.named || !("ref" in step.action) || !step.action.ref) return step;
+      const element = this.stepElement(step);
+      if (!element?.name.trim()) return step;
+      const same = elements.filter(
+        (candidate) => candidate.role === element.role && candidate.name === element.name,
+      );
+      if (same.length !== 1) return step;
+      return {
+        action: { ...step.action, ref: "" } as BrowserAction,
+        named: { role: element.role, name: element.name, exact: true },
+      };
+    });
+  }
+
   /** Runs `batchable` steps as one batch: no step of them needs a check or an approval. */
   async performBatch(steps: BatchStep[], signal: AbortSignal): Promise<ActResult> {
     const session = await this.open(signal);
@@ -484,7 +509,7 @@ export class PageSession {
     }
     if (!this.applied)
       this.applied = steps.some((step) => appliesState(step.action, this.stepElement(step)?.role));
-    const result = await session.batch(steps);
+    const result = await session.batch(this.byName(steps));
     this.saw(result.snapshot);
     for (const { action, named } of steps)
       this.steps.push(

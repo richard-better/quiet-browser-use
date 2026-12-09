@@ -629,6 +629,34 @@ test("a public agent's page_act list goes to the browser as one batch", async ()
   ]);
 });
 
+test("a later ref in a batch goes to the browser as its element's exact name", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({
+      calls: [
+        call("page_act", {
+          actions: [
+            { type: "type", ref: "k1:e2", text: "A-1" },
+            { type: "type", ref: "k1:e2", text: "A-2" },
+          ],
+        }),
+      ],
+    }),
+    () => ({ calls: [report("Typed.", ["k1:e2"])] }),
+  ]);
+  await agent({ model, browser: site.capability }).run().result;
+  const batch = site.calls.find((entry) => entry.name === "browser_batch");
+  assert.deepEqual(batch?.input.actions, [
+    { type: "fill", target: "k1:e2", text: "A-1" },
+    {
+      type: "fill",
+      named: { role: "textbox", name: "Reference", exact: true, plain: true },
+      text: "A-2",
+    },
+  ]);
+});
+
 test("a page_act action finds its element by name when it runs", async () => {
   const site = shop();
   const { model } = scripted([
