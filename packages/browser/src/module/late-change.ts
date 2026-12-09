@@ -17,7 +17,7 @@ export const LATE_CHANGE_MILLISECONDS = 600;
 const READ_MILLISECONDS = 1_000;
 
 /** `promise`'s value, or undefined once `milliseconds` pass or it fails. */
-async function bounded<T>(promise: Promise<T>, milliseconds: number) {
+export async function bounded<T>(promise: Promise<T>, milliseconds: number) {
   const timer = new AbortController();
   try {
     return await Promise.race([

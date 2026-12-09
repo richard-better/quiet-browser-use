@@ -53,6 +53,7 @@ import { ariaObservation } from "./observation/aria-observation";
 import { keepObservedElements, observedElement } from "./observation/observed-elements";
 import { waitForCondition } from "./wait-action";
 import { changesLater, textSignature } from "./late-change";
+import { animationsEnd } from "./animations";
 import {
   classifyChallenge,
   clickVerification,
@@ -2120,7 +2121,11 @@ export class BrowserModule {
           }
         }
         await this.drainDownloads(task, tab, signal);
-        if (observeAfter) await this.timings.measure("settle", () => this.settle(tab, signal));
+        if (observeAfter)
+          await this.timings.measure("settle", async () => {
+            await this.settle(tab, signal);
+            if (!tab.dialog) await animationsEnd(page);
+          });
         if (action.type === "scroll") {
           // Wheel dispatch returns before Chromium applies the scroll on its next frame.
           if (!target)
@@ -2285,7 +2290,10 @@ export class BrowserModule {
       message = [message, "Opened and followed the new tab."].filter(Boolean).join(" ");
     try {
       this.checkControl(task, tab, batchSignal);
-      await this.timings.measure("settle", () => this.settle(resultTab, batchSignal));
+      await this.timings.measure("settle", async () => {
+        await this.settle(resultTab, batchSignal);
+        if (!resultTab.dialog) await animationsEnd(resultTab.page);
+      });
       this.checkControl(task, tab, batchSignal);
       const last = actions.at(-1);
       observation = await this.observeResult(
