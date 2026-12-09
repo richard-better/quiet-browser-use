@@ -141,3 +141,39 @@ test("another page with a consent form is left to the agent", async () => {
     await context.close();
   }
 });
+
+test("a Google site opens with its consent declined, unless the browser holds a choice", async () => {
+  for (const held of [undefined, "CAESEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg"]) {
+    const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
+    if (held)
+      await context.addCookies([
+        { name: "SOCS", value: held, domain: ".google.com", path: "/", secure: true },
+      ]);
+    const cookies: string[] = [];
+    await context.route("https://www.google.com/**", (route) => {
+      cookies.push(route.request().headers().cookie ?? "");
+      return route.fulfill({ contentType: "text/html", body: "<h1>Flights</h1>" });
+    });
+    const module = new BrowserModule({
+      sessions: testSessions({
+        contexts: { owner: context },
+        temporaryContext: async () => context,
+      }),
+      credentials: fixture.credentials,
+      artifactDirectory: directory,
+      timeoutMs: 5_000,
+      onHandoff: async () => {},
+    });
+    try {
+      const opened = await module.bind(crypto.randomUUID(), ["owner"]).execute("browser_open", {
+        url: "https://www.google.com/travel/flights?hl=en",
+        identity: "owner",
+      });
+      assert.equal(opened.status, "succeeded", opened.message);
+      assert.match(cookies[0] ?? "", new RegExp(`SOCS=${held ?? "CAI"}(;|$)`, "u"));
+    } finally {
+      await module.close();
+      await context.close();
+    }
+  }
+});

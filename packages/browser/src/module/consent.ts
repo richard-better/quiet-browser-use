@@ -6,7 +6,7 @@
  * (`set_eom=true`) rather than by its words, or on the variant without that form the button
  * named "Reject all".
  */
-import type { Page } from "patchright";
+import type { BrowserContext, Page } from "patchright";
 import { clickElement, type Guard } from "./human-input";
 
 const CONSENT_HOST = "consent.google.com";
@@ -55,4 +55,32 @@ function onConsentPage(page: Page) {
   } catch {
     return false;
   }
+}
+
+/** A Google site's cookie domain: `.google.com` for `www.google.com`, `.google.co.uk` and so on. */
+function googleDomain(url: string) {
+  let host: string;
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    return undefined;
+  }
+  const at = host.search(/(?:^|\.)google\.(?:com|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$/u);
+  return at === -1 ? undefined : `.${host.slice(host.indexOf("google", at))}`;
+}
+
+/**
+ * Before a Google site opens, declines its cookie consent the way its consent page records a
+ * decline (`SOCS=CAI`), so the page is never shown: that saved its load and a click, about 1.5 s
+ * a run. A browser that already holds a choice for the site keeps it; the page, should Google
+ * show it anyway, is still declined on the way (`declineGoogleConsent`).
+ */
+export async function presetGoogleConsent(context: BrowserContext, url: string) {
+  const domain = googleDomain(url);
+  if (!domain) return;
+  const held = await context.cookies(`https://www${domain}/`).catch(() => []);
+  if (held.some((cookie) => cookie.name === "SOCS")) return;
+  await context
+    .addCookies([{ name: "SOCS", value: "CAI", domain, path: "/", secure: true, sameSite: "Lax" }])
+    .catch(() => {});
 }
