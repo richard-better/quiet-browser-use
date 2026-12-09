@@ -54,7 +54,7 @@ import { keepObservedElements, observedElement } from "./observation/observed-el
 import { waitForCondition } from "./wait-action";
 import { changesLater, textSignature } from "./late-change";
 import { animationsEnd } from "./animations";
-import { declineGoogleConsent } from "./consent";
+import { declineGoogleConsent, presetGoogleConsent } from "./consent";
 import {
   classifyChallenge,
   clickVerification,
@@ -1906,6 +1906,7 @@ export class BrowserModule {
         const dispatch = async () => {
           switch (action.type) {
             case "navigate":
+              await presetGoogleConsent(page.context(), action.url);
               await this.loaded(tab, page.goto(action.url, { waitUntil: "commit" }));
               break;
             case "back":
