@@ -13,5 +13,6 @@ export function resolveNamed(
   target: NamedTarget,
   typing: boolean,
 ) {
-  return resolveInTexts([page.full, page.effect?.changed ?? ""], target, typing);
+  const found = resolveInTexts([page.full, page.effect?.changed ?? ""], target, typing);
+  return "ref" in found ? { ref: found.ref } : found;
 }

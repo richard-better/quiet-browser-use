@@ -59,12 +59,16 @@ export const browserBatchActionSchema = z.discriminatedUnion("type", [
  * An element a batch step names by its role and accessible name instead of a ref, found when
  * the step runs: a list of steps can reach an option or button an earlier step reveals.
  * `optional` skips the step when no element matches, as a date picker's Done that may not exist.
+ * `plain` marks a step sent without a check of what it does: it runs only on an element that
+ * plainly keeps nothing on the site and opens no page (`keepsNothing`), judged by the element
+ * found, not by the name asked for, which may be only the start of its name.
  */
 export const browserNamedTargetSchema = z
   .object({
     role: z.string().min(1).max(60).optional(),
     name: z.string().min(1).max(500),
     optional: z.boolean().optional(),
+    plain: z.boolean().optional(),
   })
   .strict();
 /** Batch steps on a named element (`browserNamedTargetSchema`). */

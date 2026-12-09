@@ -457,3 +457,21 @@ test("batch goes on when a step only rewrites the address's query, as a search f
     await s.close();
   }
 });
+
+test("a batch step sent without a check is held to the element found, not the name asked for", async () => {
+  const s = await setup(
+    `<button onclick="document.querySelector('output').textContent='bought'">Done. Buy now</button><output></output>`,
+  );
+  try {
+    const result = await s.capability.execute("browser_batch", {
+      tab: s.tab,
+      actions: [{ type: "click", named: { role: "button", name: "Done", plain: true } }],
+    });
+    assert.equal(result.status, "failed");
+    assert.match(result.message!, /button "Done\. Buy now" may keep something on the site/u);
+    assert.equal(result.batch!.steps[0]!.status, "not_run");
+    assert.equal(await s.page.locator("output").textContent(), "");
+  } finally {
+    await s.close();
+  }
+});

@@ -47,6 +47,7 @@ export type { ProcedureResult, ProcedureStep } from "./procedure";
 export { ariaElements, parseAriaLine, snapshotSearch } from "./aria";
 export type { AriaElement, AriaLine } from "./aria";
 export { resolveNamed } from "./named";
+export { keepsNothing } from "./keeps";
 export type { NamedTarget } from "./named";
 export {
   SNAPSHOT_REF,

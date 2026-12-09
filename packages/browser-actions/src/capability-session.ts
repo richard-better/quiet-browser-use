@@ -295,7 +295,8 @@ export async function openCapabilitySession(options: {
   }: BatchStep): (CapabilityBrowserAction | BrowserNamedBatchAction)[] => {
     const ref = "ref" in action && action.ref ? action.ref : "";
     const on = <Step extends object>(step: Step) =>
-      named ? { ...step, named } : { ...step, target: ref };
+      // Each named step was judged by the name asked for; the browser holds it to the element found.
+      named ? { ...step, named: { ...named, plain: true } } : { ...step, target: ref };
     switch (action.type) {
       case "click":
       case "hover":
