@@ -114,6 +114,7 @@ export const quietAgentArm: Arm = {
         apiUrl: run.endpoint.apiUrl,
         token: run.endpoint.token,
         model: run.model,
+        ...(run.serviceTier ? { serviceTier: run.serviceTier } : {}),
       };
       const origin = authorizedOrigin(run.task);
       const start = startPage(run.task);

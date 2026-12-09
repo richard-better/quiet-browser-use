@@ -24,6 +24,8 @@ export const manifestSchema = z
     upstream: z.string(),
     model: z.string(),
     reasoningEffort: z.string(),
+    /** `priority` when the agents asked for priority processing (Codex's fast mode). */
+    serviceTier: z.string().optional(),
     maxSteps: z.number(),
     maxSeconds: z.number().optional(),
     split: z.string(),
@@ -108,6 +110,7 @@ export type Measurement = {
   upstream: string;
   model: string;
   reasoningEffort: string;
+  serviceTier?: string;
   maxSteps: number;
   maxSeconds?: number;
   split: string;
@@ -123,6 +126,7 @@ export function measurementOf(manifest: Manifest): Measurement {
     upstream: manifest.upstream,
     model: manifest.model,
     reasoningEffort: manifest.reasoningEffort,
+    ...(manifest.serviceTier ? { serviceTier: manifest.serviceTier } : {}),
     maxSteps: manifest.maxSteps,
     ...(manifest.maxSeconds === undefined ? {} : { maxSeconds: manifest.maxSeconds }),
     split: manifest.split,
@@ -147,6 +151,7 @@ const MEASURED: [string, (measurement: Measurement) => string][] = [
   ["model backend", (m) => m.upstream],
   ["model", (m) => m.model],
   ["reasoning effort", (m) => m.reasoningEffort],
+  ["service tier", (m) => m.serviceTier ?? "default"],
   ["step limit", (m) => String(m.maxSteps)],
   ["time limit", (m) => (m.maxSeconds === undefined ? "not recorded" : `${m.maxSeconds} s`)],
   ["split", (m) => m.split],

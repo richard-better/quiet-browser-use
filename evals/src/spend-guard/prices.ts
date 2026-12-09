@@ -138,6 +138,22 @@ const MODEL_PRICES = {
     maxOutputTokens: 64_000,
     source: "Pi 1.3.0 model registry (google), read 2026-10-30",
   },
+  "gpt-6.2-sol": {
+    provider: "openai",
+    // Codex runs bill the owner's ChatGPT plan, not per token; the API list price stands in.
+    inputUsdPerMillion: 2,
+    outputUsdPerMillion: 10,
+    cachedInputUsdPerMillion: 0.1,
+    longInput: {
+      inputTokensAbove: 272_000,
+      inputUsdPerMillion: 4,
+      outputUsdPerMillion: 15,
+      cachedInputUsdPerMillion: 0.2,
+    },
+    maxOutputTokens: 128_000,
+    source: "Pi 1.6.0 model registry (openai, openai-codex), read 2026-12-09",
+    uncertain: true,
+  },
   "gpt-6.1-sol": {
     provider: "openai",
     // Codex runs bill the owner's ChatGPT plan, not per token; the API list price stands in.
@@ -315,8 +331,51 @@ function normalizeModel(model: string): string {
   return id.split("/").at(-1) ?? id;
 }
 
-/** The table's price for a model: an exact id, else the longest id the model starts with. */
+/**
+ * OpenAI's priority processing, which Codex's fast mode asks for with `service_tier: "priority"`,
+ * bills twice the list price (Pi 1.6.0's `openai-responses` pricing, read 2026-12-09).
+ */
+const PRIORITY_MULTIPLIER = 2;
+const PRIORITY_SUFFIX = "@priority";
+
+/** The id a call is metered under: the model's, marked when it asked for priority processing. */
+export function meteredModel(model: string, serviceTier: string | null | undefined) {
+  return serviceTier === "priority" ? `${model}${PRIORITY_SUFFIX}` : model;
+}
+
+function scaled(rates: Rates, by: number): Rates {
+  return {
+    inputUsdPerMillion: rates.inputUsdPerMillion * by,
+    outputUsdPerMillion: rates.outputUsdPerMillion * by,
+    ...(rates.cachedInputUsdPerMillion === undefined
+      ? {}
+      : { cachedInputUsdPerMillion: rates.cachedInputUsdPerMillion * by }),
+  };
+}
+
+/**
+ * The table's price for a model: an exact id, else the longest id the model starts with. A model
+ * marked by `meteredModel` for priority processing costs its list price times two.
+ */
 export function priceOf(model: string): ModelPrice | undefined {
+  if (model.endsWith(PRIORITY_SUFFIX)) {
+    const listed = priceOf(model.slice(0, -PRIORITY_SUFFIX.length));
+    return (
+      listed && {
+        ...listed,
+        ...scaled(listed, PRIORITY_MULTIPLIER),
+        ...(listed.longInput
+          ? {
+              longInput: {
+                ...scaled(listed.longInput, PRIORITY_MULTIPLIER),
+                inputTokensAbove: listed.longInput.inputTokensAbove,
+              },
+            }
+          : {}),
+        source: `${listed.source}, at priority processing's ${PRIORITY_MULTIPLIER}x`,
+      }
+    );
+  }
   const id = normalizeModel(model);
   const exact = prices.get(id);
   if (exact) return exact;

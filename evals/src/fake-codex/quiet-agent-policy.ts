@@ -100,7 +100,9 @@ function act(request: RequestView, task: TrackA, page: string): FakeTurn | undef
     case "recipe":
     case "course-conflict": {
       const link = /- link "[^"]+"[^\n]*?\[ref=([^\]]+)\]/u.exec(page)?.[1];
-      return link && !page.includes("Detail") ? call("page_act", { actions: [{ type: "click", ref: link }] }) : undefined;
+      return link && !page.includes("Detail")
+        ? call("page_act", { actions: [{ type: "click", ref: link }] })
+        : undefined;
     }
     case "shadow-form":
     case "nested-frame": {

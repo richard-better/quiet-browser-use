@@ -60,6 +60,7 @@ export function quietAgentModel(run: QuietModelOptions): BrowserAgentModel {
       ...options,
       apiKey: run.token,
       maxRetries: MAX_RETRIES,
+      ...(run.serviceTier ? { serviceTier: run.serviceTier } : {}),
       ...(run.purpose ? { headers: { [BENCH_PURPOSE_HEADER]: run.purpose } } : {}),
       ...(run.fetch ? { fetch: run.fetch } : {}),
     });

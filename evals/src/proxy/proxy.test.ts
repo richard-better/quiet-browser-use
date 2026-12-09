@@ -138,6 +138,23 @@ test("an AI SDK model reads the recorded Codex reply through the proxy, metered 
   expect(trace.sort()).toEqual(["1-request.json", "1-response.sse"]);
 });
 
+test("a call that asks for priority processing is metered at twice the list price", async () => {
+  const codex = await upstream();
+  const { scope, ledger } = await proxyFor(codex.url, 5);
+  const model = createOpenAI({ baseURL: scope.responsesUrl, apiKey: scope.token }).responses(
+    "gpt-6.1-sol",
+  );
+  await generateText({
+    model,
+    prompt: "Reply exactly OK.",
+    providerOptions: { openai: { store: false, serviceTier: "priority" } },
+  });
+  expect(codex.received[0]!.body).toMatchObject({ service_tier: "priority" });
+  const [entry] = await ledger();
+  expect(entry).toMatchObject({ outcome: "ok", serviceTier: "priority" });
+  expect(entry!.usd).toBeCloseTo((2 * (26 * 2 + 5 * 10)) / 1_000_000, 12);
+});
+
 test("a streaming client gets the Responses events without Codex's sideband", async () => {
   const codex = await upstream();
   const { scope } = await proxyFor(codex.url, 5);

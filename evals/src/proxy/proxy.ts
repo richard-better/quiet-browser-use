@@ -20,7 +20,14 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import { z } from "zod";
-import { costOf, type ModelPrice, priceOf, SpendCapReached, type SpendMeter } from "../spend-guard";
+import {
+  costOf,
+  meteredModel,
+  type ModelPrice,
+  priceOf,
+  SpendCapReached,
+  type SpendMeter,
+} from "../spend-guard";
 import {
   type CodexCredential,
   ResponseStream,
@@ -52,6 +59,8 @@ export type LedgerEntry = RunIdentity & {
   route: Route;
   model: string;
   effort: string | null;
+  /** `priority` for a call that asked for priority processing, Codex's fast mode: it costs twice. */
+  serviceTier?: string;
   outcome: "ok" | "refused-cap" | "upstream-error" | "stream-error" | "bad-request";
   status: number;
   inputTokens: number;
@@ -289,18 +298,28 @@ export async function startProxy(options: {
    * it can bill against the cap. Returns how to settle it, or undefined once it has answered the
    * arm with the cap's refusal.
    */
-  async function admit(call: Call, effort: string | null, upstreamText: string, check: boolean) {
+  async function admit(
+    call: Call,
+    effort: string | null,
+    upstreamText: string,
+    check: boolean,
+    serviceTier: string | null = null,
+  ) {
     const { scope, route, number, started, requestBytes } = call;
+    // A call that asks for priority processing is metered at its price; the ledger says so.
+    const metered = meteredModel(scope.model, serviceTier);
+    const price = priceOf(metered) ?? scope.price;
+    const tier = serviceTier ? { serviceTier } : {};
     if (effort) scope.summary.efforts.add(effort);
     await scope.beforeForward?.(number).catch(() => {});
     const model = join(scope.traceDirectory, "model");
     mkdirSync(model, { recursive: true, mode: 0o700 });
     writeFileSync(join(model, `${number}-request.json`), upstreamText, { mode: 0o600 });
 
-    const bound = boundOf(scope.model, Buffer.byteLength(upstreamText));
+    const bound = boundOf(metered, Buffer.byteLength(upstreamText));
     let reservation: Awaited<ReturnType<SpendMeter["reserve"]>>;
     try {
-      reservation = await options.meter.reserve(scope.model, bound);
+      reservation = await options.meter.reserve(metered, bound);
     } catch (error) {
       if (!(error instanceof SpendCapReached)) throw error;
       scope.summary.refusedForCap = true;
@@ -309,6 +328,7 @@ export async function startProxy(options: {
         route,
         model: scope.model,
         effort,
+        ...tier,
         outcome: "refused-cap",
         status: 402,
         inputTokens: 0,
@@ -358,12 +378,13 @@ export async function startProxy(options: {
         route,
         model: scope.model,
         effort,
+        ...tier,
         outcome,
         status,
         ...(usage ?? { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 }),
         usageReported: usage !== undefined,
-        usd: usage ? costOf(scope.price, usage) : 0,
-        ...(usage ? {} : { unmeteredUsd: costOf(scope.price, worst) }),
+        usd: usage ? costOf(price, usage) : 0,
+        ...(usage ? {} : { unmeteredUsd: costOf(price, worst) }),
         reservedUsd: held.usd,
         milliseconds: Date.now() - started,
         requestBytes,
@@ -554,8 +575,10 @@ export async function startProxy(options: {
     const body = { ...converted, prompt_cache_key: ownKey?.prompt_cache_key ?? scope.identity.run };
     const upstreamText = JSON.stringify(body);
     const effort = effortOf.safeParse(body).data ?? null;
+    const serviceTier =
+      z.object({ service_tier: z.string() }).safeParse(body).data?.service_tier ?? null;
     if (!check) for (const text of environmentText(body)) scope.summary.environment.add(text);
-    const admitted = await admit(call, effort, upstreamText, check);
+    const admitted = await admit(call, effort, upstreamText, check, serviceTier);
     if (!admitted) return;
     const { model, abort, settle, keep } = admitted;
     const number = call.number;
