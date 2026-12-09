@@ -98,8 +98,10 @@ type Session = Awaited<ReturnType<typeof openCapabilitySession>>;
 
 /** How many of an answer's values the finish check looks up elsewhere on the page. */
 const ANSWER_MATCH_QUERIES = 6;
-/** How long the finish check waits in all for the page to show the answer's values. */
+/** How long the finish check waits for the page to show the answer's values. */
 const ANSWER_MATCH_DEADLINE_MS = 5_000;
+/** The longest search the browser takes. */
+const SEARCH_CHARACTERS = 1_000;
 /** The page lines kept for each value looked up. */
 const ANSWER_MATCH_CHARACTERS = 1_500;
 /** How many lines of earlier pages the finish check gets for values the agent did not quote. */
@@ -652,35 +654,34 @@ export class PageSession {
 
   /**
    * Where the rest of the current page shows `values`, which the part the agent last read does
-   * not, found as `page_find` finds them, so a check sees a result further down a list.
+   * not, found as `page_find` finds them, so a check sees a result further down a list. One
+   * search finds them all: each search reads the whole page, and one per value took seconds.
    */
   private async answerMatches(values: string[], page: Snapshot, signal: AbortSignal) {
     const session = this.session ? await this.session.catch(() => undefined) : undefined;
-    if (!session) return [];
-    const queries = values.slice(0, ANSWER_MATCH_QUERIES);
-    const matches: { query: string; text: string }[] = [];
-    const deadline = Date.now() + ANSWER_MATCH_DEADLINE_MS;
-    for (const query of queries) {
-      signal.throwIfAborted();
-      const left = deadline - Date.now();
-      if (left <= 0) break;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const found = await Promise.race([
-        session.find(query),
-        new Promise<undefined>((resolve) => {
-          timer = setTimeout(() => resolve(undefined), left);
-        }),
-      ])
-        .catch(() => undefined)
-        .finally(() => clearTimeout(timer));
-      // A page that cannot be searched now will not answer the next value either, and every
-      // attempt costs the page's whole ready wait; the check goes on with what it has.
-      if (!found) break;
-      // Search reports no match in words, not page lines; only page lines count.
-      if (found.url !== page.url || !/^\s*- /u.test(found.text)) continue;
-      matches.push({ query, text: found.text.slice(0, ANSWER_MATCH_CHARACTERS) });
-    }
-    return matches;
+    if (!session || !values.length) return [];
+    const queries: string[] = [];
+    for (const value of values.slice(0, ANSWER_MATCH_QUERIES))
+      if (anyOf([...queries, value]).length <= SEARCH_CHARACTERS) queries.push(value);
+    signal.throwIfAborted();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const found = await Promise.race([
+      session.find(anyOf(queries)),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), ANSWER_MATCH_DEADLINE_MS);
+      }),
+    ])
+      .catch(() => undefined)
+      .finally(() => clearTimeout(timer));
+    if (!found || found.url !== page.url) return [];
+    // Search reports no match in words, not page lines; only page lines count.
+    const blocks = found.text.split("\n---\n").filter((block) => /^\s*- /u.test(block));
+    return queries.flatMap((query) => {
+      const text = blocks
+        .filter((block) => block.toLowerCase().includes(query.toLowerCase()))
+        .join("\n---\n");
+      return text ? [{ query, text: text.slice(0, ANSWER_MATCH_CHARACTERS) }] : [];
+    });
   }
 
   /**
@@ -878,6 +879,11 @@ function finishRetry({ supported, missing }: FinishVerdict) {
 }
 
 /** Where a quote leaves out text between two pieces it takes from a page. */
+/** A search for any of `values`, matched without regard to case. */
+function anyOf(values: string[]) {
+  return `/${values.map((value) => value.replace(/[.*+?^${}()|[\]\\/]/gu, "\\$&")).join("|")}/i`;
+}
+
 const QUOTE_ELISION = /\s*(?:\.{3}|…)\s*|\s+\/\s+/u;
 
 /** What a page shows, element by element: the names and values of its snapshot lines. */

@@ -569,6 +569,22 @@ test("accepting a dialog is a kept step, answered by the dialog's id once approv
   });
 });
 
+test("the finish check looks for all of an answer's unshown values in one search", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [report("Delivery to Lisbon costs 17 EUR, and to Porto 19 EUR.")] }),
+  ]);
+  const { asked, checks: judged } = checks();
+  await agent({ model, browser: site.capability, checks: judged }).run().result;
+  assert.equal(asked.finish.length, 1);
+  const searches = site.calls.filter(
+    (entry) => entry.name === "browser_observe" && entry.input.search,
+  );
+  assert.equal(searches.length, 1);
+  assert.equal(searches[0]!.input.search, "/17|19/i");
+});
+
 test("a page_act action finds its element by name when it runs", async () => {
   const site = shop();
   const { model } = scripted([
