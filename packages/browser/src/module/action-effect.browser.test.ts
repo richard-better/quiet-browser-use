@@ -199,6 +199,30 @@ test("an action on a page that never stops polling waits for the network once, n
   }
 });
 
+test("a page that has shown it never goes quiet is waited for half as long", async () => {
+  const s = await setup(
+    `<script>setInterval(() => fetch(location.href + "?poll=" + Date.now()).catch(() => {}), 50)</script>
+     <button onclick="this.textContent = 'Pressed ' + (+this.dataset.n + 1); this.dataset.n++" data-n="0">Press</button>`,
+  );
+  try {
+    let text = (await s.capability.execute("browser_observe", { tab: s.tab })).observation!.text;
+    const times: number[] = [];
+    for (const pressed of [1, 2]) {
+      const started = performance.now();
+      const result = await s.capability.execute("browser_act", {
+        tab: s.tab,
+        action: { type: "click", target: refAt(text, /button "(?:Press|Pressed \d)"/) },
+      });
+      times.push(performance.now() - started);
+      text = result.observation!.text;
+      assert.match(text, new RegExp(`Pressed ${pressed}`));
+    }
+    assert.ok(times[1]! < 1_100, times.map(Math.round).join(", "));
+  } finally {
+    await s.close();
+  }
+});
+
 test("an action that loads a new document says it navigated", async () => {
   const s = await setup(`<a href="${"/"}">Home</a>`);
   try {
