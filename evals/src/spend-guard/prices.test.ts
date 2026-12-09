@@ -18,3 +18,11 @@ test("priority processing costs twice the list price, long input included", () =
   );
   expect(meteredModel("gpt-6.1-terra", null)).toBe("gpt-6.1-terra");
 });
+
+test("gpt-6.2-sol's ultrafast tier, which no source prices, is metered above priority", () => {
+  const usage = { inputTokens: 10_000, cachedInputTokens: 0, outputTokens: 1_000 };
+  const cost = (tier: string | null) => costOf(priceOf(meteredModel("gpt-6.2-sol", tier))!, usage);
+  expect(cost("ultrafast")).toBeCloseTo(4 * cost(null));
+  expect(priceOf(meteredModel("gpt-6.2-sol", "ultrafast"))!.uncertain).toBe(true);
+  expect(meteredModel("gpt-6.2-sol", "flex")).toBe("gpt-6.2-sol");
+});

@@ -3,6 +3,7 @@
  * same tool loop Track A's `journey` backend uses (`runToolJourney`), with the model reached
  * through the benchmark proxy in its backend's dialect (`quietModel`).
  */
+import type { ServiceTier } from "../spend-guard";
 import { appendFile, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -27,8 +28,8 @@ export type QuietModelOptions = {
   token: string;
   model: string;
   reasoningEffort: string;
-  /** `priority` asks the backend for priority processing, Codex's fast mode. */
-  serviceTier?: "priority";
+  /** A paid service tier: `priority`, Codex's fast mode, or gpt-6.2-sol's `ultrafast`. */
+  serviceTier?: ServiceTier;
   /** One conversation's key, the same on each of its requests (see `quietModel`). */
   promptCacheKey: string;
   /**

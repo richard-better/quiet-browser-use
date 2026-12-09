@@ -18,7 +18,15 @@
  */
 export { requirePaidRun, startPaidRun, type PaidRun, type PaidRunOptions } from "./run";
 export { readSpendCap, spendCapOption, type PlannedCalls } from "./estimate";
-export { costOf, meteredModel, priceOf, type ModelPrice, type TokenUsage } from "./prices";
+export {
+  costOf,
+  meteredModel,
+  priceOf,
+  SERVICE_TIERS,
+  type ModelPrice,
+  type ServiceTier,
+  type TokenUsage,
+} from "./prices";
 
 export { SpendCapReached, SpendMeter } from "./meter";
 
