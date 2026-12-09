@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { quietAgentModel } from "./agent-model";
 import { approveOn, authorizedOrigin, FIXTURE_AUTHORIZATION, startPage } from "./quiet-agent";
 
 const step = (url: string) => ({
@@ -40,4 +41,30 @@ test("the page a task says to start at is opened for the agent, its sentence's f
     url: "http://127.0.0.1:61234",
   });
   expect(startPage("Find the cheapest kettle.")).toBe(undefined);
+});
+
+test("the agent's model asks for priority processing when the batch runs in fast mode", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+    return new Response("{}", { status: 400 });
+  }) as typeof globalThis.fetch;
+  for (const serviceTier of ["priority", undefined] as const) {
+    const { model, streamFn } = quietAgentModel({
+      apiUrl: "http://proxy.invalid/v1",
+      token: "token",
+      model: "gpt-6.1-terra",
+      reasoningEffort: "low",
+      promptCacheKey: "run",
+      fetch,
+      ...(serviceTier ? { serviceTier } : {}),
+    });
+    const stream = await streamFn(
+      model,
+      { messages: [{ role: "user", content: "Hi.", timestamp: 0 }] },
+      { maxRetries: 0 },
+    );
+    for await (const _event of stream);
+  }
+  expect(bodies.map((body) => body.service_tier)).toEqual(["priority", undefined]);
 });
