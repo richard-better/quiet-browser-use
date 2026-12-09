@@ -85,6 +85,7 @@ import {
   MAX_TABS_PER_TASK,
   MAX_TABS_TOTAL,
   DOCUMENT_PARSE_MAX_MILLISECONDS,
+  BUSY_SETTLE_MAX_MILLISECONDS,
   SETTLE_MAX_MILLISECONDS,
   SETTLE_QUIET_MILLISECONDS,
   SETTLING_REQUESTS,
@@ -165,7 +166,6 @@ function batchStepStatus(interruptedBeforeDispatch: boolean, status: BrowserResu
   return status === "uncertain" ? "uncertain" : "failed";
 }
 
-/** How recently a wait for the network must have ended for a read of the page to skip its own. */
 /**
  * How long asking whether the page still has the same document may take. A page in the middle
  * of loading another can hold the question for the whole action timeout (17 s for a Google
@@ -173,6 +173,7 @@ function batchStepStatus(interruptedBeforeDispatch: boolean, status: BrowserResu
  */
 const DOCUMENT_CHECK_MILLISECONDS = 500;
 
+/** How recently a wait for the network must have ended for a read of the page to skip its own. */
 const SETTLED_RECENTLY_MILLISECONDS = 1_500;
 /** A document-ready check shorter than this found the document parsed already. */
 const PARSED_ALREADY_MILLISECONDS = 30;
@@ -1061,6 +1062,8 @@ export class BrowserModule {
       if (frame !== page.mainFrame()) return;
       // A new document drops the tag when it is next observed or a ref is used.
       tab.network.committed = performance.now();
+      // A page loading anew is waited for in full until it shows it never goes quiet.
+      tab.network.busy = false;
       this.unsettle(tab);
       if (tab.accountProof && new URL(frame.url()).origin !== tab.accountProof.origin)
         tab.accountProof = null;
@@ -1271,6 +1274,7 @@ export class BrowserModule {
         started - began > SETTLE_MAX_MILLISECONDS
       )
         tab.network.pending.delete(request);
+    const limit = tab.network.busy ? Math.min(timeout, BUSY_SETTLE_MAX_MILLISECONDS) : timeout;
     for (;;) {
       const now = performance.now();
       const quiet =
@@ -1279,11 +1283,13 @@ export class BrowserModule {
       if (quiet) {
         tab.network.quietAt = now;
         tab.network.settledAt = now;
+        tab.network.busy = false;
         return true;
       }
       if (tab.dialog || tab.page.isClosed() || signal?.aborted) return false;
-      if (now - started >= timeout) {
+      if (now - started >= limit) {
         tab.network.settledAt = now;
+        tab.network.busy = true;
         return false;
       }
       await new Promise((resolve) => setTimeout(resolve, 20));

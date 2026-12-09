@@ -84,6 +84,8 @@ export type Tab = {
     quietAt?: number;
     /** When a settle last ended, quiet or out of time. */
     settledAt?: number;
+    /** Whether the last settle ran out of time: the page does not go quiet. */
+    busy?: boolean;
   };
   /** Targeted scrolls that moved their region, which the page's own scroll offset does not show. */
   regionScrolls: number;
@@ -147,6 +149,12 @@ export const SETTLING_REQUESTS = new Set(["document", "script", "fetch", "xhr"])
 /** How long the page must stay quiet after an action, and the most an observation waits for it. */
 export const SETTLE_QUIET_MILLISECONDS = 100;
 export const SETTLE_MAX_MILLISECONDS = 1_000;
+/**
+ * The most a settle waits on a page whose last settle ran out of time. Such a page fetches all
+ * the time; across 24 Online-Mind2Web tasks 132 of 600 waits ran out the full second (batch
+ * 2026-12-09T18-09-12.146Z), 147 of their 192 s.
+ */
+export const BUSY_SETTLE_MAX_MILLISECONDS = 500;
 /**
  * How long an observation waits for a committed document to be parsed. A page that streams its
  * body or blocks its parser on a slow script never finishes, and what it shows by then is the best
