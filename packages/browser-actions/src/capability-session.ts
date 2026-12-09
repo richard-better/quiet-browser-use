@@ -7,6 +7,7 @@
  */
 import type {
   BrowserAction as CapabilityBrowserAction,
+  BrowserNamedBatchAction,
   BrowserCapability,
   BrowserIdentity,
   BrowserInput,
@@ -15,7 +16,14 @@ import type {
   BrowserTab,
 } from "@quietlabs/browser-contract";
 import { browserDetailsOf, type BrowserDetails } from "@quietlabs/browser-contract";
-import type { ActResult, BrowserAction, BrowserSession, Screenshot, Snapshot } from "./actions";
+import type {
+  ActResult,
+  BatchStep,
+  BrowserAction,
+  BrowserSession,
+  Screenshot,
+  Snapshot,
+} from "./actions";
 
 /** The longest plain wait, in seconds; waiting for text is bounded by the browser service. */
 const LONGEST_WAIT = 10;
@@ -196,16 +204,8 @@ export async function openCapabilitySession(options: {
         return settled(await act({ type: "select", target: action.ref, values: action.values }));
       case "check":
         return settled(await act({ type: "check", target: action.ref, checked: action.checked }));
-      case "press": {
-        const chord = action.key.split("+");
-        const shortcut =
-          /^[acvxzy]$/iu.test(chord.at(-1) ?? "") &&
-          chord.slice(0, -1).every((key) => key === "Control" || key === "Shift");
-        const key = shortcut
-          ? chord.map((key) => (key === "Control" ? "ControlOrMeta" : key)).join("+")
-          : action.key;
-        return settled(await act({ type: "press", key }));
-      }
+      case "press":
+        return settled(await act({ type: "press", key: keyOf(action.key) }));
       case "upload":
         return settled(
           await act({ type: "upload", target: action.ref, artifact: action.artifact }),
@@ -277,10 +277,59 @@ export async function openCapabilitySession(options: {
     }
   };
 
+  /** A key as the browser takes it: Control in a copy, cut or paste shortcut means the platform's. */
+  const keyOf = (key: string) => {
+    const chord = key.split("+");
+    const shortcut =
+      /^[acvxzy]$/iu.test(chord.at(-1) ?? "") &&
+      chord.slice(0, -1).every((part) => part === "Control" || part === "Shift");
+    return shortcut
+      ? chord.map((part) => (part === "Control" ? "ControlOrMeta" : part)).join("+")
+      : key;
+  };
+
+  /** A batch step as the browser takes it, with Enter after a field typed with submit. */
+  const batchActions = ({
+    action,
+    named,
+  }: BatchStep): (CapabilityBrowserAction | BrowserNamedBatchAction)[] => {
+    const ref = "ref" in action && action.ref ? action.ref : "";
+    const on = <Step extends object>(step: Step) =>
+      named ? { ...step, named } : { ...step, target: ref };
+    switch (action.type) {
+      case "click":
+      case "hover":
+        return [on({ type: action.type })] as (CapabilityBrowserAction | BrowserNamedBatchAction)[];
+      case "type":
+        return [
+          on({ type: "fill" as const, text: action.text }),
+          ...(action.submit ? [{ type: "press" as const, key: "Enter" }] : []),
+        ] as (CapabilityBrowserAction | BrowserNamedBatchAction)[];
+      case "select":
+        return [on({ type: "select" as const, values: action.values })] as (
+          | CapabilityBrowserAction
+          | BrowserNamedBatchAction
+        )[];
+      case "check":
+        return [on({ type: "check" as const, checked: action.checked })] as (
+          | CapabilityBrowserAction
+          | BrowserNamedBatchAction
+        )[];
+      case "press":
+        return [{ type: "press", key: keyOf(action.key) }];
+      default:
+        throw new Error(`A batch cannot ${action.type}.`);
+    }
+  };
+
   return {
     tab: () => tab,
     latest: () => latest,
     snapshot: (part) => observe(part),
+    async batch(steps) {
+      const actions = steps.flatMap(batchActions);
+      return settled(await call("browser_batch", { tab, actions } as BrowserInput));
+    },
     async act(action: BrowserAction): Promise<ActResult> {
       try {
         const result = await perform(action);

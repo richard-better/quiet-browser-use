@@ -12,7 +12,14 @@ import {
   type BrowserCapability,
 } from "@quietlabs/browser-contract";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { ActResult, BrowserAction, BrowserSession, Screenshot, Snapshot } from "../actions";
+import type {
+  ActResult,
+  BatchStep,
+  BrowserAction,
+  BrowserSession,
+  Screenshot,
+  Snapshot,
+} from "../actions";
 import { openCapabilitySession } from "../capability-session";
 import { resolveNamed, type NamedTarget } from "./named-target";
 import { describeBrowserAction, keepsNothing, mayCommit, renderActResult, squeeze } from "../page";
@@ -421,6 +428,76 @@ export class PageSession {
     // may change between this reading and the click.
     const found = await session.elementAt(action.x, action.y).catch(() => undefined);
     return found && elements().find((candidate) => candidate.ref === found.ref);
+  }
+
+  /**
+   * The element a batch step acts on as the step's checks see it: its ref's in the page now, or
+   * the role and name it is to be found by (a field to type into when no role is given).
+   */
+  private stepElement({ action, named }: BatchStep): AriaElement | undefined {
+    if (named)
+      return {
+        ref: "",
+        role: named.role ?? (action.type === "type" ? "textbox" : ""),
+        name: named.name,
+        states: [],
+        options: [],
+      };
+    const page = this.latest;
+    if (!page || !("ref" in action) || !action.ref) return undefined;
+    const ref = action.ref;
+    return (
+      ariaElements(page.text).find((candidate) => candidate.ref === ref) ?? this.known.get(ref)
+    );
+  }
+
+  /**
+   * Whether `steps` can go to the browser as one batch, which reads the page once at the end:
+   * each is a step a public agent takes without a check, that opens no page, so no check,
+   * approval or rule of the owner's falls between them.
+   */
+  batchable(steps: BatchStep[]) {
+    if (!this.latest || !this.public || this.handedOff) return false;
+    return steps.every((step) => {
+      if (!["click", "hover", "type", "select", "check", "press"].includes(step.action.type))
+        return false;
+      if (step.action.type === "press") return step.action.key !== "Enter";
+      const element = this.stepElement(step);
+      if (!element || element.role === "link") return false;
+      return !mayCommit(step.action) || keepsNothing(step.action, element);
+    });
+  }
+
+  /** Runs `batchable` steps as one batch: no step of them needs a check or an approval. */
+  async performBatch(steps: BatchStep[], signal: AbortSignal): Promise<ActResult> {
+    const session = await this.open(signal);
+    const key = JSON.stringify(steps);
+    const before = this.state();
+    if (this.failedCall?.key === key && this.failedCall.state === before) {
+      const result: ActResult = {
+        ok: false,
+        snapshot: this.latest!,
+        message: `Refused: this identical call already failed on the unchanged page. ${this.failedCall.message} Choose a different approach. Do not repeat these calls.`,
+      };
+      this.unchangedFailures.add(result);
+      return result;
+    }
+    if (!this.applied)
+      this.applied = steps.some((step) => appliesState(step.action, this.stepElement(step)?.role));
+    const result = await session.batch(steps);
+    this.saw(result.snapshot);
+    for (const { action, named } of steps)
+      this.steps.push(
+        `${action.type} ${JSON.stringify(named ? { ...action, ref: undefined, named } : action)} -> ${result.ok ? result.snapshot.url : `failed: ${result.message}`}`.slice(
+          0,
+          240,
+        ),
+      );
+    if (!result.ok && before === pageState(result.snapshot)) {
+      this.unchangedFailures.add(result);
+      this.failedCall = { key, state: before, message: result.message ?? "Action failed." };
+    } else this.failedCall = undefined;
+    return result;
   }
 
   /** Runs one action, checking first whether the site keeps it and stopping it if so. */

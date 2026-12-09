@@ -103,10 +103,24 @@ export type ActResult = {
   browser?: BrowserDetails;
 };
 
+/**
+ * A step of a batch: an action on the element of its ref, or, with `named`, on the element its
+ * role and name find when the step runs, whose ref the action leaves empty.
+ */
+export type BatchStep = {
+  action: BrowserAction;
+  named?: { role?: string; name: string; optional?: boolean };
+};
+
 export type BrowserSession = {
   /** The page now; a long one comes in parts, and `part` reads a later one. */
   snapshot(part?: number): Promise<Snapshot>;
   act(action: BrowserAction): Promise<ActResult>;
+  /**
+   * Runs `steps` in the browser as one batch, which waits for the page once at the end; it stops
+   * at a failure or a new page. Only clicks, hovers, typing, choices, checks and key presses.
+   */
+  batch(steps: BatchStep[]): Promise<ActResult>;
   /** Matching blocks from a fresh full snapshot, with its actual source URL when observed. */
   find(text: string): Promise<{ text: string; url?: string }>;
   /**
