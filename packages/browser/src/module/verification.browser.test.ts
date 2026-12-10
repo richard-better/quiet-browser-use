@@ -32,13 +32,17 @@ const server = createServer((request, response) => {
 <div id="host" style="margin:40px 0 0 80px"></div>
 <script>
 addEventListener("message", (event) => event.data === "checkbox" && fetch("/clicked"));
-${url.searchParams.has("nowidget") ? "" : `setTimeout(() => {
+${
+  url.searchParams.has("nowidget")
+    ? ""
+    : `setTimeout(() => {
   const root = document.getElementById("host").attachShadow({ mode: "closed" });
   const frame = document.createElement("iframe");
   frame.src = "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/turnstile/f/test";
   frame.style.cssText = "width:300px;height:65px;border:0";
   root.append(frame);
-}, 1500);`}
+}, 1500);`
+}
 </script>`);
 });
 
