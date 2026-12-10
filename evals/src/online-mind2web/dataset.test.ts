@@ -89,7 +89,7 @@ test("a batch leaves out the tasks set aside, which stay in the selection", asyn
   const committed = await readSelection();
   const ids = committed.tasks.map((task) => task.task_id);
   const setAside = committed.setAside!.tasks.map((task) => task.task_id);
-  expect(setAside).toHaveLength(6);
+  expect(setAside).toHaveLength(11);
   for (const id of setAside) expect(ids).toContain(id);
   expect(defaultTaskIds(committed)).toEqual(ids.filter((id) => !setAside.includes(id)));
   expect(defaultTaskIds({ ...committed, setAside: undefined })).toEqual(ids);

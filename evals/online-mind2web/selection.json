@@ -434,8 +434,8 @@
     }
   ],
   "setAside": {
-    "asOf": "2026-11-21",
-    "rule": "Tasks no arm passed in any live batch: the 10 of 2026-11-15 21:09 to 2026-11-16 07:48, browser-use, browser-use-pi, quiet and quiet-agent on gpt-6.1-sol at medium effort. Re-derive after the first GLM baseline.",
+    "asOf": "2026-12-10",
+    "rule": "Two kinds of task. Tasks no arm passed in any live batch: the 10 of 2026-11-15 21:09 to 2026-11-16 07:48, browser-use, browser-use-pi, quiet and quiet-agent on gpt-6.1-sol at medium effort; re-derive after the first GLM baseline. And tasks whose site served the benchmark's Budapest address Hungarian content or a Hungarian location in batch 2026-12-10T08-07-52.942Z, so a run there spends turns on where it is rather than on the task and cannot be compared with a run from the US; re-derive if the benchmark gets a US address.",
     "tasks": [
       {
         "task_id": "3ef64f34eae59c9fac7ee9a4f18b4a0c",
@@ -460,6 +460,26 @@
       {
         "task_id": "b962927dfe03bf2274a54381127ed433",
         "reason": "0 of 11 graded runs passed (every arm); every one met Bandcamp's \"Client Challenge\" CAPTCHA"
+      },
+      {
+        "task_id": "644a856c3897665e475e0dce50bf217d",
+        "reason": "amazon.com delivers to Hungary: the agent sets a US ZIP before it can filter by price"
+      },
+      {
+        "task_id": "59912927c1fddee6ded8a49986896bc2_070826",
+        "reason": "samsung.com sorts reviews as \"Magyar vélemények\" (Hungarian reviews) and labels them in Hungarian"
+      },
+      {
+        "task_id": "78f397336b6fd1cbba0127db7a8cd502",
+        "reason": "redbull.com redirects to /hu-hu/ and lists Hungarian events first"
+      },
+      {
+        "task_id": "a48e2f1ee8d87eaeea56fe5e730427e6",
+        "reason": "chess.com opens a Hungarian language dialog (\"Maradjon magyar nyelven\") over the puzzle"
+      },
+      {
+        "task_id": "c698ff3fc0f6cbce39947c597ab5749b_121425",
+        "reason": "eventbrite.com starts its location search at Budapest, not the task's New York"
       }
     ]
   }
