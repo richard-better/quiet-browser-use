@@ -1,4 +1,4 @@
-import { ariaElements } from "@quietlabs/browser-contract";
+import { ariaElements, COUNTED_ROLES } from "@quietlabs/browser-contract";
 import type { ElementHandle, Page } from "patchright";
 import { ariaSubtree, pageSnapshot } from "./observation/aria-observation";
 
@@ -23,6 +23,10 @@ export function sameObservedIdentity(
   // count toward its length, not the live values in it: Google Flights' "Done." became "Done.
   // Search for one-way flights, departing on January 20, 2027" once a date was chosen.
   const suffix = now.slice(was.length);
+  // A filter choice whose result count loaded straight after its name ("Is Hiring" became
+  // "Is Hiring1466" on YC's directory) is the same choice.
+  if (COUNTED_ROLES.has(current.role) && was !== "" && now.startsWith(was) && /^\d+$/u.test(suffix))
+    return true;
   return (
     was !== "" &&
     now.startsWith(was) &&
