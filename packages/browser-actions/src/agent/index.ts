@@ -23,7 +23,6 @@ export {
   type PageOpen,
   type Report,
 } from "./page-session";
-export { hedgedStream, type HedgeOptions } from "./hedge";
 export { ANSWER_FORMAT_RULE, REPORT_TOOL, systemPrompt } from "./prompt";
 export {
   browserToolkit,
