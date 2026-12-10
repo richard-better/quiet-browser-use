@@ -98,7 +98,8 @@ test("a late call is sent again and the copy that answers first is kept", async 
   const result = await (await stream).result();
   assert.equal(textOf(result), "answer 1");
   assert.ok(performance.now() - started < 500);
-  assert.deepEqual(fake.aborted, [0]);
+  // The slower copy is left to finish, so its usage is reported, not cancelled.
+  assert.deepEqual(fake.aborted, []);
   assert.deepEqual(kept, ["second"]);
   assert.deepEqual(events, ["start", "done"]);
 });
@@ -110,7 +111,7 @@ test("the first copy is kept when it answers before the second", async () => {
     normalizeContext({ messages: [] }),
   );
   assert.equal(textOf(await (await stream).result()), "answer 0");
-  assert.deepEqual(fake.aborted, [1]);
+  assert.deepEqual(fake.aborted, []);
 });
 
 test("the caller's abort ends the call", async () => {
@@ -125,4 +126,5 @@ test("the caller's abort ends the call", async () => {
   const result = await (await stream).result();
   assert.equal(result.stopReason, "aborted");
   assert.equal(fake.calls(), 2);
+  assert.deepEqual(fake.aborted.sort(), [0, 1]);
 });
