@@ -322,6 +322,20 @@ test("unshown quotes are dropped when the report has supported findings", async 
   assert.deepEqual(result.evidence, ["- paragraph: Price 24 EUR (https://shop.test/detail)"]);
 });
 
+test("a page_wait asked for longer than 10 s waits 10 s", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_wait", { text: "Receipt", timeoutMs: 20_000 })] }),
+  ]);
+  await agent({ model, browser: site.capability }).run().result;
+  const waits = site.calls.flatMap(({ input }) => {
+    const action = input.action as { type?: string; timeoutMs?: number } | undefined;
+    return action?.type === "wait" ? [action.timeoutMs] : [];
+  });
+  assert.deepEqual(waits, [10_000]);
+});
+
 test("a supported but unfinished report is delivered as partial", async () => {
   const site = shop();
   const verdicts = checks({ complete: [false, false] });
