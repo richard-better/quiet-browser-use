@@ -12,7 +12,13 @@
  */
 import { appendFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createBrowserAgent, modelChecks, type KeptStep } from "@quietlabs/browser-actions/agent";
+import {
+  createBrowserAgent,
+  hedgedStream,
+  modelChecks,
+  type BrowserAgentModel,
+  type KeptStep,
+} from "@quietlabs/browser-actions/agent";
 import type { Tracer } from "@quietlabs/browser";
 import { startTestBrowserService } from "@quietlabs/browser/testing/service";
 import actionsPackage from "../../../packages/browser-actions/package.json" with { type: "json" };
@@ -33,6 +39,14 @@ export const FIXTURE_AUTHORIZATION = "Local fixture form submissions are authori
  */
 const STEP_CHECK_EFFORT = "low";
 const FINISH_CHECK_EFFORT = "high";
+
+/**
+ * When a model call that has not started its answer is sent again (`hedgedStream`): about the
+ * slowest tenth of the agent's calls on gpt-6.1-terra's priority tier (24 Online-Mind2Web tasks,
+ * batch 2026-12-09T19-25-22.542Z). The finish check is not hedged: at high effort it reasons
+ * before it answers, so its answer starts later by design.
+ */
+const HEDGE_AFTER_MILLISECONDS = 2_500;
 
 /**
  * The origin whose kept steps the task authorizes: the fixture it starts at, when the task says
@@ -130,14 +144,24 @@ export const quietAgentArm: Arm = {
           promptCacheKey: `${promptCacheKey}:checks:${reasoningEffort}`,
           purpose: "check",
         });
-      const agent = createBrowserAgent({
-        model: quietAgentModel({
-          ...endpoint,
-          reasoningEffort: run.reasoningEffort,
-          promptCacheKey,
+      const hedged = (access: BrowserAgentModel, purpose: string): BrowserAgentModel => ({
+        ...access,
+        streamFn: hedgedStream(access.streamFn, {
+          afterMs: HEDGE_AFTER_MILLISECONDS,
+          onHedge: (kept) => record({ type: "hedge", purpose, kept }),
         }),
+      });
+      const agent = createBrowserAgent({
+        model: hedged(
+          quietAgentModel({
+            ...endpoint,
+            reasoningEffort: run.reasoningEffort,
+            promptCacheKey,
+          }),
+          "agent",
+        ),
         checks: {
-          ...modelChecks(checkModel(STEP_CHECK_EFFORT)),
+          ...modelChecks(hedged(checkModel(STEP_CHECK_EFFORT), "check")),
           finish: modelChecks(checkModel(FINISH_CHECK_EFFORT)).finish,
         },
         browser,
