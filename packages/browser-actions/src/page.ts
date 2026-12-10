@@ -108,8 +108,21 @@ export function renderEffect(effect: NonNullable<Snapshot["effect"]>) {
   return lines.join("\n");
 }
 
-/** An action's outcome as the model reads it: what happened, the page and tabs, then the page. */
-export function renderActResult(result: { ok: boolean; message?: string; snapshot: Snapshot }) {
+/**
+ * What an action's result says in place of the page when the page is the one last shown with only
+ * the listed changes. It carries no snapshot marker, so the snapshot last shown stays the latest.
+ */
+export const SAME_PAGE =
+  "[The rest of the page is as in the latest page snapshot above; only the changes listed here differ.]";
+
+/**
+ * An action's outcome as the model reads it: what happened, the page and tabs, then the page, or,
+ * with `sameAsShown`, `SAME_PAGE` in place of a page the model already holds.
+ */
+export function renderActResult(
+  result: { ok: boolean; message?: string; snapshot: Snapshot },
+  sameAsShown = false,
+) {
   const tabs = result.snapshot.tabs
     .map((tab) => `${tab.active ? "*" : " "} [${tab.index}] ${tab.title} <${tab.url}>`)
     .join("\n");
@@ -135,7 +148,7 @@ export function renderActResult(result: { ok: boolean; message?: string; snapsho
       : []),
   ]
     .join("\n")
-    .concat(SNAPSHOT_MARKER, result.snapshot.text);
+    .concat(sameAsShown ? `\n${SAME_PAGE}` : `${SNAPSHOT_MARKER}${result.snapshot.text}`);
 }
 
 const ARIA_REF_MARK = / ?\[ref=[^\]]+\]/g;

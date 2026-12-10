@@ -472,6 +472,47 @@ test("a control a result shows only among what the action changed is known to th
   assert.deepEqual(verdicts.asked.commit, []);
 });
 
+test("a result whose changes are all listed leaves out the page the model just read", async () => {
+  const site = shop();
+  const browser: BrowserCapability = {
+    async execute(name, input, signal) {
+      const result = await site.capability.execute(name, input, signal);
+      // Typing a reference changes only its field, and the result lists that line.
+      const action = (input as { action?: { type?: string } }).action;
+      if ((name === "browser_act" || name === "browser_batch") && result.observation)
+        result.observation = {
+          ...result.observation,
+          effect:
+            action?.type === "click"
+              ? { kind: "changed", changed: "- generic [ref=k1:e6]: many lines", more: 40 }
+              : { kind: "changed", changed: '- textbox "Reference" [ref=k1:e2]: A-1' },
+        };
+      return result;
+    },
+  };
+  let results: string[] = [];
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({
+      calls: [call("page_act", { actions: [{ type: "type", ref: "k1:e2", text: "A-1" }] })],
+    }),
+    () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e8" }] })] }),
+    (view) => {
+      results = view.results;
+      return { calls: [report("Typed.", [], "blocked")] };
+    },
+  ]);
+  await agent({ model, browser }).run().result;
+  const [opened, typed, clicked] = results.slice(-3);
+  assert.match(opened!, /page snapshot/u);
+  // The typing's result lists its change and points back to the page last shown.
+  assert.match(typed!, /Reference.*A-1/u);
+  assert.match(typed!, /as in the latest page snapshot above/u);
+  assert.doesNotMatch(typed!, /page snapshot ---/u);
+  // A change too large to list sends the page whole again.
+  assert.match(clicked!, /page snapshot ---/u);
+});
+
 test("a ref named only by an extracted copy of the page, or by a search of an earlier document, gets the check", async () => {
   for (const way of ["extracted", "navigated"] as const) {
     const site = shop();
