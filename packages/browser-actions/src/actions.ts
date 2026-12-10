@@ -113,8 +113,11 @@ export type BatchStep = {
 };
 
 export type BrowserSession = {
-  /** The page now; a long one comes in parts, and `part` reads a later one. */
-  snapshot(part?: number): Promise<Snapshot>;
+  /**
+   * The page now; a long one comes in parts, and `part` reads a later one. `full` reads it with
+   * every wrapper and every link's address, which the compact page leaves out of named links.
+   */
+  snapshot(part?: number, options?: { full?: boolean }): Promise<Snapshot>;
   act(action: BrowserAction): Promise<ActResult>;
   /**
    * Runs `steps` in the browser as one batch, which waits for the page once at the end; it stops

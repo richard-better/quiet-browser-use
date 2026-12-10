@@ -717,9 +717,9 @@ export class PageSession {
     return found.text;
   }
 
-  async readPage(signal: AbortSignal, part?: number) {
+  async readPage(signal: AbortSignal, part?: number, full?: boolean) {
     const session = await this.open(signal);
-    const page = await session.snapshot(part);
+    const page = await session.snapshot(part, full ? { full } : undefined);
     this.saw(page);
     const ref = part === undefined ? undefined : ariaElements(page.full)[0]?.ref;
     if (ref) await session.reveal(ref).catch(() => {});

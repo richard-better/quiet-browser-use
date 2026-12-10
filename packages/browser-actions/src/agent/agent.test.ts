@@ -1323,6 +1323,20 @@ test("reading a requested part reveals its first ref without reading another sna
   );
 });
 
+test("a full read asks the browser for the page with every link's address", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_read", { full: true })] }),
+    () => ({ calls: [report("Read it", [], "blocked")] }),
+  ]);
+  await agent({ model, browser: site.capability }).run().result;
+  assert.deepEqual(
+    site.calls.filter((entry) => entry.name === "browser_observe").map((entry) => entry.input),
+    [{ tab: "k1", full: true }],
+  );
+});
+
 test("report evidence reveals refs outside the last part, past failed reveals, and stops at the first that works", async () => {
   const site = shop();
   const reveals: string[] = [];

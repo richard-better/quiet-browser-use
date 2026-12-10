@@ -112,8 +112,12 @@ export async function openCapabilitySession(options: {
   /** The page last read, without the effect of the action that read it, for a step that did nothing. */
   const unacted = () => latest && { ...latest, effect: undefined };
 
-  const observe = async (part = 0) => {
-    const result = await call("browser_observe", part ? { tab, page: part } : { tab });
+  const observe = async (part = 0, full = false) => {
+    const result = await call("browser_observe", {
+      tab,
+      ...(part ? { page: part } : {}),
+      ...(full ? { full } : {}),
+    });
     if (!result.observation) throw new Error(result.message ?? "The page could not be read.");
     return toSnapshot(result.observation, part, result);
   };
@@ -326,7 +330,7 @@ export async function openCapabilitySession(options: {
   return {
     tab: () => tab,
     latest: () => latest,
-    snapshot: (part) => observe(part),
+    snapshot: (part, options) => observe(part, options?.full),
     async batch(steps) {
       const actions = steps.flatMap(batchActions);
       return settled(await call("browser_batch", { tab, actions } as BrowserInput));
