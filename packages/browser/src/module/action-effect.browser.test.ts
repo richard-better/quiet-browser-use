@@ -223,6 +223,27 @@ test("a page that has shown it never goes quiet is waited for half as long", asy
   }
 });
 
+test("an analytics ping that never ends does not hold up the read after an action", async () => {
+  const s = await setup(
+    `<script>setInterval(() => fetch("https://www.google-analytics.com/g/collect?t=" + Date.now()).catch(() => {}), 50)</script>
+     <button onclick="this.textContent = 'Pressed'">Press</button>`,
+  );
+  await s.page.context().route("https://www.google-analytics.com/**", () => {});
+  try {
+    const text = (await s.capability.execute("browser_observe", { tab: s.tab })).observation!.text;
+    const started = performance.now();
+    const result = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "click", target: refAt(text, /button "Press"/) },
+    });
+    const took = performance.now() - started;
+    assert.match(result.observation!.text, /Pressed/);
+    assert.ok(took < 900, `${Math.round(took)} ms`);
+  } finally {
+    await s.close();
+  }
+});
+
 test("an action that loads a new document says it navigated", async () => {
   const s = await setup(`<a href="${"/"}">Home</a>`);
   try {

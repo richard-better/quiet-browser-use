@@ -78,6 +78,7 @@ import { failedRequestLines, recordNetworkError, recordResponse } from "./failed
 import { defaultScrubber, type Scrubber } from "../scrubber";
 import type { Tracer } from "../tracing";
 import { PageShields, type PlaywrightBlocker } from "./page-shields";
+import { isTrackerRequest } from "./trackers";
 import {
   BrowserFailure,
   BrowserTimeout,
@@ -1148,6 +1149,8 @@ export class BrowserModule {
         tab.httpStatus = undefined;
       }
       if (!SETTLING_REQUESTS.has(request.resourceType())) return;
+      // A tracker's ping never shows on the page; a click through an ad's redirect still loads one.
+      if (!request.isNavigationRequest() && isTrackerRequest(request.url())) return;
       tab.network.activity = performance.now();
       tab.network.pending.set(request, tab.network.activity);
     };
