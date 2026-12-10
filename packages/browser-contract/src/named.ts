@@ -25,6 +25,55 @@ function startsAsWords(name: string, prefix: string) {
   return name.startsWith(prefix) && !/[\p{L}\p{N}]/u.test(name.charAt(prefix.length));
 }
 
+/**
+ * Roles a filter list's choices take. A site may append a choice's result count straight to its
+ * name once the counts load ("Summer 2022" becomes "Summer 20221" on YC's directory), so such a
+ * name followed by digits alone still names that choice.
+ */
+export const COUNTED_ROLES = new Set([
+  "checkbox",
+  "radio",
+  "option",
+  "menuitemcheckbox",
+  "menuitemradio",
+  "switch",
+]);
+
+/** Roles that only hold or label content; a control of the same name is what an action means. */
+const CONTENT_ROLES = new Set([
+  "generic",
+  "img",
+  "image",
+  "heading",
+  "paragraph",
+  "text",
+  "strong",
+  "emphasis",
+  "group",
+  "region",
+  "list",
+  "listitem",
+  "cell",
+  "gridcell",
+  "row",
+  "figure",
+  "article",
+  "section",
+  "banner",
+  "navigation",
+  "main",
+  "complementary",
+  "contentinfo",
+  "presentation",
+  "none",
+  "label",
+  "LabelText",
+  "caption",
+  "note",
+  "status",
+  "tooltip",
+]);
+
 const shown = (element: AriaElement) =>
   `${element.role} ${JSON.stringify(element.name.slice(0, 80))} [ref=${element.ref}]`;
 
@@ -54,10 +103,23 @@ export function resolveNamed(
   );
   const exact = candidates.filter((element) => normal(element.name) === wanted);
   const begun = candidates.filter((element) => startsAsWords(normal(element.name), wanted));
-  for (const tier of target.exact ? [exact] : [exact, begun]) {
+  const counted = candidates.filter((element) => {
+    const name = normal(element.name);
+    return (
+      COUNTED_ROLES.has(element.role) &&
+      wanted !== "" &&
+      name.startsWith(wanted) &&
+      /^\d+$/u.test(name.slice(wanted.length))
+    );
+  });
+  for (const tier of target.exact ? [exact, counted] : [exact, begun, counted]) {
     if (!tier.length) continue;
     const onPage = tier.filter((element) => !element.states.includes("offscreen"));
-    const chosen = onPage.length ? onPage : tier;
+    const shownHere = onPage.length ? onPage : tier;
+    // A control and the text that labels it often share a name ("Calculate" the button and the
+    // heading above it); the action means the control.
+    const controls = shownHere.filter((element) => !CONTENT_ROLES.has(element.role));
+    const chosen = controls.length === 1 ? controls : shownHere;
     if (chosen.length === 1)
       return { ref: chosen[0]!.ref, role: chosen[0]!.role, name: chosen[0]!.name };
     return {
