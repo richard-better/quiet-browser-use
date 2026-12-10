@@ -32,10 +32,8 @@ export const FIXTURE_AUTHORIZATION = "Local fixture form submissions are authori
 /**
  * The checks' efforts. A check before a step runs at low effort, as Quiet answers its page checks
  * (`clampThinkingLevel`): at high effort one took a median 4.6 s on gpt-6.1-terra across 24
- * Online-Mind2Web tasks (batch 2026-12-09T18-09-12.146Z). The finish check stays at high effort:
- * at low it passed a SmartAsset tax answer that misread the result ($27,748 for $27,107, batch
- * 2026-12-09T19-25-22.542Z), as GLM-5.3-Flash did before (failure-cause batch
- * 2026-11-22T17-23-38.674Z).
+ * Online-Mind2Web tasks (batch 2026-12-09T18-09-12.146Z). The finish check stays at high effort,
+ * as the last guard on a wrong answer: it runs once a run and took a median 1.4 s there.
  */
 const STEP_CHECK_EFFORT = "low";
 const FINISH_CHECK_EFFORT = "high";
