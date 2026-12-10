@@ -361,9 +361,12 @@ site. Browser Use publishes its own scores on this benchmark, so ours can be set
   14 medium and 8 hard tasks (the dataset's proportions), one per site, whose start page loads
   in headless Chromium without a bot check. The file records the 16 drawn tasks it passed over
   and why.
-- **Tasks set aside.** The selection's `setAside` lists the 6 tasks no arm passed in any live
-  batch to 2026-11-16, each with its record. A batch leaves them out unless `--tasks` names them:
-  they add runs and no signal to a comparison. Re-derive the list as pass rates move.
+- **Tasks set aside.** The selection's `setAside` lists 11 tasks, each with its reason: the 6 no
+  arm passed in any live batch to 2026-11-16, and 5 whose site serves the benchmark's Budapest
+  address Hungarian content or a Hungarian location (Amazon, Samsung, Red Bull, chess.com,
+  Eventbrite). A batch leaves them out unless `--tasks` names them: the first add runs and no
+  signal, the second measure where the machine is rather than the agent. Re-derive the list as
+  pass rates move, and if the benchmark gets a US address.
 - **What each arm gets.** The task as the dataset words it, its start URL, and the rule to stop
   before signing in, buying, booking or submitting personal data; 40 model requests and 600 s.
 - **What the judge sees.** At every model request the proxy carries, the harness looks at the
