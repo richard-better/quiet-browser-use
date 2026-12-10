@@ -32,11 +32,9 @@ describe("compactAria", () => {
         "- table [ref=e3]:",
         "  - row [ref=e5]:",
         '    - cell "1." [ref=e6]',
-        '    - link "upvote" [ref=e8]:',
-        "      - /url: vote?id=1",
+        '    - link "upvote" [ref=e8]',
         "    - generic [ref=e10]:",
-        '      - link "A story" [ref=e11]:',
-        "        - /url: https://example.com/story",
+        '      - link "A story" [ref=e11]',
         "      - text: (example.com)",
         "  - row [ref=e13]:",
         // An empty cell keeps the column of the cells after it.
@@ -107,40 +105,43 @@ describe("compactAria", () => {
     assert.equal(
       compactAria(snapshot),
       page(
-        "- 'link \"Language: English\" [ref=e7]':",
-        '  - /url: "#"',
+        "- 'link \"Language: English\" [ref=e7]'",
         '- button "Go" [ref=e8]',
         "- generic [ref=e9] [cursor=pointer]: T",
       ),
     );
   });
 
-  test("a same-origin address reads as its path, and any other stays as it is", () => {
+  test("a named element's address goes, and a nameless one's stays, as its path when same-origin", () => {
     const snapshot = page(
       '- link "Hungary" [ref=e1]:',
       "  - /url: https://en.wikipedia.org/wiki/Hungary",
-      '- link "Donate" [ref=e2]:',
+      "- link [ref=e2]:",
       "  - /url: https://donate.wikimedia.org/?uselang=en",
-      '- button "Compare" [ref=e3]:',
+      "- button [ref=e3]:",
       '  - /url: "https://en.wikipedia.org/w/index.php?title=A: B#top"',
-      '- link "Home" [ref=e4]:',
+      "- link [ref=e4]:",
       "  - /url: https://en.wikipedia.org",
-      '- link "Elsewhere" [ref=e5]:',
+      "- link [ref=e5]:",
       "  - /url: https://en.wikipedia.org.evil.test/wiki",
+      '- link "Read more" [ref=e6]:',
+      "  - /url: /wiki/More",
+      '  - img "Arrow" [ref=e7]',
     );
     assert.equal(
       compactAria(snapshot, { origin: "https://en.wikipedia.org" }),
       page(
-        '- link "Hungary" [ref=e1]:',
-        "  - /url: /wiki/Hungary",
-        '- link "Donate" [ref=e2]:',
+        '- link "Hungary" [ref=e1]',
+        "- link [ref=e2]:",
         "  - /url: https://donate.wikimedia.org/?uselang=en",
-        '- button "Compare" [ref=e3]:',
+        "- button [ref=e3]:",
         '  - /url: "/w/index.php?title=A: B#top"',
-        '- link "Home" [ref=e4]:',
+        "- link [ref=e4]:",
         "  - /url: /",
-        '- link "Elsewhere" [ref=e5]:',
+        "- link [ref=e5]:",
         "  - /url: https://en.wikipedia.org.evil.test/wiki",
+        '- link "Read more" [ref=e6]:',
+        '  - img "Arrow" [ref=e7]',
       ),
     );
   });

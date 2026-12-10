@@ -707,7 +707,12 @@ test("observed anchors expose destinations when their roles are menuitem or butt
       <a role="button" href="/hidden" hidden>Hidden link</a>
       <iframe title="Actions" srcdoc="<a role='button' href='/controls?from=frame'>Frame destination</a>"></iframe>
     `);
-    const observed = await s.a.execute("browser_observe", { tab: id });
+    // The compact page leaves a named link's address out and keeps a nameless one's; a full read
+    // shows them all.
+    const compact = await s.a.execute("browser_observe", { tab: id });
+    assert.doesNotMatch(compact.observation!.text, /\/url: \/ticket\n/);
+    assert.match(compact.observation!.text, /\/url: "\/ticket-help"/);
+    const observed = await s.a.execute("browser_observe", { tab: id, full: true });
     assert.equal(observed.status, "succeeded", observed.message);
     assert.doesNotMatch(observed.observation!.text, /\/hidden/);
     assert.equal(observed.observation!.text.match(/\/url: \/ticket\n/g)?.length, 1);
@@ -715,15 +720,23 @@ test("observed anchors expose destinations when their roles are menuitem or butt
       observed.observation!.text,
       /paragraph \[ref=[^\]]+\][^\n]*: Inline anchor text\n\s+- \/url: "\/controls\?inline=1"/,
     );
-    const menu = observed.observation!.elements.find((element) => element.role === "menuitem")!;
-    const menuRead = await s.a.execute("browser_observe", { tab: id, target: menu.ref });
+    const menu = compact.observation!.elements.find((element) => element.role === "menuitem")!;
+    const menuRead = await s.a.execute("browser_observe", {
+      tab: id,
+      target: menu.ref,
+      full: true,
+    });
     assert.match(menuRead.observation!.text, /menuitem/);
     assert.match(menuRead.observation!.text, /\/url: "?\/ticket-help"?/);
-    const frame = observed.observation!.elements.find(
+    const frame = compact.observation!.elements.find(
       (element) => element.name === "Frame destination",
     )!;
     assert.equal(frame.role, "button");
-    const frameRead = await s.a.execute("browser_observe", { tab: id, target: frame.ref });
+    const frameRead = await s.a.execute("browser_observe", {
+      tab: id,
+      target: frame.ref,
+      full: true,
+    });
     assert.match(frameRead.observation!.text, /\/url: "?\/controls\?from=frame"?/);
     const clicked = await s.a.execute("browser_act", {
       tab: id,
