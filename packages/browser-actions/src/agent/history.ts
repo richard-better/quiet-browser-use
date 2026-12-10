@@ -16,6 +16,11 @@
  * less than reading the whole history afresh at every turn. Not many, though: a request's time
  * grows with all it carries, cached or not, from a median 1.8 s under 8,000 tokens to 3.0 s over
  * 30,000 (Google Flights, batches 2026-12-08).
+ *
+ * The budget is near its best. Replaying the Online-Mind2Web histories of 2026-12-09 and 2026-12-10
+ * through this function, with the backend serving only a request that extends the whole previous
+ * one (as its cached tokens show), 100,000 costs 9% less in history than 24,000 but nearly
+ * doubles the median largest request (48,000 to 87,000 characters); 12,000 costs 17% more.
  */
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
