@@ -61,6 +61,13 @@ export class TurnGuard {
 /** What a page tool's result records beside the text the model reads. */
 export type PageToolDetails = { ok: boolean; url?: string };
 
+/**
+ * The longest one page_wait waits. A wait that runs out is the agent's to try again or give up on;
+ * one asked for 20 s held a SmartAsset run that long for a disabled button that never went away
+ * (batch 2026-12-09T19-25-22.542Z).
+ */
+const MAX_WAIT_MILLISECONDS = 10_000;
+
 const REFUSED_AFTER_CHANGE =
   "Not run: an earlier call in this turn failed or changed the page, so this call was chosen against a page that is gone. Look at the result above, then act on the page as it is now.";
 
@@ -306,13 +313,19 @@ export function agentTools(options: {
     ),
     act(
       "page_wait",
-      "Wait for text (gone:true for disappearance), a URL glob (urlRegex:true for regex), ref and state, or settle:true. timeoutMs bounds the wait to at most 30000 ms. seconds pauses briefly.",
+      `Wait for text (gone:true for disappearance), a URL glob (urlRegex:true for regex), ref and state, or settle:true. timeoutMs bounds the wait to at most ${MAX_WAIT_MILLISECONDS} ms; wait again if the page is still working. seconds pauses briefly.`,
       z.object({
         ...browserWaitFields,
         ref: snapshotRef.optional(),
         seconds: z.number().min(0).max(10).optional(),
       }),
-      (input) => ({ type: "wait", ...input }),
+      ({ timeoutMs, ...input }) => ({
+        type: "wait",
+        ...input,
+        ...(timeoutMs === undefined
+          ? {}
+          : { timeoutMs: Math.min(timeoutMs, MAX_WAIT_MILLISECONDS) }),
+      }),
     ),
     act(
       "page_switch_tab",
