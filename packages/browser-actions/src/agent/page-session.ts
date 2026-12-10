@@ -173,6 +173,21 @@ function pageState(page: Snapshot | undefined) {
   ]);
 }
 
+/**
+ * The most characters of changes results list against one page snapshot before the page is sent
+ * whole again, so the model never has to piece together a page from many lists.
+ */
+const MAX_LISTED_CHANGES = 6_000;
+
+/** Which page a snapshot shows: its address, its part of a long page, and its document's ref tag. */
+function viewOf(page: Snapshot) {
+  return {
+    url: page.url,
+    part: /^\[Part (\d+) of the page\]/mu.exec(page.text)?.[1] ?? "0",
+    document: /\[ref=([^:\]]+):/u.exec(page.text)?.[1] ?? "",
+  };
+}
+
 export class PageSession {
   private session?: Promise<Session>;
   /** Every page this agent read, newest last, to check quoted evidence against. */
@@ -198,6 +213,11 @@ export class PageSession {
   private current?: Snapshot;
   private selections?: string;
   private sentSelections?: string;
+  /**
+   * The page snapshot the model holds as its latest: its address, part and document, and how
+   * many characters of changes later results listed against it instead of showing it again.
+   */
+  private shown?: { url: string; part: string; document: string; listed: number };
   private readonly unchangedFailures = new WeakSet<ActResult>();
   private failedCall?: { key: string; state: string; message: string };
   private readonly calls: { key: string; state: string; type: BrowserAction["type"] }[] = [];
@@ -311,6 +331,7 @@ export class PageSession {
     try {
       const session = await this.open(signal);
       const page = session.latest() ?? (await session.snapshot());
+      this.shown = { ...viewOf(page), listed: 0 };
       return `The browser is open:\n${renderActResult({ ok: true, snapshot: page })}`;
     } catch (error) {
       return `The start page could not be opened: ${error instanceof Error ? error.message : String(error)}`;
@@ -393,12 +414,46 @@ export class PageSession {
     )
       return `Failed: ${failure ?? result.message}`;
     if (failure) result = { ...result, ok: false, message: failure };
-    const rendered = renderActResult(result);
+    const rendered = renderActResult(result, this.listsChangesOnly(result.snapshot));
     const key = `${result.snapshot.url}\n${this.selections ?? ""}`;
     if (!this.selections || this.sentSelections === key) return rendered;
     this.sentSelections = key;
     const firstLine = rendered.indexOf("\n");
     return `${rendered.slice(0, firstLine)}\n\n${this.selections}\n\n${rendered.slice(firstLine + 1)}`;
+  }
+
+  /**
+   * Whether `page` can be sent as its changes alone: the model's latest snapshot is of the same
+   * part of the same document at the same address, and the action's effect lists every line it
+   * changed, few enough together with those listed since that snapshot to read against it.
+   * Otherwise the page is sent whole and becomes the latest. A whole part costs about 3,000 input
+   * tokens a call; across 24 Online-Mind2Web tasks they were 2.0M of the 2.3M characters the page
+   * tools returned (batch 2026-12-09T19-25-22.542Z), most of them a part the model had just read.
+   */
+  private listsChangesOnly(page: Snapshot) {
+    const view = viewOf(page);
+    const { effect } = page;
+    const listed =
+      effect?.kind === "unchanged"
+        ? 0
+        : effect?.kind === "changed" && effect.changed && !effect.more
+          ? effect.changed.length + (effect.removed?.join("\n").length ?? 0)
+          : undefined;
+    const shown = this.shown;
+    if (
+      shown &&
+      listed !== undefined &&
+      !page.dialog &&
+      shown.url === view.url &&
+      shown.part === view.part &&
+      shown.document === view.document &&
+      shown.listed + listed <= MAX_LISTED_CHANGES
+    ) {
+      shown.listed += listed;
+      return true;
+    }
+    this.shown = { ...view, listed: 0 };
+    return false;
   }
 
   /** The tab it holds and the page it last read, once a tab is open. */
