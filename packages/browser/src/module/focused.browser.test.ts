@@ -226,7 +226,8 @@ test("a picture's and a button-role link's addresses are read inside shadow root
       const root = document.getElementById("host")!.attachShadow({ mode: "open" });
       root.innerHTML = `<a href="/tv/55" role="button">Compare</a><img alt="TV 55" width="120" height="120" src="${origin}/tv.svg">`;
     }, fixture.origin);
-    const observed = await s.capability.execute("browser_observe", { tab: s.tab });
+    // The compact page leaves a named element's address out; a full read shows it.
+    const observed = await s.capability.execute("browser_observe", { tab: s.tab, full: true });
     const text = observed.observation!.text;
     assert.match(text, /button "Compare"[^\n]*:\n\s*- \/url: "\/tv\/55"/u);
     assert.match(text, /img "TV 55"[^\n]*:\n\s*- \/src: "[^"]*\/tv\.svg"/u);

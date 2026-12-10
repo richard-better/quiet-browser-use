@@ -73,8 +73,18 @@ export const CONTROL_ROLES: ReadonlySet<string> = new Set([
   "treeitem",
 ]);
 
-type Node = { line: string; indent: number; parsed?: AriaLine; children: Node[] };
+/** `addressed`: the line lost its address, which made it end in a colon. */
+type Node = { line: string; indent: number; parsed?: AriaLine; children: Node[]; addressed?: true };
 
+const ADDRESS = /^\s*- \/url: /u;
+
+/**
+ * The snapshot's lines as a tree, without the addresses of named elements: a link's name says
+ * where it goes, and the addresses were a fifth of a page's tokens on Online-Mind2Web (batches of
+ * 2026-12-09 and 10), where 2 of the agent's 10 navigations in about 1,000 calls went to an
+ * address a page showed. A nameless link keeps its address, which is all that tells it apart; a
+ * full read shows every address.
+ */
 function tree(lines: string[]) {
   const root: Node = { line: "", indent: -1, children: [] };
   const open: Node[] = [root];
@@ -82,7 +92,12 @@ function tree(lines: string[]) {
     const indent = line.search(/\S/);
     const node: Node = { line, indent, parsed: parseAriaLine(line), children: [] };
     while (open.length > 1 && open.at(-1)!.indent >= indent) open.pop();
-    open.at(-1)!.children.push(node);
+    const parent = open.at(-1)!;
+    if (parent.parsed?.name !== undefined && ADDRESS.test(line)) {
+      parent.addressed = true;
+      continue;
+    }
+    parent.children.push(node);
     open.push(node);
   }
   return root.children;
@@ -186,8 +201,8 @@ function shortUrl(line: string, origin: string | undefined) {
 }
 
 /**
- * The snapshot without bare wrappers, pointer cursors on controls, or the origin of same-origin
- * addresses. `keep` names refs whose lines stay whatever they carry, such as an element that
+ * The snapshot without bare wrappers, pointer cursors on controls, named elements' addresses,
+ * or the origin of same-origin addresses. `keep` names refs whose lines stay whatever they carry, such as an element that
  * scrolls, which a scroll targets; `origin` is the page's.
  */
 export function compactAria(
@@ -211,7 +226,8 @@ export function compactAria(
       if (node.parsed && CONTROL_ROLES.has(node.parsed.role))
         line = line.replace(" [cursor=pointer]", "");
       // A line whose children all went says nothing follows it.
-      if (node.children.length && !shownLines(node).length) line = line.replace(/:$/u, "");
+      if ((node.children.length || node.addressed) && !shownLines(node).length)
+        line = line.replace(/:$/u, "");
       out.push(shortUrl(line, options.origin));
       emit(node.children, shift);
     }
