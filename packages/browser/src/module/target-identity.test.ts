@@ -161,3 +161,13 @@ test("same observed identity rejects a changed word, an emptied or gained name o
     false,
   );
 });
+
+test("a filter choice keeps its identity when its result count is appended to its name", () => {
+  const was = { role: "checkbox", name: "Is Hiring" };
+  assert.equal(sameObservedIdentity(was, { role: "checkbox", name: "Is Hiring1466" }), true);
+  assert.equal(
+    sameObservedIdentity({ role: "link", name: "Page 1" }, { role: "link", name: "Page 12" }),
+    false,
+  );
+  assert.equal(sameObservedIdentity(was, { role: "checkbox", name: "Is Hiring now" }), false);
+});
