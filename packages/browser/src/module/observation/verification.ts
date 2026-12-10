@@ -143,9 +143,11 @@ export async function clickVerification(page: Page, provider: VerificationProvid
   return true;
 }
 
-const BLOCKED = /access denied|request blocked|you have been blocked|forbidden|too many requests|rate limit/i;
+const BLOCKED =
+  /access denied|request blocked|you have been blocked|forbidden|too many requests|rate limit/i;
 const BLOCKED_TITLE = /access denied|blocked|forbidden|too many requests/i;
-const INTERACTIVE = /verify (?:that )?you are human|press & hold|complete the (?:captcha|security check)/i;
+const INTERACTIVE =
+  /verify (?:that )?you are human|press & hold|complete the (?:captcha|security check)/i;
 const INTERSTITIAL =
   /checking (?:your browser|if the site connection is secure)|performing security verification/i;
 const CHALLENGE_TITLE =
