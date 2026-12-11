@@ -20,9 +20,9 @@
   "dependencies": {
     "@ghostery/adblocker-playwright": "2.20.3",
     "@quietlabs/browser-contract": "workspace:*",
+    "@quietlabs/browser-sandbox": "workspace:*",
     "mediabunny": "1.65.0",
     "patchright": "1.64.2",
-    "quickjs-emscripten": "0.32.0",
     "zod": "catalog:"
   },
   "devDependencies": {

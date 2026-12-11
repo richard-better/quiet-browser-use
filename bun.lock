@@ -41,9 +41,9 @@
       "dependencies": {
         "@ghostery/adblocker-playwright": "2.20.3",
         "@quietlabs/browser-contract": "workspace:*",
+        "@quietlabs/browser-sandbox": "workspace:*",
         "mediabunny": "1.65.0",
         "patchright": "1.64.2",
-        "quickjs-emscripten": "0.32.0",
         "zod": "catalog:",
       },
       "devDependencies": {
@@ -60,6 +60,7 @@
         "@earendil-works/pi-agent-core": "1.6.0",
         "@earendil-works/pi-ai": "1.6.0",
         "@quietlabs/browser-contract": "workspace:*",
+        "@quietlabs/browser-sandbox": "workspace:*",
         "zod": "catalog:",
       },
       "devDependencies": {
@@ -78,6 +79,14 @@
         "@types/bun": "^1.4.4",
         "@types/node": "^24.19.2",
         "@typescript/native": "npm:typescript@^7.0.2",
+      },
+    },
+    "packages/browser-sandbox": {
+      "name": "@quietlabs/browser-sandbox",
+      "version": "0.0.0",
+      "dependencies": {
+        "quickjs-emscripten": "0.32.0",
+        "zod": "catalog:",
       },
     },
   },
@@ -320,6 +329,8 @@
     "@quietlabs/browser-actions": ["@quietlabs/browser-actions@workspace:packages/browser-actions"],
 
     "@quietlabs/browser-contract": ["@quietlabs/browser-contract@workspace:packages/browser-contract"],
+
+    "@quietlabs/browser-sandbox": ["@quietlabs/browser-sandbox@workspace:packages/browser-sandbox"],
 
     "@remusao/guess-url-type": ["@remusao/guess-url-type@2.1.0", "", {}, "sha512-zI3dlTUxpjvx2GCxp9nLOSK5yEIqDCpxlAVGwb2Y49RKkS72oeNaxxo+VWS5+XQ5+Mf8Zfp9ZXIlk+G5eoEN8A=="],
 
