@@ -12,7 +12,36 @@ It started as a copy of Quiet's browser packages, taken from the Quiet monorepo 
 | `packages/browser`          | The browser service: `startBrowser`, the launchers, and the seams a host plugs into. See its [README](packages/browser/README.md). |
 | `packages/browser-contract` | The model tools, the result types and the HTTP client (`BrowserServiceClient`).                                                    |
 | `packages/browser-actions`  | The agent on top: page tools, the step and finish checks, and `createBrowserAgent`.                                                |
+| `packages/browser-sandbox`  | The bounded QuickJS runtime shared by the browser service and the agent.                                                          |
 | `evals`                     | The benchmark. See [`evals/README.md`](evals/README.md).                                                                           |
+
+## Choosing an agent interface
+
+`createBrowserAgent` and `browserToolkit` accept an optional `toolMode`. The default, `"mixed"`,
+offers the individual page tools alongside the existing short `page_run` format.
+Two experimental modes expose only `page_run` and `report`. The agent prompt includes examples
+for the selected mode. For example, to search and find evidence in one call, use these
+`page_run` arguments with `toolMode: "json"`.
+
+```json
+{
+  "steps": [
+    { "op": "fill", "target": "Search", "text": "Oslo", "submit": true },
+    { "op": "find", "text": ["Price", "Duration"] }
+  ]
+}
+```
+
+With `toolMode: "javascript"`, the equivalent arguments are
+
+```json
+{ "code": "await page.fill('Search','Oslo',true); return await page.find(['Price','Duration'])" }
+```
+
+Use a single operation to inspect a result before choosing the next step. Each call accepts up
+to 12 operations. The JavaScript runs in a fresh QuickJS context with a checked page API and
+no DOM or network access. Both modes use the same action and report checks as the mixed agent.
+See the [benchmark](evals/README.md) to compare them.
 
 ## What a host plugs in
 
