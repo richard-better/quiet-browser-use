@@ -402,6 +402,11 @@ export class PageSession {
     return resolveNamed(page, target, typing);
   }
 
+  /** A program can omit intermediate snapshots, so its last diff has no visible baseline. */
+  resetView() {
+    this.shown = undefined;
+  }
+
   /** The observed page at tool entry, so a batch compares against all of its actions. */
   state() {
     return pageState(this.latest);
