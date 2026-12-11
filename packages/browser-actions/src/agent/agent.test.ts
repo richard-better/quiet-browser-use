@@ -1675,3 +1675,59 @@ test("cycling through the same search results prompts a change of strategy", asy
   const result = await agent({ model, browser: site.capability }).run().result;
   assert.equal(result.failure, undefined, result.error);
 });
+
+test("finish on a matching destination uses observed evidence and stops later calls", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({
+      calls: [
+        call("page_act", {
+          actions: [{ type: "click", ref: "k1:e1" }],
+          finish: { whenShown: "Blue kettle", answer: "Opened Blue kettle." },
+        }),
+        call("page_back"),
+      ],
+    }),
+  ]);
+  const result = await agent({ model, browser: site.capability }).run().result;
+  assert.equal(result.status, "done", result.error);
+  assert.deepEqual(result.evidence, ["Blue kettle (https://shop.test/detail)"]);
+  assert.equal(result.steps, 2);
+  assert.equal(result.url, "https://shop.test/detail");
+});
+
+test("a missing finish condition leaves the result for another turn", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({
+      calls: [
+        call("page_act", {
+          actions: [{ type: "click", ref: "k1:e1" }],
+          finish: { whenShown: "k1:e2", answer: "Wrong." },
+        }),
+      ],
+    }),
+    ({ results }) => {
+      assert.match(results.at(-1)!, /24 EUR/u);
+      return { calls: [report("24 EUR", ["k1:e2"])] };
+    },
+  ]);
+  const result = await agent({ model, browser: site.capability }).run().result;
+  assert.equal(result.answer, "24 EUR");
+});
+
+test("multiple literal finds share one escaped search", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_find", { text: ["A+B", "C/D"] })] }),
+    () => ({ calls: [report("Stopped", [], "blocked")] }),
+  ]);
+  await agent({ model, browser: site.capability }).run().result;
+  assert.deepEqual(
+    site.calls.flatMap((c) => (c.input.search ? [c.input.search] : [])),
+    [String.raw`/A\+B|C\/D/i`],
+  );
+});
