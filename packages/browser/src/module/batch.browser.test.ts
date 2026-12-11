@@ -475,3 +475,24 @@ test("a batch step sent without a check is held to the element found, not the na
     await s.close();
   }
 });
+
+test("a named suggestion can be picked before a custom autocomplete closes", async () => {
+  const s = await setup(
+    `<label>City<input role="combobox" aria-autocomplete="list" oninput="const b=document.querySelector('button'); setTimeout(()=>b.hidden=false,100); setTimeout(()=>b.hidden=true,1200)"></label>
+     <button hidden onclick="document.querySelector('output').textContent='picked'">London</button><output></output>`,
+    false,
+  );
+  try {
+    const result = await s.capability.execute("browser_batch", {
+      tab: s.tab,
+      actions: [
+        { type: "fill", target: s.ref("City"), text: "Lon" },
+        { type: "click", named: { role: "button", name: "London" } },
+      ],
+    });
+    assert.equal(result.status, "succeeded", result.message);
+    assert.equal(await s.page.locator("output").textContent(), "picked");
+  } finally {
+    await s.close();
+  }
+});

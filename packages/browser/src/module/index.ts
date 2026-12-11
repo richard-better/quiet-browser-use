@@ -1805,6 +1805,7 @@ export class BrowserModule {
     action: BrowserAction,
     signal?: AbortSignal,
     observeAfter = true,
+    nextNamed?: BrowserNamedBatchAction["named"],
   ): Promise<BrowserResult> {
     const page = tab.page;
     const revision = tab.revision;
@@ -2188,7 +2189,8 @@ export class BrowserModule {
           () => (action.type === "dialog" ? dispatch() : this.untilDialog(tab, dispatch)),
         );
         this.checkControl(task, tab, signal);
-        if (action.type === "fill") await waitForSuggestions(target!);
+        // A named next step already waits for its own visible target, including custom suggestions.
+        if (action.type === "fill" && !nextNamed) await waitForSuggestions(target!);
         if (observeAfter) this.unsettle(tab);
         else {
           tab.visual = undefined;
@@ -2463,7 +2465,14 @@ export class BrowserModule {
           }
           completed = this.options.procedures?.prepare(tab.id, action, this.artifacts(task));
           last = action;
-          return this.perform(task, tab, action, batchSignal, false);
+          return this.perform(
+            task,
+            tab,
+            action,
+            batchSignal,
+            false,
+            next && "named" in next ? next.named : undefined,
+          );
         };
         const action = "named" in step ? await onNamed(step.named) : step;
         if ("skip" in action) {
