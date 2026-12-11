@@ -1731,3 +1731,55 @@ test("multiple literal finds share one escaped search", async () => {
     [String.raw`/A\+B|C\/D/i`],
   );
 });
+
+test("page_run branches on live text, follows a link and extracts in one turn", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({
+      calls: [
+        call("page_run", {
+          steps: [
+            { ifShown: "Missing", click: "Submit order" },
+            { fill: "Reference", text: "Tea" },
+            { ifShown: "Tea", click: "Blue kettle", role: "link" },
+            { waitFor: "24 EUR" },
+          ],
+          extract: ["Price", "Rating"],
+        }),
+      ],
+    }),
+    ({ results }) => {
+      assert.match(results.at(-1)!, /Skipped step 1/u);
+      assert.match(results.at(-1)!, /shop.test\/detail/u);
+      assert.match(results.at(-1)!, /Price\|Rating/u);
+      return { calls: [report("24 EUR", ["k1:e2"])] };
+    },
+  ]);
+  const result = await agent({ model, browser: site.capability }).run().result;
+  assert.equal(result.status, "done", result.error);
+  assert.equal(site.acts().length, 2);
+  assert.deepEqual(site.submissions, []);
+});
+
+for (const first of [{ scrollUntil: "Missing" }, { click: "Submit order" }]) {
+  test(`page_run stops at ${JSON.stringify(first)} on a stalled or refused step`, async () => {
+    const site = shop();
+    const { model } = scripted([
+      () => ({ calls: [open] }),
+      () => ({
+        calls: [call("page_run", { steps: [first, { click: "Blue kettle" }] }), call("page_back")],
+      }),
+      ({ results }) => {
+        assert.match(results.at(-2)!, /Stopped after 1 attempted/u);
+        assert.match(results.at(-1)!, /Not run/u);
+        return { calls: [report("Stopped", [], "blocked")] };
+      },
+    ]);
+    const result = await agent({ model, browser: site.capability }).run().result;
+    assert.equal(result.failure, undefined, result.error);
+    assert.equal(result.url, "https://shop.test/");
+    assert.deepEqual(site.submissions, []);
+    assert.equal(site.acts().length, "click" in first ? 0 : 1);
+  });
+}

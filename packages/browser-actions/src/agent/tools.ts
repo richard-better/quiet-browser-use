@@ -15,6 +15,7 @@ import { browserWaitFields, type BrowserDetails } from "@quietlabs/browser-contr
 import { browserAction, type ActResult, type BatchStep, type BrowserAction } from "../actions";
 import { snapshotRef } from "../page";
 import type { PageSession, Report } from "./page-session";
+import { program, queries, runPage } from "./page-run";
 import { REPORT_TOOL } from "./prompt";
 
 /**
@@ -396,9 +397,19 @@ export function agentTools(options: {
       "page_find",
       "Search the whole current page for text, an array of literal alternatives in one pass, or /regex/i, including parts not shown; each match comes with the element around it, such as a listing's card, under its ancestors and a table row's header row.",
       z.object({
-        text: z.union([z.string().min(1), z.array(z.string().trim().min(1)).min(1).max(12)]),
+        text: z.union([z.string().min(1), queries]),
       }),
       async (input, _id, signal) => ({ text: await page.find(input.text, signal), ok: true }),
+    ),
+    tool(
+      "page_run",
+      'Run a short program on one site using live element names, including across same-origin navigation. Steps: {click:"Products",role?}, {fill:"Search",text:"tea",submit:true}, {waitFor:"Results"}, {scrollUntil:"Reviews"}. Add ifShown:"literal text" to skip a step unless present in the current snapshot. Stops on failure or after 12 actions. extract:["Price","Rating"] returns matching evidence from the whole final page instead of the snapshot.',
+      program,
+      async (input, id, signal) => {
+        guard.stop();
+        page.resetView();
+        return runPage(page, input, id, signal);
+      },
     ),
     tool(
       "page_act",
