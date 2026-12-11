@@ -1861,3 +1861,57 @@ test("page_run starts by ref and resolves later steps on the resulting page", as
   assert.equal(result.url, "https://shop.test/detail");
   assert.equal(site.acts().length, 2);
 });
+
+test("a program cannot fill a field after a link leaves the starting origin", async () => {
+  const site = shop();
+  const browser: BrowserCapability = {
+    async execute(name, input, signal) {
+      const result = await site.capability.execute(name, input, signal);
+      if (name === "browser_act" && result.observation) {
+        result.observation.url = "https://elsewhere.test/";
+        result.observation.text = '- textbox "Reference" [ref=k1:e2]';
+      }
+      return result;
+    },
+  };
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({
+      calls: [
+        call("page_run", { steps: [{ click: "k1:e1" }, { fill: "Reference", text: "tea" }] }),
+      ],
+    }),
+    ({ results }) => {
+      assert.match(results.at(-1)!, /origin or tab changed/u);
+      return { calls: [report("Stopped", [], "blocked")] };
+    },
+  ]);
+  const result = await agent({ model, browser }).run().result;
+  assert.equal(result.failure, undefined, result.error);
+  assert.equal(site.acts().length, 1);
+});
+
+test("a matching finish condition still requires the normal completion check", async () => {
+  const site = shop();
+  const verdicts = checks({ complete: [false] });
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({
+      calls: [
+        call("page_act", {
+          actions: [{ type: "click", ref: "k1:e8" }],
+          finish: { whenShown: "Show more", answer: "The order is placed." },
+        }),
+      ],
+    }),
+    ({ results }) => {
+      assert.match(results.at(-1)!, /The order is not placed/u);
+      return { calls: [report("Order not placed.", [], "blocked")] };
+    },
+  ]);
+  const result = await agent({ model, browser: site.capability, checks: verdicts.checks }).run()
+    .result;
+  assert.equal(result.failure, undefined, result.error);
+  assert.equal(result.status, "blocked");
+  assert.deepEqual(verdicts.asked.finish, ["The order is placed."]);
+});
