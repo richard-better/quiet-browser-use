@@ -31,19 +31,21 @@ const MIXED = `- An action's result already shows the page as it is after the ac
 - A page drawn on a canvas or in an image has no elements to act on: take a screenshot with page_screenshot and click the point you see with page_click_at, in the screenshot's CSS pixels. Each click returns the page's next screenshot, and page_scroll with screenshot:true shows where it scrolled to, so you need no page_screenshot between them.
 - A native dialog (alert, confirm, prompt) holds the page until it is answered: answer it with page_dialog.`;
 
-const PROGRAM = `Use page_run to do the predictable work in one turn. Combine opening a menu and choosing its item, filling a form and submitting it, or navigating and finding evidence. Use a single operation when you need to inspect the result first. A target is a current ref or a unique visible name. A fill replaces text, and submit presses Enter. Use screenshots and coordinate clicks for canvas controls. Handle native dialogs before proceeding. Stop after a screenshot, origin or tab change, or handoff. At most 12 operations. Only cite observed evidence.`;
+const PROGRAM = `Use page_run to do the predictable work in one turn. Combine opening a menu and choosing its item, filling a form and submitting it, or navigating and finding evidence. Each action already returns the updated page or its changes. Do not append a read to see what happened. Use find for specific terms or read for another numbered part. When you need to inspect the result first, run just one operation. A coordinate click returns the next screenshot, so it must end the program. A target is a current ref or a unique visible name. A fill replaces text, and submit presses Enter. Use screenshots and coordinate clicks for canvas controls. Handle native dialogs before proceeding. Stop after a screenshot, origin or tab change, or handoff. At most 12 operations. Only cite observed evidence.`;
 
 const JS = `Write an async JavaScript body in code. Await each page operation in sequence. Each returns text. Omit return to show the last result, or return only relevant rows with their refs. No DOM, network, Node or imports.
 - One step: await page.click("k3:e12")
-- Form: await page.fill("From","Oslo"); await page.fill("To","Paris"); await page.click("Search","button"); return await page.find(["Price","Duration"])
+- Search with Enter: await page.fill("Search","Oslo",true); return await page.find(["Price","Duration"])
+- Menu: await page.click("k3:e12"); await page.click("One way")
 - Branch: const menu=await page.click("Filters"); if(menu.includes("In stock")) await page.check("In stock",true)
 - Loop: const rows=[]; for(const q of ["Shipping","Returns"]) rows.push(await page.find(q)); return rows
-- For same-page forms page.batch([{op:"fill",target:"City",text:"Oslo"},{op:"click",target:"Search"}]) reads once at the end.
-Also page.read(part?,full?), page.navigate(url), page.back(), page.hover(target), page.press(key), page.select(target,value), page.extract(terms), page.scroll(direction,pixels?,ref?), page.wait({text,gone?,timeoutMs?} or {seconds}), page.screenshot(labels?), page.clickAt(x,y), page.dialog(accept,text?), page.switchTab(index), page.upload(ref,artifact), page.handoff(reason).`;
+- For same-page forms, await page.batch([{op:"fill",target:"City",text:"Oslo"},{op:"click",target:"Search"}]) reads once at the end.
+Also page.fill(target,text,submitBoolean?), page.read(partNumber?,fullBoolean?), page.navigate(url), page.back(), page.hover(target), page.press(key), page.select(target,value), page.extract(terms), page.scroll(direction,pixels?,ref?), page.wait({text,gone?,timeoutMs?} or {seconds}), page.screenshot(labels?), page.clickAt(x,y), page.dialog(accept,text?), page.switchTab(index), page.upload(ref,artifact), page.handoff(reason).`;
 
 const JSON_STEPS = `Write steps as JSON. Examples:
 - One step: {"steps":[{"op":"click","target":"k3:e12"}]}
-- Form: {"steps":[{"op":"fill","target":"City","text":"Oslo"},{"op":"click","target":"Search"},{"op":"find","text":["Price","Duration"]}]}
+- Search with Enter: {"steps":[{"op":"fill","target":"Search","text":"Oslo","submit":true},{"op":"find","text":["Price","Duration"]}]}
+- Form: {"batch":true,"steps":[{"op":"fill","target":"City","text":"Oslo"},{"op":"click","target":"Search"}]}
 - Branch: {"steps":[{"op":"click","target":"Filters"},{"op":"check","target":"In stock","checked":true,"ifShown":"In stock"}]}
 Use batch:true for unconditional form actions on one page with one final observation. Only the last result is shown. Use read for another part and extract for an array of field names.`;
 
@@ -84,21 +86,17 @@ export function systemPrompt(options: {
 }) {
   const mode = options.toolMode ?? "mixed";
   const mixed = mode === "mixed";
-  const adapt = (text: string) =>
-    mixed
-      ? text
-      : text.replaceAll(/page_(read|click_at|handoff|act)/gu, (_, op) =>
-          mode === "json"
-            ? op
-            : (
-                {
-                  read: "page.read",
-                  click_at: "page.clickAt",
-                  handoff: "page.handoff",
-                  act: "page_run",
-                } as Record<string, string>
-              )[op]!,
-        );
+  const adapt = (text: string) => {
+    if (mixed) return text;
+    const common = text.replaceAll("page_act", "page_run");
+    if (mode === "json") return common.replaceAll(/page_(read|click_at|handoff)/gu, "$1");
+    return common
+      .replace("page_read with full:true", "page.read(0,true)")
+      .replace("with submit:true", "with true as the third argument to page.fill")
+      .replaceAll("page_read", "page.read")
+      .replaceAll("page_click_at", "page.clickAt")
+      .replaceAll("page_handoff", "page.handoff");
+  };
   return [
     "You do one task on the web in a browser tab of your own, with the page tools. Your first message is the task; it is all you know about the work.",
     adapt(PAGE),
