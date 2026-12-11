@@ -1783,3 +1783,26 @@ for (const first of [{ scrollUntil: "Missing" }, { click: "Submit order" }]) {
     assert.equal(site.acts().length, "click" in first ? 0 : 1);
   });
 }
+
+test("multi-term extraction reveals the matching field, not its surrounding landmark", async () => {
+  const site = shop();
+  const browser: BrowserCapability = {
+    execute: async (name, input, signal) => {
+      const result = await site.capability.execute(name, input, signal);
+      if (name === "browser_observe" && "search" in (input as object) && result.observation)
+        result.observation.text =
+          "- main [ref=k1:e6]:\n  - generic [ref=k1:e2]: Price 24 EUR\n  - paragraph [ref=k1:e8]: Rating 4.5";
+      return result;
+    },
+  };
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_find", { text: ["Price", "Rating"] })] }),
+    () => ({ calls: [report("Stopped", [], "blocked")] }),
+  ]);
+  await agent({ model, browser }).run().result;
+  assert.deepEqual(site.calls.find((c) => c.name === "browser_act")?.input.action, {
+    type: "reveal",
+    target: "k1:e2",
+  });
+});
