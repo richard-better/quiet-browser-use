@@ -1,0 +1,203 @@
+import { SNAPSHOT_REF, browserWaitFields } from "@quietlabs/browser-contract";
+import { z } from "zod";
+import type { PageSession } from "./page-session";
+import { extractFields, queries } from "./page-run";
+import type { Outcome } from "./tools";
+
+export type ToolMode = "mixed" | "json" | "javascript";
+const target = {
+  target: z.string().min(1),
+  role: z.string().optional(),
+  optional: z.boolean().optional(),
+};
+const condition = { ifShown: z.string().min(1).optional() };
+const step = z.discriminatedUnion("op", [
+  z.strictObject({ ...condition, op: z.enum(["click", "hover"]), ...target }),
+  z.strictObject({
+    ...condition,
+    op: z.literal("fill"),
+    ...target,
+    text: z.string(),
+    submit: z.boolean().optional(),
+  }),
+  z.strictObject({
+    ...condition,
+    op: z.literal("select"),
+    ...target,
+    values: z.array(z.string()).min(1),
+  }),
+  z.strictObject({ ...condition, op: z.literal("check"), ...target, checked: z.boolean() }),
+  z.strictObject({ ...condition, op: z.literal("press"), key: z.string().min(1) }),
+  z.strictObject({
+    ...condition,
+    op: z.literal("read"),
+    part: z.number().optional(),
+    full: z.boolean().optional(),
+  }),
+  z.strictObject({ ...condition, op: z.literal("find"), text: z.union([z.string(), queries]) }),
+  z.strictObject({ ...condition, op: z.literal("extract"), text: queries }),
+  z.strictObject({ ...condition, op: z.literal("navigate"), url: z.url() }),
+  z.strictObject({ ...condition, op: z.literal("back") }),
+  z.strictObject({
+    ...condition,
+    op: z.literal("scroll"),
+    direction: z.enum(["up", "down"]),
+    pixels: z.number().optional(),
+    ref: z.string().optional(),
+    screenshot: z.boolean().optional(),
+  }),
+  z.strictObject({
+    ...condition,
+    op: z.literal("wait"),
+    ...browserWaitFields,
+    ref: z.string().optional(),
+    seconds: z.number().optional(),
+  }),
+  z.strictObject({ ...condition, op: z.literal("screenshot"), labels: z.boolean().optional() }),
+  z.strictObject({ ...condition, op: z.literal("click_at"), x: z.number(), y: z.number() }),
+  z.strictObject({ ...condition, op: z.literal("switch_tab"), index: z.number().int() }),
+  z.strictObject({
+    ...condition,
+    op: z.literal("dialog"),
+    accept: z.boolean(),
+    text: z.string().optional(),
+  }),
+  z.strictObject({ ...condition, op: z.literal("upload"), ref: z.string(), artifact: z.string() }),
+  z.strictObject({ ...condition, op: z.literal("handoff"), reason: z.string().min(1) }),
+]);
+type Step = z.infer<typeof step>;
+const stepsSchema = z.array(step).min(1).max(12);
+export const jsonProgram = z.object({ steps: stepsSchema, batch: z.boolean().optional() });
+export const jsProgram = z.object({ code: z.string().min(1).max(16000) });
+
+const facade = `
+ const send = async step => parse(await call("step", stringify(step)));
+ const page = Object.freeze({
+   click:(target,role)=>send({op:"click",target,role}),
+   hover:(target,role)=>send({op:"hover",target,role}),
+   fill:(target,text,submit)=>send({op:"fill",target,text,submit}),
+   press:key=>send({op:"press",key}),
+   check:(target,checked)=>send({op:"check",target,checked}),
+   select:(target,values)=>send({op:"select",target,values:Array.isArray(values)?values:[values]}),
+   read:(part,full)=>send({op:"read",part,full}),
+   find:text=>send({op:"find",text}),
+   extract:text=>send({op:"extract",text}),
+   navigate:url=>send({op:"navigate",url}),
+   back:()=>send({op:"back"}),
+   wait:options=>send({op:"wait",...(typeof options==="string"?{text:options}:options)}),
+   scroll:(direction="down",pixels,ref)=>send({op:"scroll",direction,pixels,ref}),
+   screenshot:labels=>send({op:"screenshot",labels}),
+   clickAt:(x,y)=>send({op:"click_at",x,y}),
+   switchTab:index=>send({op:"switch_tab",index}),
+   dialog:(accept,text)=>send({op:"dialog",accept,text}),
+   upload:(ref,artifact)=>send({op:"upload",ref,artifact}),
+   handoff:reason=>send({op:"handoff",reason}),
+   batch:async steps=>parse(await call("batch", stringify(steps)))
+ });
+`;
+
+function action(s: Step) {
+  if (s.op === "press") return { type: "press", key: s.key };
+  if (!("target" in s) || !s.target || s.op === "wait") return undefined;
+  const { op, target, ifShown: _, ...args } = s;
+  return {
+    type: op === "fill" ? "type" : op,
+    ...args,
+    ...(SNAPSHOT_REF.test(target) ? { ref: target } : { name: target }),
+  };
+}
+
+type Invoke = (tool: string, input: object, id: string) => Promise<Outcome>;
+
+/** The VM can only request a validated step. Neither report nor nested programs are callable. */
+export async function executeProgram(
+  page: PageSession,
+  id: string,
+  signal: AbortSignal,
+  invoke: Invoke,
+  input: z.infer<typeof jsonProgram> | z.infer<typeof jsProgram>,
+): Promise<Outcome> {
+  let count = 0;
+  let last: Outcome | undefined;
+  let boundary = false;
+  const run = async (steps: Step[]) => {
+    signal.throwIfAborted();
+    if (boundary)
+      throw new Error("Inspect the new origin, tab, screenshot or dialog before continuing.");
+    if (!steps.length || count + steps.length > 12)
+      throw new Error("At most 12 operations per program.");
+    const before = page.latestSnapshot();
+    const s = steps[0]!;
+    count += steps.length;
+    if (steps.length === 1 && s.ifShown && !page.shows(s.ifShown))
+      return "Skipped: condition absent.";
+    const actions = steps.map(action);
+    const { op, ifShown: _, ...args } = s;
+    const act = actions.every(Boolean);
+    if (steps.length > 1 && (!act || steps.some((entry) => entry.ifShown)))
+      throw new Error("Batch only unconditional form actions.");
+    // An intermediate snapshot was visible to the program alone. The model cannot use a diff against it.
+    if (last) page.resetView();
+    last = await invoke(
+      act ? "page_act" : op === "extract" ? "page_find" : "page_" + op,
+      act ? { actions } : args,
+      id + ":" + count,
+    );
+    if (!last.ok) throw new Error("Step failed.");
+    const after = page.latestSnapshot();
+    boundary =
+      !!last.image ||
+      !!after?.dialog ||
+      op === "handoff" ||
+      op === "switch_tab" ||
+      (!!before &&
+        !!after &&
+        (new URL(before.url).origin !== new URL(after.url).origin ||
+          before.tabs.find((t) => t.active)?.index !== after.tabs.find((t) => t.active)?.index));
+    if (op === "extract") last.text = extractFields(s.text, last.text);
+    return last.text;
+  };
+  try {
+    if ("steps" in input) {
+      if (input.batch) await run(input.steps);
+      else for (const s of input.steps) await run([s]);
+    } else {
+      const { ScriptRuntime } = await import("@quietlabs/browser-sandbox");
+      const runtime = new ScriptRuntime(facade, { cpuMs: 500, timeoutMs: 60000 });
+      const result = await runtime.run(
+        id,
+        input.code,
+        async (method, value) => {
+          if (method === "step") return run([step.parse(value)]);
+          if (method === "batch") return run(jsonProgram.shape.steps.parse(value));
+          throw new Error("Unknown page operation.");
+        },
+        { signal },
+      );
+      signal.throwIfAborted();
+      if (result.message) throw new Error(result.message);
+      if (result.output !== null && !last?.image && !boundary) {
+        const text =
+          typeof result.output === "string" ? result.output : JSON.stringify(result.output);
+        if (text !== last?.text) {
+          // An intermediate snapshot was visible to the program alone. The model cannot use a diff against it.
+          if (last) page.resetView();
+          return {
+            ok: true,
+            text: "Program output (verify against observed evidence):\n" + text,
+            url: page.latestSnapshot()?.url,
+          };
+        }
+      }
+    }
+    return last ?? { ok: true, text: "No page operation ran." };
+  } catch (error) {
+    signal.throwIfAborted();
+    if (last && !last.ok) return last;
+    return {
+      ...last,
+      ok: false,
+      text: `Program stopped at operation ${count}: ${error instanceof Error ? error.message : String(error)}\n${last?.text ?? ""}`,
+    };
+  }
+}

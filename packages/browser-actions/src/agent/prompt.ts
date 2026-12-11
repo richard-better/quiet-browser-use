@@ -5,6 +5,7 @@
  * answer format rule, doing each task condition through the site's controls, and trying other
  * ways before giving up.
  */
+import type { ToolMode } from "./program";
 import type { BrowserAgentAccess } from "./page-session";
 
 /** The tool the agent finishes with; a plain final answer is never seen. */
@@ -24,7 +25,29 @@ export const ANSWER_FORMAT_RULE =
  * the task's last step, and reported a control as broken after one or two tries (benchmark round
  * 4, which moved the tool loop from 10/27 to 16/27 on Online-Mind2Web).
  */
-const COMPLETION = `How to work:
+const MIXED = `- An action's result already shows the page as it is after the action: from its first part when most of the page is new, otherwise the part it changed, and it says which part comes next. Do not page_read the part it showed. A long page comes in parts. To read on, call page_read with the next part; to look for something specific anywhere on the page, use page_find.
+- Use page_run when you can predict a next step or useful search terms after a click or submission. Start by ref, continue by live name. Example: steps:[{click:"k3:e12"},{click:"Laptops"},{click:"Compare",ifShown:"Compare"}], extract:["Price","Weight"]. Search several terms together with page_find text:["Price","Weight"]. For a final navigation with a known answer, page_act can include finish:{whenShown:"Order details",answer:"Opened order details."}. Never predict a result you need to read.
+- Each turn takes seconds, so put every action you already know into one page_act call: a form's fields and then its submit button, or picking a suggestion and typing into the next field. A type action clicks into its field itself; do not click the field first. In a field that suggests as you type, a type action with submit:true takes the first suggestion, as Enter does for a person: use it when the first suggestion is surely the one wanted, such as a city or an airport by its name, and check the fields' values in the result, which a results page still shows: do not stop before the search button only to look at them. When an action opens a menu, list or picker whose item you can name before seeing it, such as a trip type's "One way" or a calendar's day, name that item in the same call as {role, name} instead of waiting for its ref. Fill a search form in one call that ends with its search button: each field typed with submit:true, then a date picker's Done named with optional:true, since a picker may stay open after a typed date, then the search button by name. Do not end the call after the last field to look at the form. End the call only where what to do next depends on how the page responds.
+- A page drawn on a canvas or in an image has no elements to act on: take a screenshot with page_screenshot and click the point you see with page_click_at, in the screenshot's CSS pixels. Each click returns the page's next screenshot, and page_scroll with screenshot:true shows where it scrolled to, so you need no page_screenshot between them.
+- A native dialog (alert, confirm, prompt) holds the page until it is answered: answer it with page_dialog.`;
+
+const PROGRAM = `Use page_run to do the predictable work in one turn. Combine opening a menu and choosing its item, filling a form and submitting it, or navigating and finding evidence. Use a single operation when you need to inspect the result first. A target is a current ref or a unique visible name. A fill replaces text, and submit presses Enter. Use screenshots and coordinate clicks for canvas controls. Handle native dialogs before proceeding. Stop after a screenshot, origin or tab change, or handoff. At most 12 operations. Only cite observed evidence.`;
+
+const JS = `Write an async JavaScript body in code. Await each page operation in sequence. Each returns text. Omit return to show the last result, or return only relevant rows with their refs. No DOM, network, Node or imports.
+- One step: await page.click("k3:e12")
+- Form: await page.fill("From","Oslo"); await page.fill("To","Paris"); await page.click("Search","button"); return await page.find(["Price","Duration"])
+- Branch: const menu=await page.click("Filters"); if(menu.includes("In stock")) await page.check("In stock",true)
+- Loop: const rows=[]; for(const q of ["Shipping","Returns"]) rows.push(await page.find(q)); return rows
+- For same-page forms page.batch([{op:"fill",target:"City",text:"Oslo"},{op:"click",target:"Search"}]) reads once at the end.
+Also page.read(part?,full?), page.navigate(url), page.back(), page.hover(target), page.press(key), page.select(target,value), page.extract(terms), page.scroll(direction,pixels?,ref?), page.wait({text,gone?,timeoutMs?} or {seconds}), page.screenshot(labels?), page.clickAt(x,y), page.dialog(accept,text?), page.switchTab(index), page.upload(ref,artifact), page.handoff(reason).`;
+
+const JSON_STEPS = `Write steps as JSON. Examples:
+- One step: {"steps":[{"op":"click","target":"k3:e12"}]}
+- Form: {"steps":[{"op":"fill","target":"City","text":"Oslo"},{"op":"click","target":"Search"},{"op":"find","text":["Price","Duration"]}]}
+- Branch: {"steps":[{"op":"click","target":"Filters"},{"op":"check","target":"In stock","checked":true,"ifShown":"In stock"}]}
+Use batch:true for unconditional form actions on one page with one final observation. Only the last result is shown. Use read for another part and extract for an array of field names.`;
+
+const completion = (tools: string) => `How to work:
 
 - Do the task through the site. Before acting, note each condition the task sets (a category, filter, range, date, place, size, format, rating or sort order) and the end action it asks for (show or open an item, add it to the cart, take a quiz, run a calculator, play a video). Apply each condition with the site's own controls where it has them: its filters, sort menus, search fields, forms and tabs. Words like "cheapest", "latest", "highest-rated" or "closest" mean you apply that sort or filter, not guess. Picking matches out of unfiltered results yourself is a fallback for a condition the site offers no control for, and the answer must say so. Apply a range whole: every option it covers, or its minimum and maximum. Values the task gives, such as amounts, postcodes, dates and measurements, are its inputs: enter them where the site asks. Do not add filters the task did not ask for.
 - Follow the relevant control or link in the current snapshot. Click a menuitem or button even when its URL is not shown; a link inside a closed menu can still be followed. Navigate directly only to URLs the task or an observed page supplies, or to a URL with the query parameters the site's own links use (page_read with full:true shows their addresses). After a dead end, go back to the last useful page and use its controls instead of guessing more paths.
@@ -34,11 +57,7 @@ const COMPLETION = `How to work:
 - Close or accept cookie and consent banners and sign-up popups when they block the page. When an action fails as covered, close or accept what the error names (or scroll the element into view), read the page again and retry it; do not click unrelated links in the meantime.
 - After a failed or uncertain action, inspect the returned page before retrying. If it already shows the requested result, report it; do not submit again. Before trying a write again (a submission, an add to cart), check whether the first one took effect. Stop after an authoritative receipt; never repeat a completed write.
 - Every action already waits for the page to settle before it returns. Wait only when the page shows work still loading, such as a spinner or a "Loading" line, and then wait for text the page has shown it will show, or for that loading text to go (gone:true); never for a heading you guess.
-- An action's result already shows the page as it is after the action: from its first part when most of the page is new, otherwise the part it changed, and it says which part comes next. Do not page_read the part it showed. A long page comes in parts. To read on, call page_read with the next part; to look for something specific anywhere on the page, use page_find.
-- Use page_run when you can predict a next step or useful search terms after a click or submission. Start by ref, continue by live name. Example: steps:[{click:"k3:e12"},{click:"Laptops"},{click:"Compare",ifShown:"Compare"}], extract:["Price","Weight"]. Search several terms together with page_find text:["Price","Weight"]. For a final navigation with a known answer, page_act can include finish:{whenShown:"Order details",answer:"Opened order details."}. Never predict a result you need to read.
-- Each turn takes seconds, so put every action you already know into one page_act call: a form's fields and then its submit button, or picking a suggestion and typing into the next field. A type action clicks into its field itself; do not click the field first. In a field that suggests as you type, a type action with submit:true takes the first suggestion, as Enter does for a person: use it when the first suggestion is surely the one wanted, such as a city or an airport by its name, and check the fields' values in the result, which a results page still shows: do not stop before the search button only to look at them. When an action opens a menu, list or picker whose item you can name before seeing it, such as a trip type's "One way" or a calendar's day, name that item in the same call as {role, name} instead of waiting for its ref. Fill a search form in one call that ends with its search button: each field typed with submit:true, then a date picker's Done named with optional:true, since a picker may stay open after a typed date, then the search button by name. Do not end the call after the last field to look at the form. End the call only where what to do next depends on how the page responds.
-- A page drawn on a canvas or in an image has no elements to act on: take a screenshot with page_screenshot and click the point you see with page_click_at, in the screenshot's CSS pixels. Each click returns the page's next screenshot, and page_scroll with screenshot:true shows where it scrolled to, so you need no page_screenshot between them.
-- A native dialog (alert, confirm, prompt) holds the page until it is answered: answer it with page_dialog.
+${tools}
 - When the site itself refuses access (an access-denied page, a bot check that does not clear), make at most two recovery attempts and report the blocker.
 - A captcha or "verify you are human" check is yours to solve, as a person would. Wait up to 10 seconds for the widget on a verification page and do not reload, which restarts the check. Click the checkbox the snapshot shows once by ref, wait a few seconds, and read the page again. After 2 or 3 honest attempts at one challenge, hand your tab to the owner with page_handoff, with a reason that says exactly what the page in your latest snapshot shows. Never hand over a page you have not read.
 - Stay within the task you were given. When it names a site, work on that site.`;
@@ -61,12 +80,30 @@ export function systemPrompt(options: {
   access: BrowserAgentAccess;
   maxSteps: number;
   instructions?: string;
+  toolMode?: ToolMode;
 }) {
+  const mode = options.toolMode ?? "mixed";
+  const mixed = mode === "mixed";
+  const adapt = (text: string) =>
+    mixed
+      ? text
+      : text.replaceAll(/page_(read|click_at|handoff|act)/gu, (_, op) =>
+          mode === "json"
+            ? op
+            : (
+                {
+                  read: "page.read",
+                  click_at: "page.clickAt",
+                  handoff: "page.handoff",
+                  act: "page_run",
+                } as Record<string, string>
+              )[op]!,
+        );
   return [
     "You do one task on the web in a browser tab of your own, with the page tools. Your first message is the task; it is all you know about the work.",
-    PAGE,
-    COMPLETION,
-    options.access === "public" ? PUBLIC_LIMITS : OWNER_LIMITS,
+    adapt(PAGE),
+    adapt(completion(mixed ? MIXED : PROGRAM + "\n" + (mode === "javascript" ? JS : JSON_STEPS))),
+    adapt(options.access === "public" ? PUBLIC_LIMITS : OWNER_LIMITS),
     REPORTING,
     ANSWER_FORMAT_RULE,
     budgetNote(options.maxSteps),

@@ -32,6 +32,7 @@ import {
   type PageOpen,
   type Report,
 } from "./page-session";
+import type { ToolMode } from "./program";
 import { PageProgress } from "./progress";
 import { REPORT_TOOL, systemPrompt } from "./prompt";
 import { agentTools, TurnGuard, type BrowserAgentEvent, type PageToolDetails } from "./tools";
@@ -41,6 +42,8 @@ export const DEFAULT_MAX_STEPS = 40;
 
 export type BrowserToolkitOptions = {
   browser: BrowserCapability;
+  /** Default mixed tools, or only page_run and report. */
+  toolMode?: ToolMode;
   task: string;
   /**
    * `public` holds nothing of the owner's: a step the site would keep is refused. `owner` acts for
@@ -147,6 +150,7 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
   const finalTurn = () => steps >= maxSteps - 1;
 
   const tools = agentTools({
+    toolMode: options.toolMode,
     page,
     guard,
     finalTurn: () => maxSteps - steps <= 3,
@@ -164,6 +168,7 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
   return {
     tools,
     systemPrompt: systemPrompt({
+      toolMode: options.toolMode,
       access: options.access,
       maxSteps,
       ...(options.instructions ? { instructions: options.instructions } : {}),

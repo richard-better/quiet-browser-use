@@ -1915,3 +1915,123 @@ test("a matching finish condition still requires the normal completion check", a
   assert.equal(result.status, "blocked");
   assert.deepEqual(verdicts.asked.finish, ["The order is placed."]);
 });
+
+for (const toolMode of ["json", "javascript"] as const) {
+  const run = (steps: object[], code: string) =>
+    call("page_run", toolMode === "json" ? { steps } : { code });
+  test(`${toolMode} only advertises page_run and report, with live steps and a one-step fallback`, async () => {
+    const site = shop();
+    const { model } = scripted([
+      ({ tools }) => {
+        assert.deepEqual(tools, ["page_run", "report"]);
+        return {
+          calls: [
+            run(
+              [{ op: "navigate", url: "https://shop.test/" }],
+              'await page.navigate("https://shop.test/")',
+            ),
+          ],
+        };
+      },
+      ({ results }) => {
+        assert.match(results.at(-1)!, /Blue kettle/u);
+        return {
+          calls: [
+            run(
+              [
+                { op: "fill", target: "k1:e2", text: "tea" },
+                { op: "click", target: "Blue kettle", ifShown: "tea" },
+              ],
+              'const text=await page.fill("k1:e2","tea"); if(text.includes("tea")) await page.click("Blue kettle")',
+            ),
+          ],
+        };
+      },
+      ({ results }) => {
+        assert.match(results.at(-1)!, /24 EUR/u);
+        return { calls: [report("24 EUR", ["k1:e2"])] };
+      },
+    ]);
+    const result = await agent({ model, toolMode, browser: site.capability }).run().result;
+    assert.equal(result.status, "done", result.error);
+    assert.equal(result.steps, 3);
+    assert.equal(site.acts().length, 2);
+    assert.deepEqual(result.evidence, ["- paragraph: Price 24 EUR (https://shop.test/detail)"]);
+  });
+  test(`${toolMode} refuses a kept step and cannot continue past it`, async () => {
+    const site = shop();
+    const { model } = scripted([
+      () => ({
+        calls: [
+          run(
+            [
+              { op: "click", target: "k1:e3" },
+              { op: "click", target: "k1:e1" },
+            ],
+            'try{await page.click("k1:e3")}catch{} await page.click("k1:e1")',
+          ),
+        ],
+      }),
+      ({ results }) => {
+        assert.match(results.at(-1)!, /Refused/u);
+        return { calls: [report("Stopped", [], "blocked")] };
+      },
+    ]);
+    const result = await agent({
+      model,
+      toolMode,
+      browser: site.capability,
+      start: { url: "https://shop.test/" },
+    }).run().result;
+    assert.equal(result.failure, undefined, result.error);
+    assert.equal(site.acts().length, 0);
+  });
+  test(`${toolMode} returns a screenshot to the model`, async () => {
+    const site = shop();
+    const { model } = scripted([
+      () => ({ calls: [run([{ op: "screenshot" }], "await page.screenshot()")] }),
+      ({ results }) => {
+        assert.match(results.at(-1)!, /image\/jpeg/u);
+        return { calls: [report("Stopped", [], "blocked")] };
+      },
+    ]);
+    const result = await agent({
+      model,
+      toolMode,
+      browser: site.capability,
+      start: { url: "https://shop.test/" },
+    }).run().result;
+    assert.equal(result.failure, undefined, result.error);
+  });
+}
+
+test("JavaScript computes over multiple reads in isolation, with no raw host or report access", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({
+      calls: [
+        call("page_run", {
+          code: 'const results=[];for(const q of ["B","A"])results.push((await page.find(q)).split("found ")[1]); return [results.sort(),typeof process,typeof fetch,typeof page.report]',
+        }),
+      ],
+    }),
+    ({ results }) => {
+      assert.match(
+        JSON.parse(results.at(-1)!)[0].text,
+        /\[\["A","B"\],"undefined","undefined","undefined"\]/u,
+      );
+      return { calls: [call("page_run", { code: "for(let i=0;i<13;i++)await page.read()" })] };
+    },
+    ({ results }) => {
+      assert.match(results.at(-1)!, /At most 12/u);
+      return { calls: [report("Stopped", [], "blocked")] };
+    },
+  ]);
+  const result = await agent({
+    model,
+    toolMode: "javascript",
+    browser: site.capability,
+    start: { url: "https://shop.test/" },
+  }).run().result;
+  assert.equal(result.failure, undefined, result.error);
+});

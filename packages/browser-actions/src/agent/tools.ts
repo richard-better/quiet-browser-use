@@ -16,6 +16,7 @@ import { browserAction, type ActResult, type BatchStep, type BrowserAction } fro
 import { snapshotRef } from "../page";
 import type { PageSession, Report } from "./page-session";
 import { program, queries, runPage } from "./page-run";
+import { executeProgram, jsProgram, jsonProgram, type ToolMode } from "./program";
 import { REPORT_TOOL } from "./prompt";
 
 /**
@@ -136,7 +137,7 @@ const reportInput = z.object({
 });
 
 /** What a page tool's step or the report hands back: the model's text and whether it worked. */
-type Outcome = {
+export type Outcome = {
   text: string;
   ok: boolean;
   url?: string;
@@ -173,6 +174,7 @@ function laterBrowser(earlier: BrowserDetails | undefined, later: BrowserDetails
 
 export function agentTools(options: {
   page: PageSession;
+  toolMode?: ToolMode;
   guard: TurnGuard;
   /** Whether the run has used its turns, so a report now is its last and is never sent back. */
   finalTurn(): boolean;
@@ -189,46 +191,51 @@ export function agentTools(options: {
    * A tool whose input `schema` validates, run in turn order and refused after a change; what the
    * model got is recorded.
    */
+  const handlers = new Map<
+    string,
+    (input: unknown, id: string, signal: AbortSignal) => Promise<Outcome>
+  >();
   const tool = <Input extends z.ZodType>(
     name: string,
     description: string,
     schema: Input,
     work: (input: z.infer<Input>, toolCallId: string, signal: AbortSignal) => Promise<Outcome>,
-  ): AgentTool<object, PageToolDetails> => ({
-    name,
-    label: name.replaceAll("_", " "),
-    description,
-    parameters: parameters(schema),
-    executionMode: "sequential",
-    async execute(toolCallId, raw, signal) {
-      const started = performance.now();
-      let outcome: Outcome;
-      if (guard.stopped) outcome = { text: REFUSED_AFTER_CHANGE, ok: false };
-      else
-        try {
-          outcome = await work(
-            schema.parse(raw),
-            toolCallId,
-            signal ?? new AbortController().signal,
-          );
-        } catch (error) {
-          if (signal?.aborted) throw error;
-          outcome = { text: `Failed: ${message(error)}`, ok: false };
-        }
-      const notice = options.turnNotice?.();
-      if (notice) outcome = { ...outcome, text: `${outcome.text}\n\n${notice}` };
-      options.onEvent?.({
-        type: "tool",
-        tool: name,
-        input: raw,
-        output: outcome.text,
-        ok: outcome.ok,
-        ...(outcome.url ? { url: outcome.url } : {}),
-        ms: Math.round(performance.now() - started),
-      });
-      return toolResult(outcome);
-    },
-  });
+  ): AgentTool<object, PageToolDetails> => {
+    const handle = (input: unknown, id: string, signal: AbortSignal) =>
+      work(schema.parse(input), id, signal);
+    handlers.set(name, handle);
+    return {
+      name,
+      label: name.replaceAll("_", " "),
+      description,
+      parameters: parameters(schema),
+      executionMode: "sequential",
+      async execute(toolCallId, raw, signal) {
+        const started = performance.now();
+        let outcome: Outcome;
+        if (guard.stopped) outcome = { text: REFUSED_AFTER_CHANGE, ok: false };
+        else
+          try {
+            outcome = await handle(raw, toolCallId, signal ?? new AbortController().signal);
+          } catch (error) {
+            if (signal?.aborted) throw error;
+            outcome = { text: `Failed: ${message(error)}`, ok: false };
+          }
+        const notice = options.turnNotice?.();
+        if (notice) outcome = { ...outcome, text: `${outcome.text}\n\n${notice}` };
+        options.onEvent?.({
+          type: "tool",
+          tool: name,
+          input: raw,
+          output: outcome.text,
+          ok: outcome.ok,
+          ...(outcome.url ? { url: outcome.url } : {}),
+          ms: Math.round(performance.now() - started),
+        });
+        return toolResult(outcome);
+      },
+    };
+  };
 
   /** The outcome of an action, and the guard stopped when it left the page it was chosen on. */
   const acted = (result: ActResult, before: string | undefined, switched = false): Outcome => {
@@ -302,7 +309,7 @@ export function agentTools(options: {
     return { text: "Delivered.", ok: true };
   }
 
-  return [
+  const tools = [
     tool(
       "page_read",
       "Read the current page again, such as after waiting or when you lost track. A long page comes in parts, counted from 0; part reads that one. full:true reads it with every link's address, which the page leaves out where a link has a name, such as to learn the query parameters the site's links use.",
@@ -571,4 +578,30 @@ export function agentTools(options: {
       (input, _id, signal) => submit(input, signal),
     ),
   ];
+
+  if (!options.toolMode || options.toolMode === "mixed") return tools;
+  const js = options.toolMode === "javascript";
+  const run = tool(
+    "page_run",
+    js
+      ? "Execute an async JavaScript body using page. Await operations sequentially. Return selected text or omit return for the last result."
+      : "Run browser steps in order. Only the last result comes back. An ifShown condition skips a step when the current snapshot lacks that text.",
+    js ? jsProgram : jsonProgram,
+    async (input, id, signal) => {
+      guard.stop();
+      return executeProgram(
+        page,
+        id,
+        signal,
+        (name, args, stepId) => {
+          const handle = handlers.get(name);
+          if (!handle || name === "page_run" || name === REPORT_TOOL)
+            throw new Error("Unknown page operation.");
+          return handle(args, stepId, signal);
+        },
+        input,
+      );
+    },
+  );
+  return [run, tools.find((t) => t.name === REPORT_TOOL)!];
 }
