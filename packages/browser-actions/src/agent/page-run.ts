@@ -1,3 +1,4 @@
+import { parseAriaLine } from "@quietlabs/browser-contract";
 import { z } from "zod";
 import type { BrowserAction } from "../actions";
 import type { PageSession } from "./page-session";
@@ -26,6 +27,50 @@ export const program = z.object({
     .max(12),
   extract: queries.optional(),
 });
+
+/** Group the observed lines by field without asking the model to parse every surrounding card.
+ * Keep context when a label alone would lose the value, as in a row of adjacent cells. */
+export function extractFields(terms: string[], text: string) {
+  const blocks = text.split("\n---\n").filter((block) => /^\s*- /u.test(block));
+  if (!blocks.length) return text;
+  const rows = blocks.map((block) =>
+    block.split("\n").flatMap((raw) => {
+      const line = parseAriaLine(raw);
+      if (!line) return [];
+      const shown = [line.name, line.value].filter(Boolean).join(" ");
+      const ref = line.attrs.find((attr) => attr.startsWith("ref="))?.slice(4);
+      return shown ? [{ shown, ref }] : [];
+    }),
+  );
+  const fields = terms.map((term) => {
+    const key = term.toLowerCase();
+    const matches = rows.flatMap((block, index) =>
+      block.flatMap(({ shown, ref }) => {
+        if (!shown.toLowerCase().includes(key)) return [];
+        return [{ text: shown, ref, block: index }];
+      }),
+    );
+    return { term, matches };
+  });
+  const context = new Set<number>();
+  for (const { term, matches } of fields) {
+    for (const match of matches) {
+      if (
+        matches.length > 1 ||
+        !match.ref ||
+        match.text.toLowerCase().replace(/:$/u, "") === term.toLowerCase()
+      )
+        context.add(match.block);
+    }
+  }
+  const compact = JSON.stringify({
+    fields,
+    context: Object.fromEntries([...context].map((index) => [index, blocks[index]])),
+  });
+  return fields.some((field) => field.matches.length) && compact.length <= text.length + 500
+    ? compact
+    : text;
+}
 
 export async function runPage(
   page: PageSession,
@@ -94,7 +139,9 @@ export async function runPage(
         );
       }
     }
-    const extracted = input.extract ? await page.find(input.extract, signal) : undefined;
+    const extracted = input.extract
+      ? extractFields(input.extract, await page.find(input.extract, signal))
+      : undefined;
     const snapshot = page.latestSnapshot()!;
     return {
       ok: true,
