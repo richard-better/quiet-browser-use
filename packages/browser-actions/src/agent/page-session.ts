@@ -727,7 +727,23 @@ export class PageSession {
           this.read.push({ url: found.url, text: squeeze(block), raw: block });
           this.remember(block);
         }
-    const ref = ariaElements(found.text)[0]?.ref;
+    // A hit starts with its ancestors. Revealing the first ref often scrolls to the top of
+    // the entire main landmark instead of the field the agent searched for.
+    const terms = (Array.isArray(query) ? query : [query]).map((term) => term.toLowerCase());
+    let first: string | undefined;
+    let match: string | undefined;
+    for (const raw of found.text.split("\n")) {
+      const line = parseAriaLine(raw);
+      const ref = line?.attrs.find((attr) => attr.startsWith("ref="))?.slice(4);
+      if (!line || !ref) continue;
+      first ??= ref;
+      const label = [line.name, line.value].filter(Boolean).join(" ").toLowerCase();
+      if (terms.some((term) => label.includes(term))) {
+        match = ref;
+        break;
+      }
+    }
+    const ref = match ?? first;
     if (ref) await session.reveal(ref).catch(() => {});
     this.steps.push(`find ${JSON.stringify(text)}`.slice(0, 160));
     return found.text;
