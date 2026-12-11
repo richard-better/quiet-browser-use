@@ -279,6 +279,28 @@ export function agentTools(options: {
         : outcome;
     });
 
+  async function submit(input: z.infer<typeof reportInput>, signal: AbortSignal): Promise<Outcome> {
+    const report: Report = {
+      status: input.status,
+      answer: input.answer,
+      evidence: [...input.evidenceRefs.map((ref) => `[ref=${ref}]`), ...(input.evidence ?? [])],
+    };
+    options.attempted(report);
+    const checked = await page.checkReport(report, signal, options.finalTurn());
+    if ("retry" in checked) {
+      options.onEvent?.({
+        type: "report",
+        input: report,
+        outcome: "sent-back",
+        message: checked.retry,
+      });
+      return { text: checked.retry, ok: false };
+    }
+    options.deliver(checked.report);
+    options.onEvent?.({ type: "report", input: report, outcome: "delivered" });
+    return { text: "Delivered.", ok: true };
+  }
+
   return [
     tool(
       "page_read",
@@ -372,15 +394,51 @@ export function agentTools(options: {
     ),
     tool(
       "page_find",
-      "Search the whole current page for text, or /regex/i, including parts not shown; each match comes with the element around it, such as a listing's card, under its ancestors and a table row's header row.",
-      z.object({ text: z.string().min(1) }),
+      "Search the whole current page for text, an array of literal alternatives in one pass, or /regex/i, including parts not shown; each match comes with the element around it, such as a listing's card, under its ancestors and a table row's header row.",
+      z.object({
+        text: z.union([z.string().min(1), z.array(z.string().trim().min(1)).min(1).max(12)]),
+      }),
       async (input, _id, signal) => ({ text: await page.find(input.text, signal), ok: true }),
     ),
     tool(
       "page_act",
-      'Act on the current page: the actions run in order and one snapshot comes back at the end. Each action is one of {type:"click", ref}, {type:"type", ref, text, submit?} (replaces the field\'s text; submit presses Enter, which in a field that suggests as you type takes the first suggestion), {type:"select", ref, values} for a native select, {type:"check", ref, checked}, {type:"hover", ref} for a menu that opens on hover, {type:"press", key} (Enter, Escape, ArrowDown) on the focused element. In place of ref, an action can name its element as {name, role?}, such as {type:"click", role:"option", name:"One way"} or {type:"type", name:"Where to?", text:"London", submit:true}: it is found when the action runs, so it can be an option, suggestion or day an earlier action of the call opens. A name must match one element, exactly or as the start of its name; optional:true skips a named action whose element is not there. A search form is one call, such as [{type:"type", name:"Departure", text:"January 20, 2027", submit:true}, {type:"click", role:"button", name:"Done", optional:true}, {type:"click", role:"button", name:"Search"}]: a date picker may need its Done button, and may not have one. Each call costs seconds: put every action you can foresee into one call, such as opening a menu and choosing from it, or a whole form\'s fields and its submit button. Stops at the first failure or when the page navigates.',
-      z.object({ actions: z.array(batchAction).min(1).max(12) }),
+      'Act on the current page: the actions run in order and one snapshot comes back at the end. Each action is one of {type:"click", ref}, {type:"type", ref, text, submit?} (replaces the field\'s text; submit presses Enter, which in a field that suggests as you type takes the first suggestion), {type:"select", ref, values} for a native select, {type:"check", ref, checked}, {type:"hover", ref} for a menu that opens on hover, {type:"press", key} (Enter, Escape, ArrowDown) on the focused element. In place of ref, an action can name its element as {name, role?}, such as {type:"click", role:"option", name:"One way"} or {type:"type", name:"Where to?", text:"London", submit:true}: it is found when the action runs, so it can be an option, suggestion or day an earlier action of the call opens. A name must match one element, exactly or as the start of its name; optional:true skips a named action whose element is not there. A search form is one call, such as [{type:"type", name:"Departure", text:"January 20, 2027", submit:true}, {type:"click", role:"button", name:"Done", optional:true}, {type:"click", role:"button", name:"Search"}]: a date picker may need its Done button, and may not have one. Each call costs seconds: put every action you can foresee into one call, such as opening a menu and choosing from it, or a whole form\'s fields and its submit button. Stops at the first failure or when the page navigates. If only a final action remains, include finish to report after success when the resulting page shows the given literal text. Use only a known answer and observed refs.',
+      z.object({
+        actions: z.array(batchAction).min(1).max(12),
+        finish: z
+          .object({
+            whenShown: z.string().trim().min(1).max(300),
+            answer: reportInput.shape.answer,
+            evidenceRefs: z.array(snapshotRef).max(19).optional(),
+          })
+          .optional(),
+      }),
       async (input, toolCallId, signal) => {
+        const complete = async (result: ActResult): Promise<Outcome> => {
+          const outcome = acted(result, before);
+          const finish = input.finish;
+          if (
+            !finish ||
+            !result.ok ||
+            result.ended ||
+            result.snapshot.dialog ||
+            !page.shows(finish.whenShown)
+          )
+            return outcome;
+          guard.stop();
+          const checked = await submit(
+            {
+              status: "done",
+              answer: finish.answer,
+              evidenceRefs: finish.evidenceRefs ?? [],
+              evidence: [finish.whenShown],
+            },
+            signal,
+          );
+          return checked.ok
+            ? checked
+            : { ...outcome, ok: false, text: outcome.text + "\n" + checked.text };
+        };
         /** The action to run, with a named element found in the page as it is now. */
         const actionOf = async (entry: BatchAction) => {
           const { name, role, optional, ...rest } = entry as BatchAction & {
@@ -423,7 +481,7 @@ export function agentTools(options: {
               url: snapshot.url,
             };
           }
-          return acted(await page.perform(toolCallId, action, signal), before);
+          return complete(await page.perform(toolCallId, action, signal));
         }
         // A list a public agent may take without checks goes to the browser as one batch, which
         // finds named elements and waits for the page once, at the end: each step's own wait and
@@ -435,8 +493,7 @@ export function agentTools(options: {
             return undefined;
           }
         })();
-        if (steps && page.batchable(steps))
-          return acted(await page.performBatch(steps, signal), before);
+        if (steps && page.batchable(steps)) return complete(await page.performBatch(steps, signal));
         function batchStep(entry: BatchAction): BatchStep {
           const { name, role, optional, ...rest } = entry as BatchAction & {
             name?: string;
@@ -493,34 +550,14 @@ export function agentTools(options: {
             url: snapshot.url,
           };
         }
-        return acted({ ...result, browser }, before);
+        return complete({ ...result, browser });
       },
     ),
     tool(
       REPORT_TOOL,
       "Report your work; this is the only way it reaches whoever started you, and a plain final answer is never seen. Status: `done` with the answer, `blocked` when you cannot go on (say why), `needs_decision` when the task does not settle something (ask the question), or `needs_owner` for a step only the owner can take (sign-in, payment, or a captcha you could not solve after a few attempts). Cite observed element refs in evidenceRefs; their source text is copied for you.",
       reportInput,
-      async (input, _id, signal) => {
-        const report: Report = {
-          status: input.status,
-          answer: input.answer,
-          evidence: [...input.evidenceRefs.map((ref) => `[ref=${ref}]`), ...(input.evidence ?? [])],
-        };
-        options.attempted(report);
-        const checked = await page.checkReport(report, signal, options.finalTurn());
-        if ("retry" in checked) {
-          options.onEvent?.({
-            type: "report",
-            input: report,
-            outcome: "sent-back",
-            message: checked.retry,
-          });
-          return { text: checked.retry, ok: false };
-        }
-        options.deliver(checked.report);
-        options.onEvent?.({ type: "report", input: report, outcome: "delivered" });
-        return { text: "Delivered.", ok: true };
-      },
+      (input, _id, signal) => submit(input, signal),
     ),
   ];
 }

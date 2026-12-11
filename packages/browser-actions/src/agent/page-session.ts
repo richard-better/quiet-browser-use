@@ -705,7 +705,14 @@ export class PageSession {
     }
   }
 
-  async find(text: string, signal: AbortSignal) {
+  /** Match only displayed names and values, never ref IDs or link metadata. */
+  shows(text: string) {
+    return !!this.latest && shownText(this.latest.full).toLowerCase().includes(text.toLowerCase());
+  }
+
+  async find(query: string | string[], signal: AbortSignal) {
+    const text = typeof query === "string" ? query : anyOf(query);
+    if (text.length > SEARCH_CHARACTERS) throw new Error("Search exceeds 1000 characters.");
     const session = await this.open(signal);
     const found = await session.find(text);
     // Search adds no-match messages and separators; only actual page blocks count as evidence.
