@@ -1,4 +1,4 @@
-import { parseAriaLine } from "@quietlabs/browser-contract";
+import { parseAriaLine, SNAPSHOT_REF } from "@quietlabs/browser-contract";
 import { z } from "zod";
 import type { BrowserAction } from "../actions";
 import type { PageSession } from "./page-session";
@@ -126,11 +126,17 @@ export async function runPage(
           await perform({ type: "wait", text: step.waitFor, timeoutMs: 5000 });
       } else {
         const typing = "fill" in step;
-        const found = await page.named(
-          typing ? { name: step.fill } : { name: step.click, role: step.role },
-          typing,
-          signal,
-        );
+        const target = typing ? step.fill : step.click;
+        const byRef = SNAPSHOT_REF.test(target);
+        if (byRef && i !== 0)
+          throw new Error("After the first step, use a live name instead of a ref.");
+        const found = byRef
+          ? { ref: target }
+          : await page.named(
+              typing ? { name: step.fill } : { name: step.click, role: step.role },
+              typing,
+              signal,
+            );
         if ("error" in found) throw new Error(found.error);
         await perform(
           typing

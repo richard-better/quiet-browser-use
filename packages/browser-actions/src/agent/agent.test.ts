@@ -1839,3 +1839,25 @@ test("nearby clicks on unchanged pixels prompt recovery without confusing altere
     assert.equal(site.acts().length, 2);
   }
 });
+
+test("page_run starts by ref and resolves later steps on the resulting page", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({
+      calls: [
+        call("page_run", {
+          steps: [{ fill: "k1:e2", text: "tea" }, { click: "Blue kettle" }, { waitFor: "24 EUR" }],
+        }),
+      ],
+    }),
+    ({ results }) => {
+      assert.match(results.at(-1)!, /24 EUR/u);
+      return { calls: [report("24 EUR", ["k1:e2"])] };
+    },
+  ]);
+  const result = await agent({ model, browser: site.capability }).run().result;
+  assert.equal(result.status, "done", result.error);
+  assert.equal(result.url, "https://shop.test/detail");
+  assert.equal(site.acts().length, 2);
+});
