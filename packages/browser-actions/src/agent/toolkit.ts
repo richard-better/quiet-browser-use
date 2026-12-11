@@ -32,6 +32,7 @@ import {
   type PageOpen,
   type Report,
 } from "./page-session";
+import { PageProgress } from "./progress";
 import { REPORT_TOOL, systemPrompt } from "./prompt";
 import { agentTools, TurnGuard, type BrowserAgentEvent, type PageToolDetails } from "./tools";
 
@@ -141,8 +142,7 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
   let refused: { key: string; tool: string; count: number } | undefined;
   /** A tool refused twice for the same input: not run in the next turn. */
   let coolingNext: string | undefined;
-  const recentReads: string[] = [];
-  let repeatedRead = false;
+  let progress = new PageProgress();
   let cooling: string | undefined;
   const finalTurn = () => steps >= maxSteps - 1;
 
@@ -181,8 +181,7 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
       attempted = undefined;
       lastText = "";
       reminded = false;
-      recentReads.length = 0;
-      repeatedRead = false;
+      progress = new PageProgress();
       refused = undefined;
       coolingNext = undefined;
     },
@@ -196,9 +195,7 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
         ? FINAL_TURN
         : cooling
           ? `${cooling} is not available this turn: it was refused twice in a row for the same input. Try another way.`
-          : repeatedRead
-            ? "Repeated reads returned the same evidence. Use the results already shown, change your approach, or report what is missing."
-            : undefined;
+          : progress.notice;
       const history = requestHistory(messages);
       return notice
         ? [...history, { role: "user", content: notice, timestamp: Date.now() }]
@@ -222,15 +219,9 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
           part.type === "toolCall" ? [[part.id, part.arguments] as const] : [],
         ),
       );
-      repeatedRead = false;
       for (const result of turn.toolResults) {
         const details = result.details as Partial<PageToolDetails> | undefined;
-        if (details?.ok && ["page_read", "page_find"].includes(result.toolName)) {
-          const read = JSON.stringify(result.content);
-          recentReads.push(read);
-          if (recentReads.length > 6) recentReads.shift();
-          repeatedRead ||= recentReads.filter((entry) => entry === read).length >= 3;
-        } else recentReads.length = 0;
+        progress.observe(result, calls.get(result.toolCallId));
         if (details?.ok === false) {
           const key = JSON.stringify([result.toolName, calls.get(result.toolCallId)]);
           refused = {

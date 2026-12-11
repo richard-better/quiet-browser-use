@@ -1806,3 +1806,36 @@ test("multi-term extraction reveals the matching field, not its surrounding land
     target: "k1:e2",
   });
 });
+
+test("nearby clicks on unchanged pixels prompt recovery without confusing altered images", async () => {
+  for (const changes of [false, true]) {
+    const site = shop();
+    let shots = 0;
+    const browser: BrowserCapability = {
+      async execute(name, input, signal) {
+        const result = await site.capability.execute(name, input, signal);
+        if (changes && result.observation?.screenshot)
+          result.observation.screenshot.data = Buffer.from(String(++shots)).toString("base64");
+        return result;
+      },
+    };
+    const { model } = scripted([
+      () => ({ calls: [open] }),
+      () => ({ calls: [call("page_screenshot")] }),
+      () => ({ calls: [call("page_click_at", { x: 785, y: 390 })] }),
+      () => ({ calls: [call("page_click_at", { x: 786, y: 389 })] }),
+      ({ prompt }) => {
+        assert.equal(prompt.includes("Nearby clicks"), !changes);
+        return { calls: [report("Stopped", [], "blocked")] };
+      },
+    ]);
+    const result = await agent({
+      model,
+      browser,
+      access: "owner",
+      approveStep: async () => {},
+    }).run().result;
+    assert.equal(result.failure, undefined, result.error);
+    assert.equal(site.acts().length, 2);
+  }
+});
