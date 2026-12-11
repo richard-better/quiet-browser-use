@@ -38,7 +38,7 @@ import { browserUseArm, browserUsePiArm, browserUseUltrafastArm } from "./arms/c
 import { browseArm } from "./arms/browse";
 import { quietArm } from "./arms/quiet";
 import { baseAgentArm, commitOf } from "./arms/base";
-import { quietAgentArm } from "./arms/quiet-agent";
+import { quietAgentArm, agentArm } from "./arms/quiet-agent";
 import { CODEX_BASE_URL, type CodexCredential } from "./codex/protocol";
 import { CHAT_EFFORTS, dialectOf, OPENCODE_GO_BASE_URL, RESPONSES_EFFORTS } from "./chat/protocol";
 import { readOpenCodeKey } from "./opencode-key";
@@ -95,6 +95,8 @@ const CHAT_ARMS: readonly ArmName[] = ["quiet-agent", "quiet"];
 /** The arms a Chat Completions model can run: the default ones and the base of a comparison. */
 const CHAT_CAPABLE: readonly ArmName[] = [
   ...CHAT_ARMS,
+  "quiet-agent-json",
+  "quiet-agent-js",
   "quiet-agent-base",
   "browse-execute",
   "browse-plain",
@@ -257,6 +259,8 @@ const arms: Record<ArmName, Arm> = {
   "browser-use-ultrafast": browserUseUltrafastArm,
   "browser-use-pi": browserUsePiArm,
   "quiet-agent": quietAgentArm,
+  "quiet-agent-json": agentArm("json"),
+  "quiet-agent-js": agentArm("javascript"),
   "quiet-agent-base": baseAgentArm(ROOT, options.base),
 };
 

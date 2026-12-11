@@ -707,6 +707,28 @@ function online(request: RequestView, url: string): FakeTurn {
 }
 
 export const scriptedBrowserAgent: Policy = (request) => {
+  const turn = scriptedTurn(request);
+  if (
+    !request.tools.includes("report") ||
+    request.tools.includes("page_act") ||
+    !turn.call?.name.startsWith("page_")
+  )
+    return turn;
+  const { name, arguments: args } = turn.call;
+  const steps = Array.isArray(args.actions)
+    ? args.actions.map(({ type, ref, ...rest }) => ({
+        op: type === "type" ? "fill" : type,
+        target: ref,
+        ...rest,
+      }))
+    : [{ op: name.slice(5), ...args }];
+  const program = request.instructions.includes("async JavaScript body")
+    ? { code: `await page.batch(${JSON.stringify(steps)})` }
+    : { steps, batch: true };
+  return { call: { name: "page_run", arguments: program } };
+};
+
+const scriptedTurn: Policy = (request) => {
   const judging = [PROMPTS.keyPointsSystem, PROMPTS.imageSystem, PROMPTS.outcomeSystem].some(
     (prompt) => request.instructions.includes(prompt),
   );

@@ -69,7 +69,7 @@ export function schedule(options: {
  */
 export function callsPerRun(arm: ArmName, maxSteps: number) {
   if (arm === "quiet" || arm === "browse-execute" || arm === "browse-plain") return maxSteps;
-  if (arm === "quiet-agent" || arm === "quiet-agent-base") return 2 * maxSteps + 2;
+  if (arm.startsWith("quiet-agent")) return 2 * maxSteps + 2;
   return maxSteps + 1;
 }
 

@@ -68,122 +68,133 @@ export function approveOn(origin: string) {
   };
 }
 
-export const quietAgentArm: Arm = {
-  name: "quiet-agent",
-  async version() {
-    return `@quietlabs/browser-actions ${actionsPackage.version} agent at this checkout's revision, patchright ${patchrightPackage.version}`;
-  },
-  async check() {},
-  async run(run) {
-    const tracePath = join(run.traceDirectory, "quiet-trace.jsonl");
-    await writeFile(tracePath, "", { mode: 0o600 });
-    // Appended in order, so the trace reads as the run went.
-    let writes = Promise.resolve();
-    const record = (entry: unknown) => {
-      writes = writes.then(() => appendFile(tracePath, JSON.stringify(entry) + "\n"));
-    };
-    // The agent's spans and the browser's own (each tool and its stages: settle, observation,
-    // action) go to the trace alike, so a run shows where a step's time went.
-    const tracer: Tracer = {
-      start(name, attributes) {
-        const started = Date.now();
-        let values = attributes;
-        return {
-          with: (operation) => operation(),
-          attributes(more) {
-            values = { ...values, ...more };
-          },
-          end(status) {
-            record({ type: "span", name, status, ms: Date.now() - started, ...values });
-          },
-        };
-      },
-      withRemoteParent: (_traceparent, operation) => operation(),
-    };
-    const service = await startTestBrowserService({
-      tracer,
-      stateDirectory: run.directory,
-      identities: ["temporary"],
-      headless: run.chromium.headless,
-      executablePath: run.chromium.executablePath,
-    });
-    try {
-      const browser = service.capability("benchmark");
-      // One key for every run of the agent on a model, as the backend serves a cached prefix only
-      // to requests with its key: each run's first call and first check then read the system
-      // prompt and tools from the cache instead of paying for them anew.
-      const promptCacheKey = `quiet-agent:${run.model}`;
-      const endpoint = {
-        apiUrl: run.endpoint.apiUrl,
-        token: run.endpoint.token,
-        model: run.model,
-        ...(run.serviceTier ? { serviceTier: run.serviceTier } : {}),
+export const quietAgentArm = agentArm("mixed");
+
+export function agentArm(toolMode: "mixed" | "json" | "javascript"): Arm {
+  const name =
+    toolMode === "mixed"
+      ? "quiet-agent"
+      : toolMode === "json"
+        ? "quiet-agent-json"
+        : "quiet-agent-js";
+  return {
+    name,
+    async version() {
+      return `@quietlabs/browser-actions ${actionsPackage.version} agent at this checkout's revision, patchright ${patchrightPackage.version}`;
+    },
+    async check() {},
+    async run(run) {
+      const tracePath = join(run.traceDirectory, "quiet-trace.jsonl");
+      await writeFile(tracePath, "", { mode: 0o600 });
+      // Appended in order, so the trace reads as the run went.
+      let writes = Promise.resolve();
+      const record = (entry: unknown) => {
+        writes = writes.then(() => appendFile(tracePath, JSON.stringify(entry) + "\n"));
       };
-      const origin = authorizedOrigin(run.task);
-      const start = startPage(run.task);
-      const checkModel = (reasoningEffort: string) =>
-        quietAgentModel({
-          ...endpoint,
-          reasoningEffort,
-          promptCacheKey: `${promptCacheKey}:checks:${reasoningEffort}`,
-          purpose: "check",
-        });
-      const agent = createBrowserAgent({
-        model: quietAgentModel({
-          ...endpoint,
-          reasoningEffort: run.reasoningEffort,
-          promptCacheKey,
-        }),
-        checks: {
-          ...modelChecks(checkModel(STEP_CHECK_EFFORT)),
-          finish: modelChecks(checkModel(FINISH_CHECK_EFFORT)).finish,
+      // The agent's spans and the browser's own (each tool and its stages: settle, observation,
+      // action) go to the trace alike, so a run shows where a step's time went.
+      const tracer: Tracer = {
+        start(name, attributes) {
+          const started = Date.now();
+          let values = attributes;
+          return {
+            with: (operation) => operation(),
+            attributes(more) {
+              values = { ...values, ...more };
+            },
+            end(status) {
+              record({ type: "span", name, status, ms: Date.now() - started, ...values });
+            },
+          };
         },
-        browser,
-        task: run.task,
-        ...(start ? { start } : {}),
-        maxSteps: run.maxSteps,
-        ...(origin
-          ? { access: "owner" as const, approveStep: approveOn(origin) }
-          : { access: "public" as const }),
-        onEvent: record,
-        tracer,
-      });
-      const result = await agent.run({
-        signal: AbortSignal.any([AbortSignal.timeout(run.timeoutMs), run.signal]),
-      }).result;
-      record({ type: "result", ...result });
-      // The run's result is in; a browser that cannot finish, such as one a dialog still holds,
-      // is a warning, not a lost run.
-      const warnings: string[] = [];
-      await browser.finish().catch((error: unknown) => {
-        warnings.push(
-          `The browser did not finish: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      });
-      // The answer the model reported, without the label a failed check adds for a parent thread:
-      // the grade reads the answer itself, and the record keeps the status.
-      const outcome: ArmResult = {
-        final: result.findings,
-        steps: result.steps,
-        status: result.status,
+        withRemoteParent: (_traceparent, operation) => operation(),
       };
-      if (result.failure === "stopped") {
-        outcome.failure = "timeout";
-        outcome.status = "interrupted";
-      } else if (result.failure === "step-limit") {
-        outcome.failure = "step-limit";
-        outcome.status = "max_steps";
-      } else if (result.failure) {
-        // A run that ends without a report delivers nothing in Quiet: its text is never seen.
-        outcome.failure = "agent-error";
-        outcome.status = result.failure;
+      const service = await startTestBrowserService({
+        tracer,
+        stateDirectory: run.directory,
+        identities: ["temporary"],
+        headless: run.chromium.headless,
+        executablePath: run.chromium.executablePath,
+      });
+      try {
+        const browser = service.capability("benchmark");
+        // One key for every run of the agent on a model, as the backend serves a cached prefix only
+        // to requests with its key: each run's first call and first check then read the system
+        // prompt and tools from the cache instead of paying for them anew.
+        const promptCacheKey = `${name}:${run.model}`;
+        const endpoint = {
+          apiUrl: run.endpoint.apiUrl,
+          token: run.endpoint.token,
+          model: run.model,
+          ...(run.serviceTier ? { serviceTier: run.serviceTier } : {}),
+        };
+        const origin = authorizedOrigin(run.task);
+        const start = startPage(run.task);
+        const checkModel = (reasoningEffort: string) =>
+          quietAgentModel({
+            ...endpoint,
+            reasoningEffort,
+            promptCacheKey: `${promptCacheKey}:checks:${reasoningEffort}`,
+            purpose: "check",
+          });
+        const agent = createBrowserAgent({
+          toolMode,
+          model: quietAgentModel({
+            ...endpoint,
+            reasoningEffort: run.reasoningEffort,
+            promptCacheKey,
+          }),
+          checks: {
+            ...modelChecks(checkModel(STEP_CHECK_EFFORT)),
+            finish: modelChecks(checkModel(FINISH_CHECK_EFFORT)).finish,
+          },
+          browser,
+          task: run.task,
+          ...(start ? { start } : {}),
+          maxSteps: run.maxSteps,
+          ...(origin
+            ? { access: "owner" as const, approveStep: approveOn(origin) }
+            : { access: "public" as const }),
+          onEvent: record,
+          tracer,
+        });
+        const result = await agent.run({
+          signal: AbortSignal.any([AbortSignal.timeout(run.timeoutMs), run.signal]),
+        }).result;
+        record({ type: "result", ...result });
+        // The run's result is in; a browser that cannot finish, such as one a dialog still holds,
+        // is a warning, not a lost run.
+        const warnings: string[] = [];
+        await browser.finish().catch((error: unknown) => {
+          warnings.push(
+            `The browser did not finish: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        });
+        // The answer the model reported, without the label a failed check adds for a parent thread:
+        // the grade reads the answer itself, and the record keeps the status.
+        const outcome: ArmResult = {
+          final: result.findings,
+          steps: result.steps,
+          status: result.status,
+        };
+        if (result.failure === "stopped") {
+          outcome.failure = "timeout";
+          outcome.status = "interrupted";
+        } else if (result.failure === "step-limit") {
+          outcome.failure = "step-limit";
+          outcome.status = "max_steps";
+        } else if (result.failure) {
+          // A run that ends without a report delivers nothing in Quiet: its text is never seen.
+          outcome.failure = "agent-error";
+          outcome.status = result.failure;
+        }
+        if (result.error) outcome.error = result.error;
+        if (warnings.length) outcome.warnings = warnings;
+        return outcome;
+      } finally {
+        await writes;
+        await service.close();
       }
-      if (result.error) outcome.error = result.error;
-      if (warnings.length) outcome.warnings = warnings;
-      return outcome;
-    } finally {
-      await writes;
-      await service.close();
-    }
-  },
-};
+    },
+  };
+}
