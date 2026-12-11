@@ -1630,3 +1630,48 @@ test("the evidence scrolls into view while the finish check runs, not before it"
   );
   assert.ok(elapsed < 1_600, `the report took ${Math.round(elapsed)} ms`);
 });
+
+test("a fresh screenshot lets the same point retry a stale click", async () => {
+  const site = shop();
+  let clicks = 0;
+  const browser: BrowserCapability = {
+    execute: (name, input, signal) => {
+      if (
+        name === "browser_act" &&
+        (input as { action: { type: string } }).action.type === "visual_click" &&
+        ++clicks === 1
+      )
+        return Promise.resolve({
+          status: "failed",
+          message: "Screenshot is stale or belongs to another tab. Observe a new screenshot.",
+        });
+      return site.capability.execute(name, input, signal);
+    },
+  };
+  const point = () => ({ calls: [call("page_click_at", { x: 100, y: 300 })] });
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_screenshot")] }),
+    point,
+    point,
+    () => ({ calls: [report("Stopped", [], "blocked")] }),
+  ]);
+  const result = await agent({ model, browser, access: "owner", approveStep: async () => {} }).run()
+    .result;
+  assert.equal(result.failure, undefined, result.error);
+  assert.equal(clicks, 2);
+});
+
+test("cycling through the same search results prompts a change of strategy", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    ...["A", "B", "A", "B", "A"].map((text) => () => ({ calls: [call("page_find", { text })] })),
+    ({ prompt }) => {
+      assert.match(prompt, /Repeated reads returned the same evidence/u);
+      return { calls: [report("Stopped", [], "blocked")] };
+    },
+  ]);
+  const result = await agent({ model, browser: site.capability }).run().result;
+  assert.equal(result.failure, undefined, result.error);
+});

@@ -209,6 +209,7 @@ export class PageSession {
   private latest?: Snapshot;
   /** The address of the page the newest screenshot showed. */
   private screenshotted?: string;
+  private screenshotGeneration = 0;
   /** The page it read last, in the browser or extracted, which the finish check reads. */
   private current?: Snapshot;
   private selections?: string;
@@ -583,7 +584,10 @@ export class PageSession {
 
   /** Runs one action, checking first whether the site keeps it and stopping it if so. */
   async perform(stepId: string, action: BrowserAction, signal: AbortSignal): Promise<ActResult> {
-    const key = JSON.stringify(action);
+    // Coordinates belong to an image. Refreshing a stale image can leave the text unchanged.
+    const key = JSON.stringify(
+      action.type === "click_at" ? [this.screenshotGeneration, action] : action,
+    );
     const before = this.state();
     this.calls.push({ key, state: before, type: action.type });
     if (this.calls.length > 4) this.calls.shift();
@@ -734,6 +738,7 @@ export class PageSession {
     const session = await this.open(signal);
     const image = await session.screenshot(options);
     const page = session.latest();
+    this.screenshotGeneration++;
     this.steps.push("screenshot");
     if (page) this.screenshotted = page.url;
     const described = page
