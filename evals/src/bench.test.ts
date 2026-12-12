@@ -1088,7 +1088,7 @@ test("program arms navigate, submit a form and report through the packaged agent
     "--arms=quiet-agent,quiet-agent-json,quiet-agent-js,quiet-agent-workflow",
     "--scenarios=invoice-table,shadow-form,portal-menu",
     "--max-spend-usd=5",
-    "--concurrency=3",
+    "--concurrency=1",
   );
   expect(run.code, run.stderr).toBe(0);
   const records = await runRecords(run.batch!);
