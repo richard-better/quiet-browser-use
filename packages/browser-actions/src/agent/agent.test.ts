@@ -1842,6 +1842,33 @@ test("multi-term extraction reveals the matching field, not its surrounding land
   });
 });
 
+test("visual recovery gives a public agent a chance to change strategy before requiring a report", async () => {
+  const site = shop();
+  const point = () => ({ calls: [call("page_run", { code: "await page.clickAt(120,120)" })] });
+  const { model } = scripted([
+    () => ({ calls: [call("page_run", { code: "await page.screenshot()" })] }),
+    point,
+    point,
+    ({ prompt }) => {
+      assert.match(prompt, /Repeated edits or clicks/);
+      return point();
+    },
+    ({ prompt }) => {
+      assert.match(prompt, /final turn/);
+      return { calls: [report("Stopped", [], "blocked")] };
+    },
+  ]);
+  const result = await agent({
+    model,
+    toolMode: "workflow",
+    visualRecovery: true,
+    browser: site.capability,
+    start: { url: "https://shop.test/" },
+  }).run().result;
+  assert.equal(result.status, "blocked", result.error);
+  assert.equal(result.steps, 5, result.error);
+});
+
 test("nearby clicks on unchanged pixels prompt recovery without confusing altered images", async () => {
   for (const changes of [false, true]) {
     const site = shop();

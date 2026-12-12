@@ -21,6 +21,7 @@ import type {
   Snapshot,
 } from "../actions";
 import { openCapabilitySession } from "../capability-session";
+import { VisualRecovery } from "./progress";
 import { compactObservation, leanObservation } from "./compact";
 import { resolveNamed, type NamedTarget } from "./named-target";
 import { describeBrowserAction, keepsNothing, mayCommit, renderActResult, squeeze } from "../page";
@@ -84,6 +85,7 @@ export type PageSessionHooks = {
 export type PageSessionTask = {
   workflow?: boolean;
   leanObservations?: boolean;
+  visualRecovery?: boolean;
   task: string;
   /** The task as it was delegated, when `task` narrows a request of the owner's. */
   assigned?: string;
@@ -251,6 +253,8 @@ export class PageSession {
   /** The address of the page the newest screenshot showed. */
   private screenshotted?: string;
   private screenshotGeneration = 0;
+  recovery?: VisualRecovery;
+  private pendingPoint?: Extract<BrowserAction, { type: "click_at" }>;
   /** The page it read last, in the browser or extracted, which the finish check reads. */
   private current?: Snapshot;
   private selections?: string;
@@ -272,6 +276,12 @@ export class PageSession {
     private readonly context: PageSessionTask,
     private readonly hooks: PageSessionHooks,
   ) {}
+
+  resetRecovery() {
+    this.pendingPoint = undefined;
+    this.recovery =
+      this.context.visualRecovery && this.ownSession ? new VisualRecovery() : undefined;
+  }
 
   private get public() {
     return this.context.access === "public";
@@ -404,6 +414,16 @@ export class PageSession {
     // An action's result can show a control only among what it changed.
     if (page.effect?.changed) this.remember(page.effect.changed);
     this.remember(page.text);
+    if (
+      this.context.visualRecovery &&
+      this.ownSession &&
+      (!this.latest ||
+        this.latest.url !== page.url ||
+        viewOf(this.latest).document !== viewOf(page).document ||
+        this.latest.tabs.find((t) => t.active)?.index !== page.tabs.find((t) => t.active)?.index)
+    ) {
+      this.resetRecovery();
+    }
     this.latest = page;
     this.current = page;
     this.read.push({ url: page.url, text: squeeze(page.full), raw: page.full });
@@ -628,6 +648,7 @@ export class PageSession {
     }
     if (!this.applied)
       this.applied = steps.some((step) => appliesState(step.action, this.stepElement(step)?.role));
+    this.recovery?.observe(undefined);
     const result = await session.batch(this.byName(steps));
     this.saw(result.snapshot);
     for (const { action, named } of steps)
@@ -677,6 +698,8 @@ export class PageSession {
       this.unchangedFailures.add(result);
       return result;
     }
+    this.pendingPoint = undefined;
+    const previousRecovery = this.recovery;
     const original = this.latest;
     let result = await this.performAction(stepId, action, signal);
     if (
@@ -698,6 +721,10 @@ export class PageSession {
       this.unchangedFailures.add(result);
       this.failedCall = { key, state: before, message: result.message ?? "Action failed." };
     } else this.failedCall = undefined;
+    if (this.recovery && this.recovery === previousRecovery) {
+      if (action.type === "click_at" && result.ok) this.pendingPoint = action;
+      else this.recovery.observe(action);
+    }
     return result;
   }
 
@@ -710,7 +737,10 @@ export class PageSession {
     // Navigating before any tab is open opens one at that page, which is the whole step.
     const opens = !this.session && action.type === "navigate" && !(start && "tab" in start);
     const session = await this.open(signal, action.type === "navigate" ? action.url : undefined);
-    if (action.type === "handoff") this.handedOff = true;
+    if (action.type === "handoff") {
+      this.handedOff = true;
+      this.recovery = undefined;
+    }
     if (action.type === "handoff" && !this.latest)
       throw new Error(
         "Read the page first with page_read: the owner is told what it shows, so you must have seen it.",
@@ -840,6 +870,9 @@ export class PageSession {
     const image = await session.screenshot(options);
     const page = session.latest();
     this.screenshotGeneration++;
+    if (page && page.url === this.latest?.url)
+      this.recovery?.observe(this.pendingPoint, image.data);
+    this.pendingPoint = undefined;
     this.steps.push("screenshot");
     if (page) this.screenshotted = page.url;
     const described = page

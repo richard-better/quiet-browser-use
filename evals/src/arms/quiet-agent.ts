@@ -76,6 +76,7 @@ const agentNames = {
   adaptive: "quiet-agent-adaptive",
   lean: "quiet-agent-lean",
   forms: "quiet-agent-forms",
+  recovery: "quiet-agent-recovery",
 } as const;
 export const quietAgentArm = agentArm("mixed");
 export function agentArm(variant: keyof typeof agentNames): Arm {
@@ -144,7 +145,8 @@ export function agentArm(variant: keyof typeof agentNames): Arm {
             purpose: "check",
           });
         const agent = createBrowserAgent({
-          toolMode,
+          toolMode: variant === "recovery" ? "workflow" : toolMode,
+          visualRecovery: variant === "recovery",
           batchForms: variant === "forms",
           leanObservations: variant === "lean",
           model: quietAgentModel({

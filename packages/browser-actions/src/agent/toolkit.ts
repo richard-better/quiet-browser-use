@@ -48,6 +48,8 @@ export type BrowserToolkitOptions = {
   leanObservations?: boolean;
   /** Coalesce standalone form edits whose intermediate results are unused. */
   batchForms?: boolean;
+  /** Bound retries of ineffective visual actions in a new public session. */
+  visualRecovery?: boolean;
   task: string;
   /**
    * `public` holds nothing of the owner's: a step the site would keep is refused. `owner` acts for
@@ -128,6 +130,7 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
     {
       task: options.task,
       leanObservations: options.leanObservations,
+      visualRecovery: options.visualRecovery,
       workflow: options.toolMode === "workflow",
       access: options.access,
       ...(options.assigned === undefined ? {} : { assigned: options.assigned }),
@@ -153,14 +156,14 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
   let coolingNext: { tool: string; key?: string } | undefined;
   let progress = new PageProgress();
   let cooling: typeof coolingNext;
-  const finalTurn = () => steps >= maxSteps - 1;
+  const finalTurn = () => steps >= maxSteps - 1 || page.recovery?.exhausted === true;
 
   const tools = agentTools({
     toolMode: options.toolMode,
     batchForms: options.batchForms,
     page,
     guard,
-    finalTurn: () => maxSteps - steps <= 3,
+    finalTurn: () => maxSteps - steps <= 3 || finalTurn(),
     turnNotice: () =>
       steps + 1 >= Math.ceil(maxSteps * 0.75) ? `Turn ${steps + 1} of ${maxSteps}` : undefined,
     deliver: (report) => {
@@ -189,6 +192,7 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
     binding: () => page.binding(),
     startRun() {
       steps = 0;
+      page.resetRecovery();
       delivered = undefined;
       attempted = undefined;
       lastText = "";
@@ -209,7 +213,7 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
           ? cooling.key
             ? "That page_run input was refused twice. Use a different program to inspect the page or try another approach."
             : `${cooling.tool} is not available this turn: it was refused twice in a row for the same input. Try another way.`
-          : progress.notice;
+          : (page.recovery?.notice ?? progress.notice);
       const history = requestHistory(messages);
       return notice
         ? [...history, { role: "user", content: notice, timestamp: Date.now() }]

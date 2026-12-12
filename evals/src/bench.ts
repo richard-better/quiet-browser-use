@@ -101,6 +101,7 @@ const CHAT_CAPABLE: readonly ArmName[] = [
   "quiet-agent-adaptive",
   "quiet-agent-lean",
   "quiet-agent-forms",
+  "quiet-agent-recovery",
   "quiet-agent-base",
   "browse-execute",
   "browse-plain",
@@ -269,6 +270,7 @@ const arms: Record<ArmName, Arm> = {
   "quiet-agent-adaptive": agentArm("adaptive"),
   "quiet-agent-lean": agentArm("lean"),
   "quiet-agent-forms": agentArm("forms"),
+  "quiet-agent-recovery": agentArm("recovery"),
   "quiet-agent-base": baseAgentArm(ROOT, options.base),
 };
 

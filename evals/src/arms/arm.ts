@@ -15,6 +15,7 @@ export const ARMS = [
   "quiet-agent-adaptive",
   "quiet-agent-lean",
   "quiet-agent-forms",
+  "quiet-agent-recovery",
   "quiet-agent-base",
 ] as const;
 export type ArmName = (typeof ARMS)[number];

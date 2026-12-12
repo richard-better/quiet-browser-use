@@ -1,4 +1,5 @@
 import type { AgentTurnContext } from "@earendil-works/pi-agent-core";
+import type { BrowserAction } from "../actions";
 import type { PageToolDetails } from "./tools";
 
 /** Recovery hints only. Repeating a read or a click can be intentional. */
@@ -55,5 +56,37 @@ export class PageProgress {
       this.point = { x, y };
     } else this.point = undefined;
     this.image = pixels;
+  }
+}
+
+/** Detect repeated work across different scripts. A changed screenshot can be real
+ * progress on a canvas, even when the accessibility tree stayed the same. */
+export class VisualRecovery {
+  private recent: (string | undefined)[] = [];
+  private pixels?: string;
+  private unchanged?: string;
+  notice?: string;
+  exhausted = false;
+
+  observe(action: BrowserAction | undefined, pixels?: string) {
+    const target =
+      action?.type === "type"
+        ? "field:" + action.ref
+        : action?.type === "click_at"
+          ? "point:" + action.x + "," + action.y
+          : undefined;
+    const repeated = target && this.recent.includes(target);
+    const visual = pixels || action?.type === "click_at";
+    this.recent.push(target ?? (visual ? "shot" : undefined));
+    if (this.recent.length > 12) this.recent.shift();
+    const images = this.recent.filter((x) => x === "shot" || x?.startsWith("point:")).length;
+    const stalled = action?.type === "click_at" && pixels && pixels === this.pixels;
+    if (stalled && this.unchanged === target && this.notice) this.exhausted = true;
+    this.unchanged = stalled ? target : undefined;
+    this.pixels = pixels;
+    this.notice =
+      repeated && images >= 3
+        ? "Repeated edits or clicks on the same target after several screenshots. Check whether the task advanced. Try a different control or method once. If still stuck, report the partial result and blocker."
+        : undefined;
   }
 }
