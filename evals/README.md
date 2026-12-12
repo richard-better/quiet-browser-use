@@ -539,3 +539,21 @@ Online-Mind2Web task every arm opens the start page, clicks a link that opens a 
 and goes on in its first tab; Quiet's click ends failed on purpose, so its evidence recorder
 saves a video, as it did in the first real batch. The test then checks that every arm's last look
 is its own tab, and that Quiet's encoder page is in none of the agent browser's looks.
+
+### Offline turn audit
+
+Run `mise exec -- bun --no-env-file evals/src/turn-audit.ts <batch-directory>` from the
+repository root with the pinned dataset already on disk. It reads completed JS, lean and path
+runs, including failures, without launching a browser, executing recorded code or calling a
+model. It reports lean minus JS for each metered task and repetition with both records.
+Model time comes from agent trace events, excluding browser and grading time. A tool gets
+the elapsed model time since the previous tool. Failed programs and standalone lookups are
+diagnostic categories, only some of which can be avoided.
+
+`thenClick` counts consecutive successful single-ref clicks separated by model work when the
+first click stayed on the same recorded origin. `unique` requires one matching ref for the
+second label in the first result. `literal` also requires the label in the task after case,
+punctuation and whitespace normalization. These are candidates for a combined program.
+The full page may have additional matches, the agent may need intermediate evidence, and
+generating the combined program also takes time. `literalModelMs` measures the intervening
+model time on those candidates. It does not estimate realized savings.
