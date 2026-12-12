@@ -1418,6 +1418,85 @@ test("a failure that changes the page shows the new snapshot and permits another
   assert.equal(clicks, 2);
 });
 
+test("reading part zero does not scroll an empty wrapper and block the next click", async () => {
+  const site = shop();
+  let uncertain = false;
+  let wrapperScrolls = 0;
+  let reads = 0;
+  const browser: BrowserCapability = {
+    async execute(name, input, signal) {
+      const action = (input as { action?: { type: string; target?: string } }).action;
+      if (name === "browser_act" && action?.type === "reveal" && action.target === "k1:e90") {
+        wrapperScrolls++;
+        uncertain = true;
+        return { status: "uncertain", tab: "k1", message: "Scroll timed out" };
+      }
+      if (name === "browser_act" && uncertain)
+        return {
+          status: "failed",
+          tab: "k1",
+          message: "An uncertain action requires a fresh observation.",
+        };
+      const result = await site.capability.execute(name, input, signal);
+      if (name === "browser_observe" && result.observation) {
+        uncertain = false;
+        reads++;
+        result.observation.text =
+          '- generic [ref=k1:e90]:\n  - link "Blue kettle" [ref=k1:e1]\n  - paragraph [ref=k1:e91]: Fresh detail ' +
+          reads;
+      }
+      return result;
+    },
+  };
+  const read = () => ({ calls: [call("page_run", { code: "return await page.read(0)" })] });
+  const next = ({ results }: View) => {
+    const text = results.at(-1)!;
+    if (text.includes("uncertain action"))
+      return { calls: [call("page_run", { code: "return await page.read()" })] };
+    if (text.includes("Price 24 EUR")) return { calls: [report("24 EUR", ["k1:e2"])] };
+    assert.match(text, /Fresh detail/);
+    return { calls: [call("page_run", { code: 'await page.click("k1:e1")' })] };
+  };
+  const { model, prompts } = scripted([read, next, next, next, next]);
+  const events: BrowserAgentEvent[] = [];
+  const result = await agent({
+    model,
+    browser,
+    toolMode: "javascript",
+    start: { url: "https://shop.test/" },
+    onEvent: (event) => events.push(event),
+  }).run().result;
+  const programs = events.filter((e) => e.type === "tool" && e.tool === "page_run");
+  assert.equal(programs.length, 2);
+  assert.equal(result.status, "done", result.error);
+  assert.deepEqual(result.evidence, ["- paragraph: Price 24 EUR (https://shop.test/detail)"]);
+  assert.equal(wrapperScrolls, 0);
+  assert.equal(reads, 1);
+  assert.equal(prompts.length, 3);
+});
+
+test("part zero still reveals meaningful generic content", async () => {
+  const site = shop();
+  const browser: BrowserCapability = {
+    async execute(name, input, signal) {
+      const result = await site.capability.execute(name, input, signal);
+      if (name === "browser_observe" && result.observation)
+        result.observation.text = "- generic [ref=k1:e7]: Current price";
+      return result;
+    },
+  };
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_read", { part: 0 })] }),
+    () => ({ calls: [report("Read it", [], "blocked")] }),
+  ]);
+  await agent({ model, browser }).run().result;
+  assert.deepEqual(
+    site.calls.filter((c) => c.name === "browser_act").map((c) => c.input.action),
+    [{ type: "reveal", target: "k1:e7" }],
+  );
+});
+
 test("reading a requested part reveals its first ref without reading another snapshot", async () => {
   const site = shop();
   const { model } = scripted([

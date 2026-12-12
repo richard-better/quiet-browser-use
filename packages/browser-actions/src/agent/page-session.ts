@@ -856,8 +856,17 @@ export class PageSession {
     const session = await this.open(signal);
     const page = await session.snapshot(part, full ? { full } : undefined);
     this.saw(page);
-    const ref = part === undefined ? undefined : ariaElements(page.full)[0]?.ref;
-    if (ref) await session.reveal(ref).catch(() => {});
+    if (part !== undefined) {
+      // Scrolling a layout wrapper can time out and leave the next input awaiting inspection.
+      for (const raw of page.full.split("\n")) {
+        const line = parseAriaLine(raw);
+        const ref = line?.attrs.find((attr) => attr.startsWith("ref="))?.slice(4);
+        if (!line || !ref) continue;
+        if (part === 0 && line.role === "generic" && !line.name && !line.value) break;
+        await session.reveal(ref).catch(() => {});
+        break;
+      }
+    }
     return this.render({ ok: true, snapshot: page });
   }
 
