@@ -557,3 +557,11 @@ punctuation and whitespace normalization. These are candidates for a combined pr
 The full page may have additional matches, the agent may need intermediate evidence, and
 generating the combined program also takes time. `literalModelMs` measures the intervening
 model time on those candidates. It does not estimate realized savings.
+
+The `reasons` breakdown assigns each failed program to its first diagnostic line and each
+standalone lookup to its preceding tool context. These are trace heuristics. A follow-up
+lookup may retrieve new evidence. `firstPartScroll` separately measures likely wrapper scrolls
+overlapping these groups. Historical traces lack action arguments, so it counts a final
+`browser_act` after a successful `read(0)` program showing an unnamed generic root, and counts
+a subsequent inspection refusal only when that final span failed. Do not add these times to
+the containing tool times.

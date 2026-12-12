@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { BrowserAgentEvent } from "@quietlabs/browser-actions/agent";
-import { auditTurns } from "./turn-audit";
+import { auditTurns, breakdown } from "./turn-audit";
 
 const task = {
   website: "https://shop.test/",
@@ -67,4 +67,42 @@ test("failed scripts and lookups have separate timing and never execute trace co
     failedPrograms: 1,
     failedProgramModelMs: 900,
   });
+});
+
+test("associate an inspection refusal with a failed trailing scroll, never a preceding click", () => {
+  const read = {
+    ...menu,
+    input: { code: "return await page.read(0)" },
+    output: "- generic [ref=k1:e1]:",
+  };
+  const failed = {
+    ...menu,
+    ok: false,
+    output: "Failed: An uncertain action requires a fresh observation.",
+  };
+  const act = { type: "span", operation: "browser_act", status: "error", ms: 5000 } as const;
+  const observe = { ...act, operation: "browser_observe", status: "ok", ms: 20 };
+  const result = breakdown([model, observe, act, read, model, failed, model, act, observe, read]);
+  expect(result.firstPartScroll).toEqual({ count: 1, ms: 5000, followedByRefusal: 1 });
+  expect(result.groups["failure / inspection required"]?.count).toBe(1);
+  expect(result.groups["lookup / inspection recovery"]?.modelMs).toBe(900);
+  expect(result.groups["lookup / initial"]?.count).toBe(1);
+});
+
+test("separate empty searches from pagination and failed target resolution", () => {
+  const miss = {
+    ...menu,
+    input: { code: 'await page.click("k1:e1"); return await page.find("Title")' },
+    output: 'No line matches "Title".',
+  };
+  const read = { ...menu, input: { code: "return await page.read()" } };
+  const later = { ...menu, input: { code: "return await page.read(2)" } };
+  const ambiguous = { ...menu, ok: false, output: 'Failed: 2 elements match "Title"' };
+  const { groups } = breakdown([miss, read, later, ambiguous, read]);
+  expect(Object.keys(groups)).toEqual([
+    "lookup / read after miss",
+    "lookup / pagination",
+    "failure / ambiguous label",
+    "lookup / other recovery",
+  ]);
 });
