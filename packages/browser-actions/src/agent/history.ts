@@ -3,7 +3,7 @@
  * snapshot; once a later result shows the page again, an earlier snapshot of more than
  * `KEPT_SNAPSHOT` characters is superseded, and superseded snapshots leave the request together,
  * each replaced by a line saying so and its list of changes shortened, once they pass
- * `STALE_SNAPSHOTS` characters. Only the newest `SCREENSHOTS_IN_CONTEXT` screenshots stay as
+ * `STALE_SNAPSHOTS` characters. At most the newest `SCREENSHOTS_IN_CONTEXT` screenshots stay as
  * images.
  *
  * What is cut follows from the history alone, so the same history always gives the same request.
@@ -35,8 +35,10 @@ export const STALE_SNAPSHOTS = 24_000;
 /** How much of a superseded result's list of changes stays, as the record of what it did. */
 export const KEPT_CHANGES = 1_000;
 
-/** Enough to compare the page before and after a visual action. */
-export const SCREENSHOTS_IN_CONTEXT = 2;
+/** Keep the latest pair for comparison. Evict three at once to preserve the cached prefix. */
+const SCREENSHOT_PAIR = 2;
+const SCREENSHOT_BATCH = 3;
+export const SCREENSHOTS_IN_CONTEXT = SCREENSHOT_PAIR + SCREENSHOT_BATCH - 1;
 
 /** A text in the history: the message it is in, and its part (-1 for a plain string content). */
 type Located = { message: number; part: number; text: string };
@@ -230,5 +232,16 @@ export function keepNewestScreenshots(messages: AgentMessage[], keep = SCREENSHO
 
 /** What a request carries of `messages`; `budget` is the stale snapshots' (`STALE_SNAPSHOTS`). */
 export function requestHistory(messages: AgentMessage[], budget = STALE_SNAPSHOTS) {
-  return collapseSupersededSnapshots(keepNewestScreenshots(messages), budget);
+  let images = 0;
+  for (const message of messages)
+    if (message.role === "toolResult")
+      for (const part of message.content) if (part.type === "image") images++;
+  const keep =
+    images <= SCREENSHOTS_IN_CONTEXT
+      ? images
+      : SCREENSHOT_PAIR + ((images - SCREENSHOT_PAIR) % SCREENSHOT_BATCH);
+  return collapseSupersededSnapshots(
+    images === keep ? messages.slice() : keepNewestScreenshots(messages, keep),
+    budget,
+  );
 }

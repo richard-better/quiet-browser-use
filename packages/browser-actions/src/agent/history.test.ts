@@ -101,7 +101,7 @@ test("the start page in the first message is superseded like any other snapshot"
   assert.ok(sent[0]!.endsWith(SUPERSEDED));
 });
 
-test("only the newest two screenshots stay as images", () => {
+test("screenshots expire together and the newest pair stays across cuts", () => {
   const shot = (id: string): AgentMessage => ({
     role: "toolResult",
     toolCallId: id,
@@ -113,10 +113,20 @@ test("only the newest two screenshots stay as images", () => {
     isError: false,
     timestamp: 0,
   });
-  const sent = JSON.stringify(requestHistory([shot("one"), shot("two"), shot("three")], 0));
-  assert.ok(!sent.includes('"data":"one"'));
-  assert.ok(sent.includes('"data":"two"') && sent.includes('"data":"three"'));
-  assert.match(sent, /Screenshot left out to keep the request small/u);
+  const messages = Array.from({ length: 8 }, (_, i) => shot(String(i)));
+  const requests = messages.map((_, i) => requestHistory(messages.slice(0, i + 1)));
+  const ids = (request: AgentMessage[]) =>
+    request
+      .flatMap((m) =>
+        m.role === "toolResult"
+          ? m.content.flatMap((p) => (p.type === "image" ? [p.data] : []))
+          : [],
+      )
+      .join("");
+  assert.deepEqual(requests.map(ids), ["0", "01", "012", "0123", "34", "345", "3456", "67"]);
+  for (const i of [1, 2, 3, 5, 6]) assert.deepEqual(requests[i]!.slice(0, -1), requests[i - 1]);
+  assert.match(JSON.stringify(requests[4]), /Screenshot left out/u);
+  assert.equal(ids(messages), "01234567");
 });
 
 const observed = (tab: number, url: string, part = 0, effect = "") =>
