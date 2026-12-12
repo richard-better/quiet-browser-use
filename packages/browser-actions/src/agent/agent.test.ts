@@ -2223,3 +2223,59 @@ test("workflow excerpts leave a full read and original evidence available", asyn
   assert.equal(result.status, "done", result.error);
   assert.match(result.evidence?.[0] ?? "", /Blue kettle 24 EUR/u);
 });
+
+for (const scenario of [
+  "replaced",
+  "ambiguous",
+  "uncertain",
+  "new document",
+  "new URL",
+  "still stale",
+  "unchanged ref",
+]) {
+  test(`workflow stale control recovery: ${scenario}`, async () => {
+    const site = shop();
+    const targets: string[] = [];
+    const browser: BrowserCapability = {
+      ...site.capability,
+      async execute(name, input, signal) {
+        if (name === "browser_act") {
+          const action = (input as { action: { type: string; target: string } }).action;
+          if (action.type === "fill") {
+            targets.push(action.target);
+            if (targets.length === 1 || scenario === "still stale")
+              return {
+                status: scenario === "uncertain" ? "uncertain" : "failed",
+                failureCode: "stale_target",
+                message: "Target is stale.",
+              };
+          }
+        }
+        const result = await site.capability.execute(name, input, signal);
+        if (name === "browser_observe" && result.observation && targets.length) {
+          const obs = result.observation;
+          obs.text = obs.text.replace("k1:e2", scenario === "unchanged ref" ? "k1:e2" : "k1:e22");
+          if (scenario === "ambiguous") obs.text += '\n- textbox "Reference" [ref=k1:e23]';
+          if (scenario === "new document") obs.text = obs.text.replaceAll("k1:", "k2:");
+          if (scenario === "new URL") obs.url = "https://shop.test/other";
+        }
+        return result;
+      },
+    };
+    const { model } = scripted([
+      () => ({ calls: [call("page_run", { code: 'await page.fill("k1:e2","tea")' })] }),
+      () => ({ calls: [report("Stopped", [], "blocked")] }),
+    ]);
+    const result = await agent({
+      model,
+      toolMode: "workflow",
+      browser,
+      start: { url: "https://shop.test/" },
+    }).run().result;
+    assert.equal(result.failure, undefined, result.error);
+    assert.deepEqual(
+      targets,
+      ["replaced", "still stale"].includes(scenario) ? ["k1:e2", "k1:e22"] : ["k1:e2"],
+    );
+  });
+}

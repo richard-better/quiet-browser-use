@@ -190,6 +190,44 @@ function viewOf(page: Snapshot) {
   };
 }
 
+/** Only a failed, undispatched action can move to a newly rendered copy of the same control. */
+function replacement(
+  before: Snapshot,
+  after: Snapshot,
+  action: BrowserAction,
+): BrowserAction | undefined {
+  if (
+    !("ref" in action) ||
+    !action.ref ||
+    action.type === "upload" ||
+    action.type === "scroll" ||
+    action.type === "wait" ||
+    (action.type === "type" && action.submit) ||
+    after.dialog ||
+    before.url !== after.url ||
+    before.tabs.find((t) => t.active)?.index !== after.tabs.find((t) => t.active)?.index
+  )
+    return;
+  const old = ariaElements(before.full);
+  const target = old.find((e) => e.ref === action.ref);
+  if (!target?.name.trim() || (mayCommit(action) && !keepsNothing(action, target))) return;
+  const same = (e: AriaElement) => e.name === target.name && e.role === target.role;
+  if (old.filter(same).length !== 1) return;
+  const fresh = ariaElements(after.full);
+  if (fresh.some((e) => e.ref === target.ref)) return;
+  const matches = fresh.filter(same);
+  const next = matches[0];
+  if (
+    matches.length !== 1 ||
+    !next ||
+    next.states.some((s) => ["disabled", "offscreen", "aria-hidden"].includes(s))
+  )
+    return;
+  const frame = (ref: string) => /^([^:]+:(?:f\d+)?)e\d+$/u.exec(ref)?.[1];
+  if (!frame(target.ref) || frame(target.ref) !== frame(next.ref)) return;
+  return { ...action, ref: next.ref };
+}
+
 export class PageSession {
   private session?: Promise<Session>;
   /** Every page this agent read, newest last, to check quoted evidence against. */
@@ -626,7 +664,23 @@ export class PageSession {
       this.unchangedFailures.add(result);
       return result;
     }
-    const result = await this.performAction(stepId, action, signal);
+    const original = this.latest;
+    let result = await this.performAction(stepId, action, signal);
+    if (
+      this.context.workflow &&
+      this.public &&
+      original &&
+      !result.ok &&
+      !result.ended &&
+      result.recovery === "observe"
+    ) {
+      const retry = replacement(original, result.snapshot, action);
+      if (retry) {
+        signal.throwIfAborted();
+        this.resetView();
+        result = await this.performAction(stepId + ":refresh", retry, signal);
+      }
+    }
     if (!result.ok && before === pageState(result.snapshot)) {
       this.unchangedFailures.add(result);
       this.failedCall = { key, state: before, message: result.message ?? "Action failed." };
