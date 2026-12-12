@@ -1,5 +1,19 @@
 import { SNAPSHOT_MARKER } from "../page";
 
+/** Keep every named control, value, link and row in order. Only the model view changes. */
+export function leanObservation(text: string) {
+  const pos = text.indexOf(SNAPSHOT_MARKER);
+  if (pos < 0) return text;
+  const start = pos + SNAPSHOT_MARKER.length;
+  const body = text
+    .slice(start)
+    .split("\n")
+    .filter((line) => !/^ *- generic \[ref=[^\]]+\]:? *$/u.test(line))
+    .map((line) => line.replace(/^( +)/u, (spaces) => " ".repeat(Math.ceil(spaces.length / 2))))
+    .join("\n");
+  return body.trim() ? text.slice(0, start) + body : text;
+}
+
 const LIMIT = 5200;
 const terms = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [];
 const STOP = new Set(

@@ -617,7 +617,6 @@ export function agentTools(options: {
         options.toolMode === "workflow",
       );
       if (
-        options.toolMode === "workflow" &&
         outcome.ok &&
         !outcome.explicitRead &&
         !outcome.image &&

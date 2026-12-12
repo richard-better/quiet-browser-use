@@ -21,7 +21,7 @@ import type {
   Snapshot,
 } from "../actions";
 import { openCapabilitySession } from "../capability-session";
-import { compactObservation } from "./compact";
+import { compactObservation, leanObservation } from "./compact";
 import { resolveNamed, type NamedTarget } from "./named-target";
 import { describeBrowserAction, keepsNothing, mayCommit, renderActResult, squeeze } from "../page";
 import { answerValues, type FinishVerdict, type PageChecks } from "../page-checks";
@@ -83,6 +83,7 @@ export type PageSessionHooks = {
 /** The task the session's checks hold the agent to. */
 export type PageSessionTask = {
   workflow?: boolean;
+  leanObservations?: boolean;
   task: string;
   /** The task as it was delegated, when `task` narrows a request of the owner's. */
   assigned?: string;
@@ -367,6 +368,7 @@ export class PageSession {
   }
 
   compact(text: string) {
+    if (this.context.leanObservations) return leanObservation(text);
     return this.context.workflow ? compactObservation(text, this.context.task) : text;
   }
 

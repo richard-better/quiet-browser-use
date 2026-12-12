@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SNAPSHOT_MARKER } from "../page";
-import { compactObservation } from "./compact";
+import { compactObservation, leanObservation } from "./compact";
 
 test("compact observations retain page identity, relevant rows, warnings, state and part navigation", () => {
   const head = "Done.\nPage: Trains <https://train.test/>" + SNAPSHOT_MARKER;
@@ -22,4 +22,23 @@ test("compact observations retain page identity, relevant rows, warnings, state 
   assert.ok(result.length < text.length / 2);
   assert.equal(compactObservation(body, "Oslo"), body);
   assert.equal(compactObservation(head + "Short", "Oslo"), head + "Short");
+});
+
+test("lean observations retain names, states, evidence, grouping and addresses without ranking", () => {
+  const head = "Done.\nPage: Prices" + SNAPSHOT_MARKER;
+  const lines = [
+    "- row [ref=k1:e1]:",
+    '    - checkbox "Express" [checked] [ref=k1:e3]',
+    "    - generic [ref=k1:e4]: 24 EUR",
+    "    - /url: https://shop.test/price",
+    "    - generic [active] [ref=k1:e5]",
+  ];
+  const body = lines.join("\n").repeat(60);
+  assert.equal(
+    leanObservation(head + "  - generic [ref=k1:e2]:\n" + body),
+    head + body.replaceAll("\n    ", "\n  "),
+  );
+  assert.equal(leanObservation(body), body);
+  const empty = head + "- generic [ref=k1:e2]";
+  assert.equal(leanObservation(empty), empty);
 });

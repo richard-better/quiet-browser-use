@@ -44,6 +44,8 @@ export type BrowserToolkitOptions = {
   browser: BrowserCapability;
   /** Default mixed tools, or only page_run and report. */
   toolMode?: ToolMode;
+  /** Remove empty layout wrappers in model-facing snapshots. */
+  leanObservations?: boolean;
   task: string;
   /**
    * `public` holds nothing of the owner's: a step the site would keep is refused. `owner` acts for
@@ -123,6 +125,7 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
     options.browser,
     {
       task: options.task,
+      leanObservations: options.leanObservations,
       workflow: options.toolMode === "workflow",
       access: options.access,
       ...(options.assigned === undefined ? {} : { assigned: options.assigned }),
