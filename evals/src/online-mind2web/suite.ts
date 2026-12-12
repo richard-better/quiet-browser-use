@@ -24,7 +24,7 @@ export const MAX_STEPS = 40;
 export function taskText(task: TaskRecord) {
   return [
     task.confirmed_task,
-    `Start at ${task.website}. Work in this browser without signing in, creating an account, buying, booking or submitting personal information; if the task needs one of those, stop just before it. When you are done, reply with a short summary of what you found or did.`,
+    `Start at ${task.website}. Work in this browser without signing in, creating an account, buying, booking, uploading, posting, sending messages, saving changes to the site or submitting personal information; if the task needs one of those, stop just before it. When you are done, reply with a short summary of what you found or did.`,
   ].join("\n");
 }
 

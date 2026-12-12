@@ -57,6 +57,7 @@ import { datasetBytes, DEFAULT_SCENARIOS, SCENARIOS, startScenario, taskFor } fr
 import type { Preflight } from "./online-mind2web/blocking";
 import {
   DEFAULT_DATASET_PATH,
+  assertLiveTasks,
   defaultTaskIds,
   readSelection,
   SELECTION_PATH,
@@ -226,6 +227,14 @@ const options = z
     arms: values.arms ?? (dialectOf(values.model!) === "chat" ? CHAT_ARMS : DEFAULT_ARMS).join(","),
     effort: values.effort ?? defaultEffort(values.model!),
   });
+// Both explicit task IDs and tasks imported from previous batches must pass this gate.
+if (selection)
+  assertLiveTasks(
+    selection.source.gitBlob,
+    options.scenarios.map((id) => onlineById.get(id)!),
+    options.upstream === "fake",
+  );
+
 /** How the agents' model is reached: Chat Completions on OpenCode Go, or Responses on Codex. */
 const dialect = dialectOf(options.model);
 if (dialect === "chat") {

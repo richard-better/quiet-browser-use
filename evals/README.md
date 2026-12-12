@@ -381,8 +381,15 @@ site. Browser Use publishes its own scores on this benchmark, so ours can be set
   Eventbrite). A batch leaves them out unless `--tasks` names them: the first add runs and no
   signal, the second measure where the machine is rather than the agent. Re-derive the list as
   pass rates move, and if the benchmark gets a US address.
+- **Live task review.** Before preflight or driver startup, the harness checks the verified
+  dataset blob and every resolved task ID against a shared allowlist. This includes explicit
+  tasks, reruns and controls. Only fake loopback fixtures may use other datasets.
+  Of 30 tasks, 21 pass review and 15 run by default. Exclusions cover Imgur uploads (use the
+  local `meme-editor` fixture), carts, preferences, puzzle progress and sensitive form inputs.
+  A signed-out upload can create a shareable album. Task review and prompts cannot enforce
+  read-only browsing. Keep live work paused pending separate approval and runtime safeguards.
 - **What each arm gets.** The task as the dataset words it, its start URL, and the rule to stop
-  before signing in, buying, booking or submitting personal data; 40 model requests and 600 s.
+  before account actions, uploads, posting, messaging, saving changes, purchases, bookings or submitting personal data. Each run allows 40 agent turns and 600 s.
 - **What the judge sees.** At every model request the proxy carries, the harness looks at the
   arm's browser itself (`src/online-mind2web/observer.ts`): the Chromium wrapper logs each launch
   and gives every browser a DevTools port, and the observer, a separate DevTools client, saves

@@ -76,10 +76,61 @@ export const selectionSchema = z.object({
 });
 export type Selection = z.infer<typeof selectionSchema>;
 
-/** The tasks a batch runs by default: the selection's, in its order, less those set aside. */
+// Review the actual task text before adding IDs. A custom selection cannot redefine an ID.
+const REVIEWED_BLOB = "e8a5e5a99f2be9eae14f4e4259bd5af562f80da9";
+const READ_ONLY_TASKS = new Set([
+  "b6d10e9bd19b4009a02dea0e98f4e1ae", // foxsports.com
+  "7abdceee212151f187ee1a1744c57606", // uscis.gov
+  "b962927dfe03bf2274a54381127ed433", // bandcamp.com
+  "6174e5ddd40cfbdc33ee1502f40bac39", // recreation.gov
+  "62c8d970b3d13891f355911e5a8f4030", // steampowered.com
+  "34ccd15a8ea8fd3895af83f5ccf62369", // megabus.com
+  "8f80e64e44e1fada018997b2fe869683_110325", // 9gag.com
+  "e24662008c3be5d56f986f232fcec447_070826", // google.com
+  "4f903626f632586fe4728d6664947bab", // justice.gov
+  "c698ff3fc0f6cbce39947c597ab5749b_121425", // eventbrite.com
+  "c8c1ff115879b3afd14280beb1559b13", // 4shared.com
+  "c00437fd76a7a83b57f3dc4e5dbc41f8", // amazon.jobs
+  "59912927c1fddee6ded8a49986896bc2_070826", // samsung.com
+  "d5c34bf39eb6096ae5d439325cde4d32", // virginia.gov
+  "78f397336b6fd1cbba0127db7a8cd502", // redbull.com
+  "f05e87c5b92d9869e08806103c1c15a1", // ycombinator.com
+  "b922508886ded315c9835457a6eb43ea", // chronicle.com
+  "2fc51dd3febd447f0fdcdabca8d944ce_110325", // publicstorage.com
+  "a96fca87a17d792644e736d1d10d3cbe", // mega.io
+  "0e5536aaad9d3462b06cf725e6ed535a", // cbp.gov
+  "3621b099326c7aebd2e2dac6be3b52d1", // nvidia.com
+]);
+
+export function assertLiveTasks(
+  blob: string,
+  tasks: readonly Pick<TaskRecord, "task_id" | "website">[],
+  fake: boolean,
+) {
+  for (const task of tasks) {
+    const url = new URL(task.website);
+    if (url.hostname === "imgur.com" || url.hostname.endsWith(".imgur.com"))
+      throw new Error(
+        "The live Imgur task can upload content. Use the local meme-editor fixture instead.",
+      );
+    if (fake && url.protocol === "http:" && url.hostname === "127.0.0.1") continue;
+    if (blob !== REVIEWED_BLOB || !READ_ONLY_TASKS.has(task.task_id))
+      throw new Error(
+        `Task ${task.task_id} is outside the reviewed read-only dataset and task list.`,
+      );
+  }
+}
+
+/** Custom datasets still pass through assertLiveTasks, including local test fixtures. */
 export function defaultTaskIds(selection: Selection) {
   const setAside = new Set(selection.setAside?.tasks.map((task) => task.task_id));
-  return selection.tasks.map((task) => task.task_id).filter((id) => !setAside.has(id));
+  return selection.tasks
+    .map((task) => task.task_id)
+    .filter(
+      (id) =>
+        !setAside.has(id) &&
+        (selection.source.gitBlob !== REVIEWED_BLOB || READ_ONLY_TASKS.has(id)),
+    );
 }
 
 /** `git hash-object`: the id Git and Hugging Face give a file's bytes. */

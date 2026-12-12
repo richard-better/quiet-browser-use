@@ -3,7 +3,14 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defaultTaskIds, gitBlobId, readSelection, selectedTasks, type Selection } from "./dataset";
+import {
+  assertLiveTasks,
+  defaultTaskIds,
+  gitBlobId,
+  readSelection,
+  selectedTasks,
+  type Selection,
+} from "./dataset";
 
 const records = [
   {
@@ -85,12 +92,42 @@ test("the committed selection has 30 tasks, one per site, in the dataset's level
   for (const task of committed.tasks) expect(committed.excluded.sites).not.toContain(task.site);
 });
 
-test("a batch leaves out the tasks set aside, which stay in the selection", async () => {
-  const committed = await readSelection();
-  const ids = committed.tasks.map((task) => task.task_id);
-  const setAside = committed.setAside!.tasks.map((task) => task.task_id);
-  expect(setAside).toHaveLength(11);
-  for (const id of setAside) expect(ids).toContain(id);
-  expect(defaultTaskIds(committed)).toEqual(ids.filter((id) => !setAside.includes(id)));
-  expect(defaultTaskIds({ ...committed, setAside: undefined })).toEqual(ids);
+test("only reviewed tasks run, including explicit requests and imported reruns", async () => {
+  const selection = await readSelection();
+  const blob = selection.source.gitBlob;
+  const defaults = defaultTaskIds(selection);
+  const reviewed = defaultTaskIds({ ...selection, setAside: undefined });
+  expect(defaults).toHaveLength(15);
+  expect(reviewed).toHaveLength(21);
+  const excluded = new Set([
+    "imgur.com",
+    "amazon.com",
+    "speedo.com",
+    "healthline.com",
+    "youtube.com",
+    "chess.com",
+    "babycenter.com",
+    "smartasset.com",
+    "webmd.com",
+  ]);
+  for (const { task_id, site } of selection.tasks) {
+    const task = { task_id, website: `https://www.${site}/` };
+    const check = () => assertLiveTasks(blob, [task], false);
+    if (excluded.has(site)) {
+      expect(reviewed).not.toContain(task_id);
+      expect(check).toThrow(site === "imgur.com" ? "meme-editor" : "read-only");
+    } else {
+      expect(check).not.toThrow();
+      expect(reviewed).toContain(task_id);
+    }
+  }
+  for (const task of selection.setAside!.tasks) expect(defaults).not.toContain(task.task_id);
+  const safe = { task_id: defaults[0]!, website: "https://example.com" };
+  expect(() => assertLiveTasks(blob, [safe, { ...safe, task_id: "unknown" }], true)).toThrow(
+    "read-only",
+  );
+  expect(() => assertLiveTasks("other", [safe], false)).toThrow("read-only");
+  const fixture = { ...safe, website: "http://127.0.0.1:8181/" };
+  expect(() => assertLiveTasks("other", [fixture], true)).not.toThrow();
+  expect(() => assertLiveTasks("other", [fixture], false)).toThrow("read-only");
 });
