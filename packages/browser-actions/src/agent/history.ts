@@ -61,7 +61,10 @@ function snapshotsIn(messages: readonly AgentMessage[]): Located[] {
     message.content.forEach((part, at) => {
       if (
         part.type === "text" &&
-        (part.text.includes(SNAPSHOT_MARKER) || message.toolName === "page_find")
+        (part.text.includes(SNAPSHOT_MARKER) ||
+          message.toolName === "page_find" ||
+          (message.toolName === "page_run" &&
+            (message.details as { observation?: unknown } | undefined)?.observation === "find"))
       )
         found.push({ message: index, part: at, text: part.text });
     });

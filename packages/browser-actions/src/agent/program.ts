@@ -144,6 +144,8 @@ export async function executeProgram(
       id + ":" + count,
     );
     if (!last.ok) throw new Error("Step failed.");
+    if (count === 1 && (s.op === "find" || s.op === "read")) last.observation = s.op;
+    if (s.op === "click_at") last.observation = { x: s.x, y: s.y };
     const after = page.latestSnapshot();
     boundary =
       !!last.image ||

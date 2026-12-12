@@ -61,7 +61,11 @@ export class TurnGuard {
 }
 
 /** What a page tool's result records beside the text the model reads. */
-export type PageToolDetails = { ok: boolean; url?: string };
+export type PageToolDetails = {
+  ok: boolean;
+  url?: string;
+  observation?: "find" | "read" | { x: number; y: number };
+};
 
 /**
  * The longest one page_wait waits. A wait that runs out is the agent's to try again or give up on;
@@ -137,20 +141,24 @@ const reportInput = z.object({
 });
 
 /** What a page tool's step or the report hands back: the model's text and whether it worked. */
-export type Outcome = {
+export type Outcome = PageToolDetails & {
   text: string;
-  ok: boolean;
-  url?: string;
   image?: { mediaType: string; data: string };
 };
 
-function toolResult({ text, ok, url, image }: Outcome): AgentToolResult<PageToolDetails> {
+function toolResult({
+  text,
+  ok,
+  url,
+  image,
+  observation,
+}: Outcome): AgentToolResult<PageToolDetails> {
   return {
     content: [
       { type: "text", text },
       ...(image ? [{ type: "image" as const, mimeType: image.mediaType, data: image.data }] : []),
     ],
-    details: { ok, ...(url ? { url } : {}) },
+    details: { ok, ...(url ? { url } : {}), ...(observation ? { observation } : {}) },
   };
 }
 

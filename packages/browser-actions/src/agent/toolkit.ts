@@ -143,10 +143,10 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
   let reminded = false;
   /** The last refused call and how many times in a row it was refused. */
   let refused: { key: string; tool: string; count: number } | undefined;
-  /** A tool refused twice for the same input: not run in the next turn. */
-  let coolingNext: string | undefined;
+  // Keep alternative programs available when page_run is the only browser tool.
+  let coolingNext: { tool: string; key?: string } | undefined;
   let progress = new PageProgress();
-  let cooling: string | undefined;
+  let cooling: typeof coolingNext;
   const finalTurn = () => steps >= maxSteps - 1;
 
   const tools = agentTools({
@@ -199,7 +199,9 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
       const notice = finalTurn()
         ? FINAL_TURN
         : cooling
-          ? `${cooling} is not available this turn: it was refused twice in a row for the same input. Try another way.`
+          ? cooling.key
+            ? "That page_run input was refused twice. Use a different program to inspect the page or try another approach."
+            : `${cooling.tool} is not available this turn: it was refused twice in a row for the same input. Try another way.`
           : progress.notice;
       const history = requestHistory(messages);
       return notice
@@ -209,7 +211,10 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
     async beforeToolCall({ toolCall }) {
       if (toolCall.name === REPORT_TOOL) return undefined;
       if (finalTurn()) return { block: true, reason: `Not run: ${FINAL_TURN}` };
-      if (toolCall.name === cooling)
+      if (
+        toolCall.name === cooling?.tool &&
+        (!cooling.key || cooling.key === JSON.stringify([toolCall.name, toolCall.arguments]))
+      )
         return {
           block: true,
           reason: `Not run: ${toolCall.name} was refused twice in a row for the same input. Try another way.`,
@@ -237,7 +242,10 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
         } else refused = undefined;
       }
       if (refused && refused.count >= 2) {
-        coolingNext = refused.tool;
+        coolingNext = {
+          tool: refused.tool,
+          ...(refused.tool === "page_run" ? { key: refused.key } : {}),
+        };
         refused = undefined;
       }
       const text = textOf(turn.message);

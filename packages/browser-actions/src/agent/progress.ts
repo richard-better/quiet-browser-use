@@ -12,9 +12,12 @@ export class PageProgress {
     result: AgentTurnContext["toolResults"][number],
     input: Record<string, unknown> | undefined,
   ) {
-    const ok = (result.details as Partial<PageToolDetails> | undefined)?.ok;
+    const { ok, observation } = (result.details as Partial<PageToolDetails> | undefined) ?? {};
     this.notice = undefined;
-    if (ok && ["page_read", "page_find"].includes(result.toolName)) {
+    if (
+      ok &&
+      (typeof observation === "string" || ["page_read", "page_find"].includes(result.toolName))
+    ) {
       const read = JSON.stringify(result.content);
       this.reads.push(read);
       if (this.reads.length > 6) this.reads.shift();
@@ -24,10 +27,10 @@ export class PageProgress {
     } else this.reads.length = 0;
 
     const pixels = result.content.find((part) => part.type === "image")?.data;
-    const { x, y } = input ?? {};
+    const { x, y } = typeof observation === "object" ? observation : (input ?? {});
     if (
       ok &&
-      result.toolName === "page_click_at" &&
+      (result.toolName === "page_click_at" || typeof observation === "object") &&
       typeof x === "number" &&
       typeof y === "number" &&
       pixels &&

@@ -2035,3 +2035,43 @@ test("JavaScript computes over multiple reads in isolation, with no raw host or 
   }).run().result;
   assert.equal(result.failure, undefined, result.error);
 });
+
+for (const toolMode of ["json", "javascript"] as const) {
+  const program = (op: string, target: string) =>
+    call(
+      "page_run",
+      toolMode === "json"
+        ? { steps: [op === "find" ? { op, text: target } : { op, target }] }
+        : { code: `await page.${op}("${target}")` },
+    );
+  test(`${toolMode} can change program after two refusals and detects repeated reads`, async () => {
+    const site = shop();
+    const fail = () => ({ calls: [program("click", "Missing")] });
+    const find = () => ({ calls: [program("find", "Blue")] });
+    const { model } = scripted([
+      fail,
+      fail,
+      ({ prompt }) => {
+        assert.doesNotMatch(prompt, /page_run is not available/u);
+        return find();
+      },
+      ({ results }) => {
+        assert.match(results.at(-1)!, /found Blue/u);
+        return find();
+      },
+      find,
+      ({ prompt }) => {
+        assert.match(prompt, /Repeated reads returned/u);
+        return { calls: [report("Stopped", [], "blocked")] };
+      },
+    ]);
+    const result = await agent({
+      model,
+      toolMode,
+      browser: site.capability,
+      start: { url: "https://shop.test/" },
+    }).run().result;
+    assert.equal(result.failure, undefined, result.error);
+    assert.equal(result.steps, 6);
+  });
+}

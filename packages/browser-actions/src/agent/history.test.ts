@@ -156,7 +156,7 @@ test("large finds survive reads, finds, unchanged actions and other tabs until t
   const history = [
     result("1", observed(0, url)),
     find("2", big),
-    find("3", big),
+    { ...result("3", big, "page_run"), details: { observation: "find" } } as AgentMessage,
     result("4", observed(0, url, 1)),
     result("5", observed(0, url, 2, EFFECT_LINES.unchanged)),
     result("6", observed(1, "https://other.test", 0, EFFECT_LINES.navigated)),
