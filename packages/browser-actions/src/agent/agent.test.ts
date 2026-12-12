@@ -17,6 +17,7 @@ import type {
 } from "@quietlabs/browser-contract";
 import type { PageChecks } from "../page-checks";
 import { createBrowserAgent, type BrowserAgentModel, type BrowserAgentOptions } from "./agent";
+import { systemPrompt } from "./prompt";
 import type { BrowserAgentEvent } from "./tools";
 
 /**
@@ -721,6 +722,42 @@ for (const [description, code, batches] of [
       );
   });
 }
+
+test("path mode leads with a checked route and saves one request for the same detail page", async () => {
+  for (const toolMode of ["javascript", "path"] as const) {
+    const path = toolMode === "path";
+    const prompt = systemPrompt({ toolMode, access: "public", maxSteps: 10 });
+    assert.equal(prompt.includes("page.path("), path);
+    assert.equal(prompt.includes('await page.click("k3:e12"); await page.click("One way")'), !path);
+    const site = shop();
+    const codes = path
+      ? ['await page.path("k1:e8","Blue kettle")']
+      : ['await page.click("k1:e8")', 'await page.click("k1:e1")'];
+    const { model, prompts } = scripted([
+      ...codes.map((code) => () => ({ calls: [call("page_run", { code })] })),
+      ({ results }) => {
+        assert.match(results.at(-1)!, /Price 24 EUR/);
+        return { calls: [report("24 EUR", ["k1:e2"])] };
+      },
+    ]);
+    const result = await agent({
+      model,
+      browser: site.capability,
+      toolMode,
+      start: { url: "https://shop.test/" },
+    }).run().result;
+    assert.equal(result.status, "done", result.error);
+    assert.deepEqual(result.evidence, ["- paragraph: Price 24 EUR (https://shop.test/detail)"]);
+    assert.deepEqual(
+      site.acts().map((c) => c.input.action),
+      [
+        { type: "click", target: "k1:e8" },
+        { type: "click", target: "k1:e1" },
+      ],
+    );
+    assert.equal(prompts.length, path ? 2 : 3);
+  }
+});
 
 for (const [scenario, label, clicks, expected] of [
   ["exact visible label", "show MORE", 2, /Done/],

@@ -34,17 +34,27 @@ const MIXED = `- An action's result already shows the page as it is after the ac
 const PROGRAM = `Use page_run to do the predictable work in one turn. Combine opening a menu and choosing its item, filling a form and submitting it, or navigating and finding evidence. Each action already returns the updated page or its changes. Do not append a read to see what happened. Use find for specific terms or read for another numbered part. When you need to inspect the result first, run just one operation. A coordinate click returns the next screenshot, so it must end the program. A target is a current ref or a unique visible name. A fill replaces text, and submit presses Enter. Use screenshots and coordinate clicks for canvas controls. Handle native dialogs before proceeding. Stop after a screenshot, origin or tab change, or handoff. At most 12 operations. Only cite observed evidence.
 - If the last click will complete the task and you already know the answer, include "finish":{"whenShown":"Order details","answer":"Opened order details."} alongside code or steps. Choose literal text unique to the new destination. This submits a checked report only when the page shows that text. Otherwise inspect the result and report separately. Never guess a value you still need to read.`;
 
-const JS = `Write an async JavaScript body in code. Await each page operation in sequence. Each returns text. Omit return to show the last result, or return only relevant rows with their refs. No DOM, network, Node or imports.
-- One step: await page.click("k3:e12")
-- Search with Enter: await page.fill("Search","Oslo",true); return await page.find(["Price","Duration"])
-- Menu: await page.click("k3:e12"); await page.click("One way")
+const PATH = `- For a menu or section with a known next label, start with the current ref and include the label now: await page.path("k3:e12","One way")
+- Follow several known labels and look up evidence in one call: await page.path("k3:e12","Past year","Rankings"); return await page.find(["Score","Reviews"])
+- Each label must uniquely match the page after the preceding click. Missing or ambiguous labels stop the script and show the last result. Never predict consent, confirmation or submission. If the next label depends on what you see, use await page.click("k3:e12") alone.`;
+const SEARCH = `- Search with Enter: await page.fill("Search","Oslo",true); return await page.find(["Price","Duration"])`;
+
+const javascript = (
+  mode: ToolMode,
+) => `Write an async JavaScript body in code. Await each page operation in sequence. Each returns text. Omit return to show the last result, or return only relevant rows with their refs. No DOM, network, Node or imports.
+${
+  mode === "path"
+    ? PATH + "\n" + SEARCH
+    : `- One step: await page.click("k3:e12")
+${SEARCH}
+- Menu: await page.click("k3:e12"); await page.click("One way")`
+}
 - Branch on the result instead of spending a turn inspecting it: const menu=await page.click("Filters"); if(menu.includes("In stock")) await page.check("In stock",true)
 - Compare several fields in one search: return await page.extract(["Price","Shipping","Returns"])
 - For a list that loads on scroll, stop as soon as the target appears: let rows=await page.scroll("down"); for(let i=0;i<2 && !rows.includes("Oslo") && !rows.includes('"atBottom":true');i++) rows=await page.scroll("down"); return rows
 - For same-page forms, await page.batch([{op:"fill",target:"City",text:"Oslo"},{op:"click",target:"Search"}]) reads once at the end.
 Also page.fill(target,text,submitBoolean?), page.read(partNumber?,fullBoolean?), page.navigate(url), page.back(), page.hover(target), page.press(key), page.select(target,value), page.extract(terms), page.scroll(direction,pixels?,ref?), page.wait({text,gone?,timeoutMs?} or {seconds}), page.screenshot(labels?), page.clickAt(x,y), page.dialog(accept,text?), page.switchTab(index), page.upload(ref,artifact), page.handoff(reason).`;
 
-const PATH = `When the task gives the next labels, prefer await page.path("k3:e12","Price","Lowest first") over separate clicks. Start with a current ref. Each following name must match exactly one element in the resulting page. A missing or ambiguous label stops the program and shows the last result. Use it for navigation, menus and filters. Never guess a confirmation, consent or submission. If you need a result from the destination, search in that same call, e.g. await page.path("k3:e12","Past year"); return await page.find(["Ranking","Reviews"])`;
 const WORKFLOW = `Large snapshots are excerpts. Missing items may be omitted. Use page.find for a term or page.read() for the complete part. Prefer these checked helpers inside page_run. Combine them with page.find or page.extract when you know what evidence to look for.
 - await page.search("Oslo") fills the unique search field and presses Enter. Give a second argument to specify its name or ref.
 - await page.form({"From":"Oslo","To":"Paris"},"Search") fills text fields in order and clicks the optional final button. Use page.choose("Trip type","One way") for a select or menu.
@@ -115,10 +125,11 @@ export function systemPrompt(options: {
           ? MIXED
           : PROGRAM +
               "\n" +
-              (mode === "json" ? JSON_STEPS : mode === "workflow" ? JS + "\n" + WORKFLOW : JS),
+              (mode === "json"
+                ? JSON_STEPS
+                : javascript(mode) + (mode === "workflow" ? "\n" + WORKFLOW : "")),
       ),
     ),
-    mode === "path" ? PATH : "",
     adapt(options.access === "public" ? PUBLIC_LIMITS : OWNER_LIMITS),
     (mixed
       ? `Finish with ${REPORT_TOOL}; it is the only way your work reaches whoever started you, and a plain final answer is never seen. `

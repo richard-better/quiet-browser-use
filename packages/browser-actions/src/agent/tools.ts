@@ -599,9 +599,11 @@ export function agentTools(options: {
   const js = mode !== "json";
   const run = tool(
     "page_run",
-    js
-      ? "Execute an async JavaScript body using page. Await operations sequentially. Return selected text or omit return for the last result."
-      : "Run browser steps in order. Only the last result comes back. An ifShown condition skips a step when the current snapshot lacks that text.",
+    mode === "path"
+      ? 'Execute async JavaScript. For known menu or navigation labels, use await page.path("k3:e12","One way") in one turn. Await operations sequentially. Return selected text or omit return for the last result.'
+      : js
+        ? "Execute an async JavaScript body using page. Await operations sequentially. Return selected text or omit return for the last result."
+        : "Run browser steps in order. Only the last result comes back. An ifShown condition skips a step when the current snapshot lacks that text.",
     (js ? jsProgram : jsonProgram).extend({ finish: finishInput }),
     async (input, id, signal) => {
       guard.stop();
