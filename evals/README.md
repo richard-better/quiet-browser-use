@@ -225,6 +225,7 @@ below), the same model and effort, at most `--max-steps` model requests and the 
 | `quiet-agent`           | this repository                  | The agent Quiet ships, `createBrowserAgent` from `@quietlabs/browser-actions/agent`, on pi's agent loop: the page tools over the same service, the step check and the finish check, with its model and its checks' model (at high effort) reached through the proxy by pi's Chat Completions or Responses client (`src/arms/agent-model.ts`). Not in the default `--arms`. Approval as Quiet gives an unattended run: owner access approving kept steps on the task's fixture origin when the task says "Local fixture form submissions are authorized", else Quiet's public research helper, which refuses them. |
 | `quiet-agent-json` | this repository | The same agent with only structured `page_run` steps and `report`. |
 | `quiet-agent-js` | this repository | The same agent with only sandboxed JavaScript `page_run` and `report`. |
+| `quiet-agent-workflow` | this repository | JavaScript with checked helpers, compact observations and stale-control recovery. Compare with `--arms=quiet-agent-js,quiet-agent-workflow`. |
 
 Browse setup builds the Rust CLI and unpacked extension from the pinned commit, with Cargo's
 lockfile and Bun's frozen lockfile (`arms/browse/setup.ts`; Rust is pinned in `mise.toml`).

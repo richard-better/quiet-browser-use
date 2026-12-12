@@ -19,7 +19,7 @@ It started as a copy of Quiet's browser packages, taken from the Quiet monorepo 
 
 `createBrowserAgent` and `browserToolkit` accept an optional `toolMode`. The default, `"mixed"`,
 offers the individual page tools alongside the existing short `page_run` format.
-Two experimental modes expose only `page_run` and `report`. The agent prompt includes examples
+Three experimental modes expose only `page_run` and `report`. The agent prompt includes examples
 for the selected mode. For example, to search and find evidence in one call, use these
 `page_run` arguments with `toolMode: "json"`.
 
@@ -40,7 +40,23 @@ With `toolMode: "javascript"`, the equivalent arguments are
 
 Use a single operation to inspect a result before choosing the next step. Each call accepts up
 to 12 operations. The JavaScript runs in a fresh QuickJS context with a checked page API and
-no DOM or network access. Both modes use the same action and report checks as the mixed agent.
+no DOM or network access. All modes use the same action and report checks as the mixed agent.
+
+With `toolMode: "workflow"`, the JavaScript sandbox also offers these helpers.
+
+| Call | Behavior |
+| --- | --- |
+| `await page.search("Oslo")` | Fill the unique search field and press Enter. Supply a second argument to specify a field name or ref. |
+| `await page.choose("Sort", "Newest")` | Select a native option or open a menu and click the named choice. |
+| `await page.form({City: "Oslo"}, "Search")` | Fill text fields and optionally click a final button. |
+| `await page.filters({Direct: true})` | Set checkboxes to their requested states. |
+| `return await page.table(8)` | Read up to eight accessible rows including headers, with evidence refs. |
+
+The helpers count their underlying steps toward the same 12-operation limit. Large page results
+show an excerpt prioritizing task terms, controls and state. Use `page.read()` for the whole
+part or `page.find()` for specific evidence. A public workflow can retry an undispatched stale
+control once if its replacement is unambiguous in the same document. Uncertain actions and
+form submissions never get this retry.
 
 When the only remaining task is to open a known destination, supply `finish` alongside
 `code` or `steps` to save a model turn. Choose text specific to the destination.
