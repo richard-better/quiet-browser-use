@@ -226,6 +226,16 @@ below), the same model and effort, at most `--max-steps` model requests and the 
 | `quiet-agent-json` | this repository | The same agent with only structured `page_run` steps and `report`. |
 | `quiet-agent-js` | this repository | The same agent with only sandboxed JavaScript `page_run` and `report`. |
 | `quiet-agent-workflow` | this repository | JavaScript with checked helpers, compact observations and stale-control recovery. Compare with `--arms=quiet-agent-js,quiet-agent-workflow`. |
+| `quiet-agent-adaptive` | this repository | JavaScript with a shorter network quiet window for local actions. Explicit waits and page opens retain their normal limits. |
+| `quiet-agent-lean` | this repository | JavaScript with empty generic wrappers removed and indentation halved in model-facing snapshots. Explicit reads and evidence keep the original text. |
+| `quiet-agent-forms` | this repository | JavaScript with automatic batching for standalone literal form edits using visible refs. Dynamic programs, inspected results and actions requiring checks use the regular path. |
+| `quiet-agent-recovery` | this repository | Workflow with a reminder after repeated visual work and a report requirement after further identical clicks leave the pixels unchanged. Only active in a fresh public session. |
+
+Compare adaptive, lean and forms to `quiet-agent-js` and recovery to `quiet-agent-workflow`.
+For a matched Ultrafast comparison use the default service tier. The Python driver takes the
+model and reasoning effort, but does not request a priority tier. Count all agent calls,
+including checks, when computing spend per success. Compare runs by task and repetition.
+A short failure reduces aggregate time, so also check the pairs both agents solved.
 
 Browse setup builds the Rust CLI and unpacked extension from the pinned commit, with Cargo's
 lockfile and Bun's frozen lockfile (`arms/browse/setup.ts`; Rust is pinned in `mise.toml`).
