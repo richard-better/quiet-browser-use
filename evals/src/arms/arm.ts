@@ -14,6 +14,7 @@ export const ARMS = [
   "quiet-agent-workflow",
   "quiet-agent-adaptive",
   "quiet-agent-lean",
+  "quiet-agent-path",
   "quiet-agent-forms",
   "quiet-agent-recovery",
   "quiet-agent-base",

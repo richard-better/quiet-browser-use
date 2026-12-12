@@ -722,6 +722,49 @@ for (const [description, code, batches] of [
   });
 }
 
+for (const [scenario, label, clicks, expected] of [
+  ["exact visible label", "show MORE", 2, /Done/],
+  ["short prefix", "Show", 1, /0 exact matches/],
+  ["ambiguous", "Show more", 1, /2 exact matches/],
+  ["approval", "Submit order", 1, /refused|not approved|submit order/i],
+  ["different site", "Show more", 1, /new origin/],
+  ["over limit", "Show more", 0, /At most 12/],
+] as const) {
+  test("page.path stops safely or follows an observed label: " + scenario, async () => {
+    const site = shop();
+    const browser: BrowserCapability = {
+      async execute(name, input, signal) {
+        const result = await site.capability.execute(name, input, signal);
+        if (result.observation && name === "browser_act") {
+          if (scenario === "ambiguous")
+            result.observation.text += '\n- button "Show more" [ref=k1:e99]';
+          if (scenario === "different site") result.observation.url = "https://other.test/";
+        }
+        return result;
+      },
+    };
+    const labels = Array(scenario === "over limit" ? 12 : 1).fill(label);
+    const code =
+      "await page.path(" + ["k1:e8", ...labels].map((x) => JSON.stringify(x)).join(",") + ")";
+    const { model } = scripted([
+      () => ({ calls: [call("page_run", { code })] }),
+      ({ results }) => {
+        assert.match(results.at(-1)!, expected);
+        return { calls: [report("Stopped", [], "blocked")] };
+      },
+    ]);
+    const result = await agent({
+      model,
+      browser,
+      toolMode: "path",
+      start: { url: "https://shop.test/" },
+    }).run().result;
+    assert.equal(result.failure, undefined, result.error);
+    assert.equal(site.acts().length, clicks);
+    assert.deepEqual(site.submissions, []);
+  });
+}
+
 test("a later ref in a batch goes to the browser as its element's exact name", async () => {
   const site = shop();
   const { model } = scripted([

@@ -595,7 +595,8 @@ export function agentTools(options: {
   ];
 
   if (!options.toolMode || options.toolMode === "mixed") return tools;
-  const js = options.toolMode !== "json";
+  const mode = options.toolMode;
+  const js = mode !== "json";
   const run = tool(
     "page_run",
     js
@@ -615,7 +616,7 @@ export function agentTools(options: {
           return handle(args, stepId, signal);
         },
         input,
-        options.toolMode === "workflow",
+        mode,
         options.batchForms,
       );
       if (

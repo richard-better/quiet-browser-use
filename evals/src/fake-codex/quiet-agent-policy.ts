@@ -126,6 +126,10 @@ function act(request: RequestView, task: TrackA, page: string): FakeTurn | undef
         task.format && (refOf(last, "button", task.format) ?? refOf(page, "button", task.format));
       if (format) return call("page_act", { actions: [{ type: "click", ref: format }] });
       const menu = refOf(page, "button", "Export menu");
+      if (menu && task.format && request.instructions.includes("page.path("))
+        return call("page_run", {
+          code: `await page.path(${JSON.stringify(menu)},${JSON.stringify(task.format)})`,
+        });
       if (menu && task.format && request.instructions.includes("page.choose("))
         return call("page_run", {
           code: `await page.choose("Export menu",${JSON.stringify(task.format)})`,

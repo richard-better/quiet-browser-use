@@ -228,6 +228,7 @@ below), the same model and effort, at most `--max-steps` model requests and the 
 | `quiet-agent-workflow` | this repository | JavaScript with checked helpers, compact observations and stale-control recovery. Compare with `--arms=quiet-agent-js,quiet-agent-workflow`. |
 | `quiet-agent-adaptive` | this repository | JavaScript with a shorter network quiet window for local actions. Explicit waits and page opens retain their normal limits. |
 | `quiet-agent-lean` | this repository | JavaScript with empty generic wrappers removed and indentation halved in model-facing snapshots. Explicit reads and evidence keep the original text. |
+| `quiet-agent-path` | this repository | Lean plus `await page.path("k3:e12","Price","Lowest first")`. Each click uses the prior result and normal action checks. A missing or ambiguous label stops the program. Compare with `quiet-agent-lean`. |
 | `quiet-agent-forms` | this repository | JavaScript with automatic batching for standalone literal form edits using visible refs. Dynamic programs, inspected results and actions requiring checks use the regular path. |
 | `quiet-agent-recovery` | this repository | Workflow with a reminder after repeated visual work and a report requirement after further identical clicks leave the pixels unchanged. Only active in a fresh public session. |
 

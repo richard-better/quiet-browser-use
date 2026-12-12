@@ -44,6 +44,7 @@ const JS = `Write an async JavaScript body in code. Await each page operation in
 - For same-page forms, await page.batch([{op:"fill",target:"City",text:"Oslo"},{op:"click",target:"Search"}]) reads once at the end.
 Also page.fill(target,text,submitBoolean?), page.read(partNumber?,fullBoolean?), page.navigate(url), page.back(), page.hover(target), page.press(key), page.select(target,value), page.extract(terms), page.scroll(direction,pixels?,ref?), page.wait({text,gone?,timeoutMs?} or {seconds}), page.screenshot(labels?), page.clickAt(x,y), page.dialog(accept,text?), page.switchTab(index), page.upload(ref,artifact), page.handoff(reason).`;
 
+const PATH = `When the task gives the next labels, prefer await page.path("k3:e12","Price","Lowest first") over separate clicks. Start with a current ref. Each following name must match exactly one element in the resulting page. A missing or ambiguous label stops the program and shows the last result. Use it for navigation, menus and filters. Never guess a confirmation, consent or submission. If you need a result from the destination, search in that same call, e.g. await page.path("k3:e12","Past year"); return await page.find(["Ranking","Reviews"])`;
 const WORKFLOW = `Large snapshots are excerpts. Missing items may be omitted. Use page.find for a term or page.read() for the complete part. Prefer these checked helpers inside page_run. Combine them with page.find or page.extract when you know what evidence to look for.
 - await page.search("Oslo") fills the unique search field and presses Enter. Give a second argument to specify its name or ref.
 - await page.form({"From":"Oslo","To":"Paris"},"Search") fills text fields in order and clicks the optional final button. Use page.choose("Trip type","One way") for a select or menu.
@@ -117,6 +118,7 @@ export function systemPrompt(options: {
               (mode === "json" ? JSON_STEPS : mode === "workflow" ? JS + "\n" + WORKFLOW : JS),
       ),
     ),
+    mode === "path" ? PATH : "",
     adapt(options.access === "public" ? PUBLIC_LIMITS : OWNER_LIMITS),
     (mixed
       ? `Finish with ${REPORT_TOOL}; it is the only way your work reaches whoever started you, and a plain final answer is never seen. `

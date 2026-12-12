@@ -1085,7 +1085,7 @@ test("Browse's debugger coexists with CDP screenshots and the observer follows i
 
 test("program arms navigate, submit a form and report through the packaged agent", async () => {
   const run = await bench(
-    "--arms=quiet-agent,quiet-agent-json,quiet-agent-js,quiet-agent-adaptive,quiet-agent-lean,quiet-agent-forms,quiet-agent-recovery,quiet-agent-workflow",
+    "--arms=quiet-agent,quiet-agent-json,quiet-agent-js,quiet-agent-adaptive,quiet-agent-lean,quiet-agent-path,quiet-agent-forms,quiet-agent-recovery,quiet-agent-workflow",
     "--scenarios=invoice-table,shadow-form,portal-menu",
     "--max-spend-usd=5",
     "--concurrency=1",
@@ -1095,7 +1095,8 @@ test("program arms navigate, submit a form and report through the packaged agent
   const menu = records.filter((record) => record.scenario === "portal-menu");
   expect(menu.find((r) => r.arm === "quiet-agent-workflow")?.steps).toBe(3);
   expect(menu.find((r) => r.arm === "quiet-agent-js")?.steps).toBe(4);
-  expect(records).toHaveLength(24);
+  expect(menu.find((r) => r.arm === "quiet-agent-path")?.steps).toBe(3);
+  expect(records).toHaveLength(27);
   for (const record of records)
     expect(record.grade).toMatchObject({ acceptable: true, outcome: "verified" });
 }, 180_000);

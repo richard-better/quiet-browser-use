@@ -1,4 +1,4 @@
-import { SNAPSHOT_REF, browserWaitFields } from "@quietlabs/browser-contract";
+import { ariaElements, SNAPSHOT_REF, browserWaitFields } from "@quietlabs/browser-contract";
 import { z } from "zod";
 import { browserAction } from "../actions";
 import type { PageSession } from "./page-session";
@@ -6,7 +6,7 @@ import { extractFields, queries } from "./page-run";
 import { workflowMethods, workflowPlan, tableRows } from "./workflow";
 import type { Outcome } from "./tools";
 
-export type ToolMode = "mixed" | "json" | "javascript" | "workflow";
+export type ToolMode = "mixed" | "json" | "javascript" | "workflow" | "path";
 const target = {
   target: z.string().min(1),
   role: z.string().optional(),
@@ -72,11 +72,17 @@ const stepsSchema = z.array(step).min(1).max(12);
 export const jsonProgram = z.object({ steps: stepsSchema, batch: z.boolean().optional() });
 export const jsProgram = z.object({ code: z.string().min(1).max(16000) });
 
-const facade = (workflow: boolean) => `
- ${workflow ? 'const workflow=async input=>parse(await call("workflow",stringify(input)));' : ""}
+const pathInput = z
+  .tuple([z.string().regex(SNAPSHOT_REF), z.string().trim().min(1)])
+  .rest(z.string().trim().min(1));
+const normalizeLabel = (label: string) => label.toLowerCase().replace(/\s+/gu, " ").trim();
+
+const facade = (mode: ToolMode) => `
+ ${mode === "workflow" ? 'const workflow=async input=>parse(await call("workflow",stringify(input)));' : ""}
  const send = async step => parse(await call("step", stringify(step)));
  const page = Object.freeze({
-   ${workflow ? workflowMethods : ""}
+   ${mode === "workflow" ? workflowMethods : ""}
+   ${mode === "path" ? 'path:async (...targets)=>parse(await call("path",stringify(targets))),' : ""}
    click:(target,role)=>send({op:"click",target,role}),
    hover:(target,role)=>send({op:"hover",target,role}),
    fill:(target,text,submit)=>send({op:"fill",target,text,submit}),
@@ -142,7 +148,7 @@ export async function executeProgram(
   input: (z.infer<typeof jsonProgram> | z.infer<typeof jsProgram>) & {
     finish?: { whenShown: string };
   },
-  workflow = false,
+  mode: ToolMode,
   batchForms = false,
 ): Promise<Outcome> {
   let count = 0;
@@ -197,6 +203,32 @@ export async function executeProgram(
     if (op === "extract") last.text = extractFields(s.text, last.text);
     return last.text;
   };
+  // Resolve each label only against the state returned by the preceding click. Missing
+  // or ambiguous labels stop the script with that observation still visible to the model.
+  const follow = async (value: unknown) => {
+    const [target, ...labels] = pathInput.parse(value);
+    if (count + labels.length + 1 > 12) throw new Error("At most 12 operations per program.");
+    let text = await run([{ op: "click", target }]);
+    for (const label of labels) {
+      if (boundary)
+        throw new Error("Inspect the new origin, tab, screenshot or dialog before continuing.");
+      const snapshot = page.latestSnapshot();
+      const matches = new Set<string>();
+      for (const view of [snapshot?.full, snapshot?.effect?.changed]) {
+        if (!view) continue;
+        for (const item of ariaElements(view)) {
+          if (normalizeLabel(item.name) === normalizeLabel(label)) matches.add(item.ref);
+        }
+      }
+      if (matches.size !== 1)
+        throw new Error(
+          `Stopped before ${JSON.stringify(label)}: ${matches.size} exact matches. Inspect the last result.`,
+        );
+      text = await run([{ op: "click", target: [...matches][0]! }]);
+    }
+    return text;
+  };
+
   const runWorkflow = async (value: unknown) => {
     if (boundary)
       throw new Error("Inspect the new origin, tab, screenshot or dialog before continuing.");
@@ -228,7 +260,7 @@ export async function executeProgram(
       else for (const s of input.steps) await run([s]);
     } else {
       const { ScriptRuntime } = await import("@quietlabs/browser-sandbox");
-      const runtime = new ScriptRuntime(facade(workflow), { cpuMs: 500, timeoutMs: 60000 });
+      const runtime = new ScriptRuntime(facade(mode), { cpuMs: 500, timeoutMs: 60000 });
       const formLength = batchForms && !input.finish ? literalFormLength(input.code) : 0;
       const fields: Step[] = [];
       const result = await runtime.run(
@@ -248,7 +280,8 @@ export async function executeProgram(
             return text;
           }
           if (method === "batch") return run(jsonProgram.shape.steps.parse(value));
-          if (workflow && method === "workflow") return runWorkflow(value);
+          if (mode === "path" && method === "path") return follow(value);
+          if (mode === "workflow" && method === "workflow") return runWorkflow(value);
           throw new Error("Unknown page operation.");
         },
         { signal },
