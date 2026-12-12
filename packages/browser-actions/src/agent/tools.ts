@@ -193,6 +193,7 @@ function laterBrowser(earlier: BrowserDetails | undefined, later: BrowserDetails
 export function agentTools(options: {
   page: PageSession;
   toolMode?: ToolMode;
+  batchForms?: boolean;
   guard: TurnGuard;
   /** Whether the run has used its turns, so a report now is its last and is never sent back. */
   finalTurn(): boolean;
@@ -615,6 +616,7 @@ export function agentTools(options: {
         },
         input,
         options.toolMode === "workflow",
+        options.batchForms,
       );
       if (
         outcome.ok &&

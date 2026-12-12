@@ -46,6 +46,8 @@ export type BrowserToolkitOptions = {
   toolMode?: ToolMode;
   /** Remove empty layout wrappers in model-facing snapshots. */
   leanObservations?: boolean;
+  /** Coalesce standalone form edits whose intermediate results are unused. */
+  batchForms?: boolean;
   task: string;
   /**
    * `public` holds nothing of the owner's: a step the site would keep is refused. `owner` acts for
@@ -155,6 +157,7 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
 
   const tools = agentTools({
     toolMode: options.toolMode,
+    batchForms: options.batchForms,
     page,
     guard,
     finalTurn: () => maxSteps - steps <= 3,

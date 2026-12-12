@@ -1,5 +1,6 @@
 import { SNAPSHOT_REF, browserWaitFields } from "@quietlabs/browser-contract";
 import { z } from "zod";
+import { browserAction } from "../actions";
 import type { PageSession } from "./page-session";
 import { extractFields, queries } from "./page-run";
 import { workflowMethods, workflowPlan, tableRows } from "./workflow";
@@ -110,6 +111,26 @@ function action(s: Step) {
   };
 }
 
+// Only defer calls whose result cannot be inspected. QuickJS still parses and executes
+// the original source. Any expression, branch, read or return uses the ordinary step path.
+function literalFormLength(code: string) {
+  const lines = code.trim().replace(/;$/u, "").split(";");
+  if (lines.length < 2 || lines.length > 12) return 0;
+  const literal = /^(?:"[^"\\\r\n]*"|'[^'\\\r\n]*'|true|false)$/u;
+  for (const [index, line] of lines.entries()) {
+    const call = /^await\s+page\.(fill|check|select|click)\((.*)\)$/u.exec(line.trim());
+    if (!call) return 0;
+    const args = call[2]!.split(",");
+    if (call[1] === "click" && index !== lines.length - 1) return 0;
+    if (
+      args.length !== (call[1] === "click" ? 1 : 2) ||
+      !args.every((arg) => literal.test(arg.trim()))
+    )
+      return 0;
+  }
+  return lines.length;
+}
+
 type Invoke = (tool: string, input: object, id: string) => Promise<Outcome>;
 
 /** The VM can only request a validated step. Neither report nor nested programs are callable. */
@@ -122,6 +143,7 @@ export async function executeProgram(
     finish?: { whenShown: string };
   },
   workflow = false,
+  batchForms = false,
 ): Promise<Outcome> {
   let count = 0;
   let last: Outcome | undefined;
@@ -207,11 +229,24 @@ export async function executeProgram(
     } else {
       const { ScriptRuntime } = await import("@quietlabs/browser-sandbox");
       const runtime = new ScriptRuntime(facade(workflow), { cpuMs: 500, timeoutMs: 60000 });
+      const formLength = batchForms && !input.finish ? literalFormLength(input.code) : 0;
+      const fields: Step[] = [];
       const result = await runtime.run(
         id,
         input.code,
         async (method, value) => {
-          if (method === "step") return run([step.parse(value)]);
+          if (method === "step") {
+            const entry = step.parse(value);
+            if (!formLength) return run([entry]);
+            fields.push(entry);
+            if (fields.length < formLength) return "";
+            const parsed = browserAction.array().safeParse(fields.map(action));
+            if (parsed.success && page.batchable(parsed.data.map((action) => ({ action }))))
+              return run(fields);
+            let text = "";
+            for (const field of fields) text = await run([field]);
+            return text;
+          }
           if (method === "batch") return run(jsonProgram.shape.steps.parse(value));
           if (workflow && method === "workflow") return runWorkflow(value);
           throw new Error("Unknown page operation.");

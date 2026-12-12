@@ -687,6 +687,41 @@ test("a public agent's page_act list goes to the browser as one batch", async ()
   ]);
 });
 
+for (const [description, code, batches] of [
+  ["independent edits", "await page.fill('k1:e2','A'); await page.fill('k1:e2','B');", 1],
+  [
+    "inspected values",
+    "const a = await page.fill('k1:e2','A'); if(a) await page.fill('k1:e2','B');",
+    0,
+  ],
+  ["possible submission", "await page.fill('k1:e2','A'); await page.click('k1:e3')", 0],
+  ["named lookup", "await page.fill('Reference','A'); await page.fill('Reference','B')", 0],
+] as const) {
+  test("automatic form batching: " + description, async () => {
+    const site = shop();
+    const { model } = scripted([
+      () => ({ calls: [call("page_run", { code })] }),
+      () => ({ calls: [report("Typed.", ["k1:e2"])] }),
+    ]);
+    await agent({
+      model,
+      toolMode: "javascript",
+      batchForms: true,
+      browser: site.capability,
+      start: { url: "https://shop.test/" },
+    }).run().result;
+    assert.equal(site.calls.filter((c) => c.name === "browser_batch").length, batches);
+    assert.deepEqual(site.submissions, []);
+    const fills = site.acts().filter((c) => (c.input.action as { type: string }).type === "fill");
+    assert.equal(fills.length, batches ? 0 : description === "possible submission" ? 1 : 2);
+    if (batches)
+      assert.equal(
+        (site.calls.find((c) => c.name === "browser_batch")!.input.actions as unknown[]).length,
+        2,
+      );
+  });
+}
+
 test("a later ref in a batch goes to the browser as its element's exact name", async () => {
   const site = shop();
   const { model } = scripted([
