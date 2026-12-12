@@ -140,8 +140,17 @@ const reportInput = z.object({
     ),
 });
 
+const finishInput = z
+  .object({
+    whenShown: z.string().trim().min(1).max(300),
+    answer: reportInput.shape.answer,
+    evidenceRefs: z.array(snapshotRef).max(19).optional(),
+  })
+  .optional();
+
 /** What a page tool's step or the report hands back: the model's text and whether it worked. */
 export type Outcome = PageToolDetails & {
+  canFinish?: boolean;
   text: string;
   image?: { mediaType: string; data: string };
 };
@@ -317,6 +326,28 @@ export function agentTools(options: {
     return { text: "Delivered.", ok: true };
   }
 
+  async function finishAction(
+    outcome: Outcome,
+    finish: z.infer<typeof finishInput>,
+    signal: AbortSignal,
+  ): Promise<Outcome> {
+    if (!finish || !outcome.ok || !outcome.canFinish || !page.shows(finish.whenShown))
+      return outcome;
+    guard.stop();
+    const checked = await submit(
+      {
+        status: "done",
+        answer: finish.answer,
+        evidenceRefs: finish.evidenceRefs ?? [],
+        evidence: [finish.whenShown],
+      },
+      signal,
+    );
+    return checked.ok
+      ? checked
+      : { ...outcome, ok: false, text: outcome.text + "\n" + checked.text };
+  }
+
   const tools = [
     tool(
       "page_read",
@@ -431,39 +462,13 @@ export function agentTools(options: {
       'Act on the current page: the actions run in order and one snapshot comes back at the end. Each action is one of {type:"click", ref}, {type:"type", ref, text, submit?} (replaces the field\'s text; submit presses Enter, which in a field that suggests as you type takes the first suggestion), {type:"select", ref, values} for a native select, {type:"check", ref, checked}, {type:"hover", ref} for a menu that opens on hover, {type:"press", key} (Enter, Escape, ArrowDown) on the focused element. In place of ref, an action can name its element as {name, role?}, such as {type:"click", role:"option", name:"One way"} or {type:"type", name:"Where to?", text:"London", submit:true}: it is found when the action runs, so it can be an option, suggestion or day an earlier action of the call opens. A name must match one element, exactly or as the start of its name; optional:true skips a named action whose element is not there. A search form is one call, such as [{type:"type", name:"Departure", text:"January 20, 2027", submit:true}, {type:"click", role:"button", name:"Done", optional:true}, {type:"click", role:"button", name:"Search"}]: a date picker may need its Done button, and may not have one. Each call costs seconds: put every action you can foresee into one call, such as opening a menu and choosing from it, or a whole form\'s fields and its submit button. Stops at the first failure or when the page navigates. If only a final action remains, include finish to report after success when the resulting page shows the given literal text. Use only a known answer and observed refs.',
       z.object({
         actions: z.array(batchAction).min(1).max(12),
-        finish: z
-          .object({
-            whenShown: z.string().trim().min(1).max(300),
-            answer: reportInput.shape.answer,
-            evidenceRefs: z.array(snapshotRef).max(19).optional(),
-          })
-          .optional(),
+        finish: finishInput,
       }),
       async (input, toolCallId, signal) => {
         const complete = async (result: ActResult): Promise<Outcome> => {
           const outcome = acted(result, before);
-          const finish = input.finish;
-          if (
-            !finish ||
-            !result.ok ||
-            result.ended ||
-            result.snapshot.dialog ||
-            !page.shows(finish.whenShown)
-          )
-            return outcome;
-          guard.stop();
-          const checked = await submit(
-            {
-              status: "done",
-              answer: finish.answer,
-              evidenceRefs: finish.evidenceRefs ?? [],
-              evidence: [finish.whenShown],
-            },
-            signal,
-          );
-          return checked.ok
-            ? checked
-            : { ...outcome, ok: false, text: outcome.text + "\n" + checked.text };
+          if (!result.ok || result.ended || result.snapshot.dialog) return outcome;
+          return finishAction({ ...outcome, canFinish: true }, input.finish, signal);
         };
         /** The action to run, with a named element found in the page as it is now. */
         const actionOf = async (entry: BatchAction) => {
@@ -594,10 +599,10 @@ export function agentTools(options: {
     js
       ? "Execute an async JavaScript body using page. Await operations sequentially. Return selected text or omit return for the last result."
       : "Run browser steps in order. Only the last result comes back. An ifShown condition skips a step when the current snapshot lacks that text.",
-    js ? jsProgram : jsonProgram,
+    (js ? jsProgram : jsonProgram).extend({ finish: finishInput }),
     async (input, id, signal) => {
       guard.stop();
-      return executeProgram(
+      const outcome = await executeProgram(
         page,
         id,
         signal,
@@ -609,6 +614,7 @@ export function agentTools(options: {
         },
         input,
       );
+      return finishAction(outcome, input.finish, signal);
     },
   );
   return [run, tools.find((t) => t.name === REPORT_TOOL)!];

@@ -2097,3 +2097,94 @@ test("equivalent failures in different scripts prompt a new strategy", async () 
   }).run().result;
   assert.equal(result.failure, undefined, result.error);
 });
+
+for (const toolMode of ["json", "javascript"] as const) {
+  const click =
+    toolMode === "json"
+      ? { steps: [{ op: "click", target: "k1:e1" }] }
+      : { code: 'await page.click("k1:e1")' };
+  const finish = { whenShown: "Price", answer: "Opened Blue kettle." };
+  const start = { url: "https://shop.test/" };
+  test(`${toolMode} can report a verified destination in the action turn`, async () => {
+    const site = shop();
+    const { model } = scripted([() => ({ calls: [call("page_run", { ...click, finish })] })]);
+    const result = await agent({ model, toolMode, browser: site.capability, start }).run().result;
+    assert.equal(result.status, "done", result.error);
+    assert.deepEqual(result.evidence, ["Price (https://shop.test/detail)"]);
+    assert.equal(result.steps, 1);
+  });
+  test(`${toolMode} leaves a rejected finish for the model to correct`, async () => {
+    const site = shop();
+    const verdicts = checks({ complete: [false] });
+    const { model } = scripted([
+      () => ({
+        calls: [
+          call("page_run", { ...click, finish: { ...finish, answer: "The order is placed." } }),
+        ],
+      }),
+      ({ results }) => {
+        assert.match(results.at(-1)!, /The order is not placed/u);
+        return { calls: [report("Not placed.", [], "blocked")] };
+      },
+    ]);
+    const result = await agent({
+      model,
+      toolMode,
+      browser: site.capability,
+      start,
+      checks: verdicts.checks,
+    }).run().result;
+    assert.equal(result.status, "blocked", result.error);
+    assert.deepEqual(verdicts.asked.finish, ["The order is placed."]);
+  });
+  test(`${toolMode} cannot finish from a skipped or failed final step`, async () => {
+    const site = shop();
+    const input =
+      toolMode === "json"
+        ? {
+            steps: [
+              { op: "click", target: "k1:e1" },
+              { op: "click", target: "Missing", ifShown: "Absent" },
+            ],
+          }
+        : { code: 'await page.click("k1:e1"); throw Error("stop")' };
+    const { model } = scripted([
+      () => ({ calls: [call("page_run", { ...input, finish })] }),
+      () => ({ calls: [report("Inspect again.", [], "blocked")] }),
+    ]);
+    const result = await agent({ model, toolMode, browser: site.capability, start }).run().result;
+    assert.equal(result.status, "blocked", result.error);
+    assert.equal(result.steps, 2);
+  });
+}
+
+test("a script cannot finish with unchanged page text or invented output", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({
+      calls: [
+        call("page_run", {
+          code: 'await page.click("k1:e8")',
+          finish: { whenShown: "Show more", answer: "Done" },
+        }),
+      ],
+    }),
+    () => ({
+      calls: [
+        call("page_run", {
+          code: 'return "Order details"',
+          finish: { whenShown: "Order details", answer: "Done" },
+        }),
+      ],
+    }),
+    () => ({ calls: [report("Stopped", [], "blocked")] }),
+  ]);
+  const result = await agent({
+    model,
+    toolMode: "javascript",
+    browser: site.capability,
+    start: { url: "https://shop.test/" },
+  }).run().result;
+  assert.equal(result.status, "blocked", result.error);
+  assert.equal(result.steps, 3);
+});

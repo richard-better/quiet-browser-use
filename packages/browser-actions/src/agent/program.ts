@@ -115,7 +115,9 @@ export async function executeProgram(
   id: string,
   signal: AbortSignal,
   invoke: Invoke,
-  input: z.infer<typeof jsonProgram> | z.infer<typeof jsProgram>,
+  input: (z.infer<typeof jsonProgram> | z.infer<typeof jsProgram>) & {
+    finish?: { whenShown: string };
+  },
 ): Promise<Outcome> {
   let count = 0;
   let last: Outcome | undefined;
@@ -126,7 +128,9 @@ export async function executeProgram(
       throw new Error("Inspect the new origin, tab, screenshot or dialog before continuing.");
     if (!steps.length || count + steps.length > 12)
       throw new Error("At most 12 operations per program.");
+    if (last) last.canFinish = false;
     const before = page.latestSnapshot();
+    const alreadyShown = input.finish && page.shows(input.finish.whenShown);
     const s = steps[0]!;
     count += steps.length;
     if (steps.length === 1 && s.ifShown && !page.shows(s.ifShown))
@@ -156,6 +160,13 @@ export async function executeProgram(
         !!after &&
         (new URL(before.url).origin !== new URL(after.url).origin ||
           before.tabs.find((t) => t.active)?.index !== after.tabs.find((t) => t.active)?.index));
+    if (
+      boundary ||
+      steps.at(-1)?.op !== "click" ||
+      (alreadyShown && before?.url === after?.url) ||
+      steps.some((step) => "optional" in step && step.optional)
+    )
+      last.canFinish = false;
     if (op === "extract") last.text = extractFields(s.text, last.text);
     return last.text;
   };
