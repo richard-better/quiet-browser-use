@@ -1232,24 +1232,14 @@ export class BrowserModule {
   }
 
   /**
-   * Gives an action's effect a moment to land before the page is read: a receipt written by a fetch
-   * the click started is not on the page the instant the click returns. Waits until no document,
-   * script, fetch or XHR request is outstanding and nothing has started or ended for a quiet window, and
-   * never longer than the cap, so a page that polls forever costs one cap rather than a hang. A
-   * request already open for longer than the cap before the action is a long poll, not its effect.
-   */
-  /**
-   * Waits until no request is pending and none has started for the quiet window, at most
-   * `timeout`. The window starts no earlier than this call, so an action's own requests, which
-   * can start just after its input, are waited for. `again`: the page has had no action since an
-   * earlier settle, so if no request started since that one found quiet, the page is still quiet.
+   * Start a fresh quiet window after input so late requests can deliver their results.
+   * For a read without intervening input, `again` reuses a quiet window and `recent` also
+   * reuses a recent timeout on the same document. Explicit waits supply their own timeout.
    */
   private async settle(
     tab: Tab,
     signal?: AbortSignal,
-    timeout = SETTLE_MAX_MILLISECONDS,
-    /** A page found quiet since needs no new window; `recent` also skips one just waited for. */
-    again: boolean | "recent" = false,
+    { timeout, again }: { timeout?: number; again?: true | "recent" } = {},
   ) {
     const started = performance.now();
     const { quietAt, settledAt } = tab.network;
@@ -1277,7 +1267,8 @@ export class BrowserModule {
         started - began > SETTLE_MAX_MILLISECONDS
       )
         tab.network.pending.delete(request);
-    const limit = tab.network.busy ? Math.min(timeout, BUSY_SETTLE_MAX_MILLISECONDS) : timeout;
+    const limit =
+      timeout ?? (tab.network.busy ? BUSY_SETTLE_MAX_MILLISECONDS : SETTLE_MAX_MILLISECONDS);
     for (;;) {
       const now = performance.now();
       const quiet =
@@ -1290,7 +1281,15 @@ export class BrowserModule {
         return true;
       }
       if (tab.dialog || tab.page.isClosed() || signal?.aborted) return false;
-      if (now - started >= limit) {
+      // After a timeout, a polling page may never give us a full quiet window.
+      // Return the observation between requests without declaring the page quiet.
+      const pollingGap =
+        timeout === undefined &&
+        tab.network.busy &&
+        now - started >= 2 * SETTLE_QUIET_MILLISECONDS &&
+        tab.network.pending.size === 0 &&
+        now - tab.network.activity >= 20;
+      if (pollingGap || now - started >= limit) {
         tab.network.settledAt = now;
         tab.network.busy = true;
         return false;
@@ -1447,7 +1446,7 @@ export class BrowserModule {
           // answer's values on a page the agent has just read; it waits for no network.
           if (!(options.search && parsed))
             await this.timings.measure("settle", () =>
-              this.settle(tab, undefined, SETTLE_MAX_MILLISECONDS, parsed ? "recent" : true),
+              this.settle(tab, undefined, { again: parsed ? "recent" : true }),
             );
         }
         const observation = await this.timings.measure("observation", () =>
@@ -2171,7 +2170,7 @@ export class BrowserModule {
                 target,
                 this.timeout,
                 guard,
-                (timeout) => this.settle(tab, signal, timeout),
+                (timeout) => this.settle(tab, signal, { timeout }),
                 () => {
                   // A request pending for long is a long poll or a stream, not the page loading.
                   const now = performance.now();

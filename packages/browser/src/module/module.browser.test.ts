@@ -1023,3 +1023,31 @@ test("a login changed after username entry is refused before password entry", as
     await new Promise<void>((resolve) => changed.close(() => resolve()));
   }
 });
+
+test("a polling page returns local changes early and still waits for the save request", async () => {
+  const s = await setup({ humanInput: false });
+  try {
+    const opened = await open(s.a, "/polling");
+    const id = tab(opened);
+    const click = (name: string) =>
+      s.a.execute("browser_act", {
+        tab: id,
+        action: { type: "click", target: ref(opened, name) },
+      });
+    const shown = await click("Show");
+    assert.match(shown.observation!.text, /Shown/);
+    const saved = await click("Save");
+    assert.match(saved.observation!.text, /Saved as REF-710/);
+    const elapsed = measured(shown)
+      .spans.filter((span) => span.stage === "settle")
+      .reduce((ms, span) => ms + span.durationMilliseconds, 0);
+    assert.ok(elapsed < 400, `settling took ${elapsed} ms`);
+    const wait = await s.a.execute("browser_act", {
+      tab: id,
+      action: { type: "wait", settle: true, timeoutMs: 350 },
+    });
+    assert.match(wait.message ?? "", /did not settle/u);
+  } finally {
+    await s.close();
+  }
+});

@@ -140,6 +140,17 @@ export async function createBrowserFixture() {
       );
       return;
     }
+    if (path.pathname === "/polling") {
+      response.end(`<!doctype html><title>Polling</title>
+        <button onclick="document.querySelector('output').textContent='Shown'">Show</button>
+        <button onclick="fetch('/receipt').then(r=>r.text()).then(t=>document.querySelector('output').textContent=t)">Save</button>
+        <output></output><script>setInterval(()=>fetch('/ping').then(r=>r.text()),60)</script>`);
+      return;
+    }
+    if (path.pathname === "/ping") {
+      response.end("OK");
+      return;
+    }
     if (path.pathname === "/local-toggle") {
       // A click that changes the page without a request.
       response.end(
