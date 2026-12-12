@@ -437,12 +437,23 @@ export class PageSession {
    */
   async named(target: NamedTarget, typing: boolean, signal: AbortSignal) {
     if (!this.latest) return { error: "Read the page first: there is no page to find it in." };
-    const found = resolveNamed(this.latest, target, typing);
+    const before = this.latest;
+    const found = resolveNamed(before, target, typing);
     if ("ref" in found) return found;
     const session = await this.open(signal);
     await sleep(NAMED_RETRY_MILLISECONDS, undefined, { signal });
     const page = await session.snapshot();
     this.saw(page);
+    if (
+      page.dialog ||
+      new URL(before.url).origin !== new URL(page.url).origin ||
+      before.tabs.find((t) => t.active)?.index !== page.tabs.find((t) => t.active)?.index
+    ) {
+      this.resetView();
+      throw new Error(
+        "Page changed during lookup. Read the new site, tab or dialog before continuing.",
+      );
+    }
     return resolveNamed(page, target, typing);
   }
 

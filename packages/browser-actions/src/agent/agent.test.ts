@@ -2279,3 +2279,30 @@ for (const scenario of [
     );
   });
 }
+
+test("workflow menu lookup stops if a delayed option appears on another origin", async () => {
+  const site = shop();
+  const browser: BrowserCapability = {
+    ...site.capability,
+    async execute(name, input, signal) {
+      const result = await site.capability.execute(name, input, signal);
+      if (name === "browser_observe" && result.observation && site.acts().length > 0) {
+        result.observation.url = "https://other.test/";
+        result.observation.text = '- button "Newest" [ref=k2:e1]';
+      }
+      return result;
+    },
+  };
+  const { model } = scripted([
+    () => ({ calls: [call("page_run", { code: 'await page.choose("Show more","Newest")' })] }),
+    () => ({ calls: [report("Stopped", [], "blocked")] }),
+  ]);
+  const result = await agent({
+    model,
+    toolMode: "workflow",
+    browser,
+    start: { url: "https://shop.test/" },
+  }).run().result;
+  assert.equal(result.failure, undefined, result.error);
+  assert.equal(site.acts().length, 1);
+});
