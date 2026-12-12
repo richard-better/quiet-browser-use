@@ -41,6 +41,21 @@ With `toolMode: "javascript"`, the equivalent arguments are
 Use a single operation to inspect a result before choosing the next step. Each call accepts up
 to 12 operations. The JavaScript runs in a fresh QuickJS context with a checked page API and
 no DOM or network access. Both modes use the same action and report checks as the mixed agent.
+
+When the only remaining task is to open a known destination, supply `finish` alongside
+`code` or `steps` to save a model turn. Choose text specific to the destination.
+
+```json
+{
+  "code": "await page.click('View order')",
+  "finish": { "whenShown": "Order details", "answer": "Opened order details." }
+}
+```
+
+The host checks the page after the last click and submits the report through the normal
+evidence checks. A failed click, a missing match or a change of site leaves the result for
+inspection. If the task asks for information you have yet to read, use a separate `report`.
+
 See the [benchmark](evals/README.md) to compare them.
 
 ## What a host plugs in
