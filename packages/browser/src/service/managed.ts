@@ -162,6 +162,7 @@ export async function createManagedBrowser(options: {
   onHandoff: BrowserModuleOptions["onHandoff"];
   launcher: BrowserLauncher;
   adBlocker?: BrowserModuleOptions["adBlocker"];
+  adaptiveSettle?: boolean;
   humanInput?: boolean;
   tracer?: BrowserModuleOptions["tracer"];
   /** The headless browser failure videos are encoded in; Patchright's own Chromium by default. */
@@ -183,6 +184,7 @@ export async function createManagedBrowser(options: {
       procedures: new SiteProcedures(join(options.stateDirectory, "procedures")),
       sessions: accountSessions,
       credentials: options.credentials,
+      adaptiveSettle: options.adaptiveSettle,
       tracer: options.tracer,
       artifactDirectory: join(options.stateDirectory, "artifacts"),
       onHandoff: options.onHandoff,

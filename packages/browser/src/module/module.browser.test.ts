@@ -220,6 +220,26 @@ test("an action's observation waits for the fetch it started, but not for a long
   }
 });
 
+test("adaptive settling reads local changes and waits for a new receipt request", async () => {
+  const s = await setup({ humanInput: false, adaptiveSettle: true });
+  try {
+    for (const [path, name, expected] of [
+      ["/local-toggle", "Show", /Shown/],
+      ["/late-receipt", "Save", /Saved as REF-710/],
+      ["/polling", "Save", /Saved as REF-710/],
+    ] as const) {
+      const opened = await open(s.a, path);
+      const result = await s.a.execute("browser_act", {
+        tab: tab(opened),
+        action: { type: "click", target: ref(opened, name) },
+      });
+      assert.match(result.observation!.text, expected);
+    }
+  } finally {
+    await s.close();
+  }
+});
+
 test("an action's observation does not wait again for a network the action found quiet", async () => {
   const s = await setup({ humanInput: false });
   try {

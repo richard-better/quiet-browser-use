@@ -26,6 +26,8 @@ export async function startTestBrowserService(options: {
   timezoneId?: TestBrowserServiceOptions["timezoneId"];
   sites?: TestBrowserServiceOptions["sites"];
   tracer?: Tracer;
+  /** Shorter quiet windows for local actions without new network activity. */
+  adaptiveSettle?: boolean;
 }) {
   const managed = await createManagedBrowser({
     stateDirectory: options.stateDirectory,
@@ -38,6 +40,7 @@ export async function startTestBrowserService(options: {
     }),
     credentials: options.credentials ?? noCredentials,
     onHandoff: options.onHandoff ?? (async () => {}),
+    adaptiveSettle: options.adaptiveSettle,
     tracer: options.tracer,
   });
   try {

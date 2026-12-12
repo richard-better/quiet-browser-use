@@ -21,6 +21,8 @@ export type TestBrowserServiceOptions = {
   sites?: readonly { origin: string; fetch(request: Request): Promise<Response> }[];
   /** Receives the browser's spans: each tool call and its stages, such as settle and observation. */
   tracer?: Tracer;
+  /** Shorter quiet windows for local actions without new network activity. */
+  adaptiveSettle?: boolean;
 };
 
 export declare function startTestBrowserService(options: TestBrowserServiceOptions): Promise<{

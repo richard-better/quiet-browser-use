@@ -38,7 +38,13 @@ export function browserModuleTests() {
     await rm(directory, { recursive: true, force: true });
   });
   /** A module with owner and agent contexts, and a task bound to every identity. */
-  async function setup(options: { humanInput?: boolean; evidenceEncoder?: EvidenceEncoder } = {}) {
+  async function setup(
+    options: {
+      adaptiveSettle?: boolean;
+      humanInput?: boolean;
+      evidenceEncoder?: EvidenceEncoder;
+    } = {},
+  ) {
     const owner = await browser.newContext();
     const agent = await browser.newContext();
     const handoffs: string[] = [];
@@ -51,6 +57,7 @@ export function browserModuleTests() {
       credentials: fixture.credentials,
       artifactDirectory: directory,
       timeoutMs: 1500,
+      adaptiveSettle: options.adaptiveSettle,
       humanInput: options.humanInput,
       evidenceEncoder: options.evidenceEncoder,
       // A test that encodes videos gets the separate headless browser the service starts.

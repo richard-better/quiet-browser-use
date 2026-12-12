@@ -256,6 +256,8 @@ export type BrowserSessions = {
 export type BrowserModuleOptions = {
   /** Receives a span for each tool call and each of its stages; absent, no spans. */
   tracer?: Tracer;
+  /** Shorter quiet windows for local actions without new network activity. */
+  adaptiveSettle?: boolean;
   procedures?: SiteProcedures;
   sessions: BrowserSessions;
   credentials: CredentialAccess;
@@ -1239,7 +1241,11 @@ export class BrowserModule {
   private async settle(
     tab: Tab,
     signal?: AbortSignal,
-    { timeout, again }: { timeout?: number; again?: true | "recent" } = {},
+    {
+      timeout,
+      again,
+      localSince,
+    }: { timeout?: number; again?: true | "recent"; localSince?: number } = {},
   ) {
     const started = performance.now();
     const { quietAt, settledAt } = tab.network;
@@ -1271,9 +1277,10 @@ export class BrowserModule {
       timeout ?? (tab.network.busy ? BUSY_SETTLE_MAX_MILLISECONDS : SETTLE_MAX_MILLISECONDS);
     for (;;) {
       const now = performance.now();
+      const local = localSince !== undefined && tab.network.committed < localSince;
+      const windowMs = local && tab.network.activity < localSince ? 40 : SETTLE_QUIET_MILLISECONDS;
       const quiet =
-        tab.network.pending.size === 0 &&
-        now - Math.max(started, tab.network.activity) >= SETTLE_QUIET_MILLISECONDS;
+        tab.network.pending.size === 0 && now - Math.max(started, tab.network.activity) >= windowMs;
       if (quiet) {
         tab.network.quietAt = now;
         tab.network.settledAt = now;
@@ -1286,7 +1293,7 @@ export class BrowserModule {
       const pollingGap =
         timeout === undefined &&
         tab.network.busy &&
-        now - started >= 2 * SETTLE_QUIET_MILLISECONDS &&
+        now - started >= (local ? 100 : 2 * SETTLE_QUIET_MILLISECONDS) &&
         tab.network.pending.size === 0 &&
         now - tab.network.activity >= 20;
       if (pollingGap || now - started >= limit) {
@@ -1978,6 +1985,11 @@ export class BrowserModule {
       this.checkControl(task, tab, signal);
       const guard = () => this.checkControl(task, tab, signal);
       try {
+        const localSince =
+          this.options.adaptiveSettle &&
+          !["navigate", "back", "forward", "reload", "wait", "dialog"].includes(action.type)
+            ? performance.now()
+            : undefined;
         const dispatch = async () => {
           switch (action.type) {
             case "navigate":
@@ -2201,7 +2213,7 @@ export class BrowserModule {
         await this.drainDownloads(task, tab, signal);
         if (observeAfter)
           await this.timings.measure("settle", async () => {
-            await this.settle(tab, signal);
+            await this.settle(tab, signal, { localSince });
             if (!tab.dialog) await animationsEnd(page);
           });
         if (action.type === "scroll") {

@@ -73,10 +73,12 @@ const agentNames = {
   json: "quiet-agent-json",
   javascript: "quiet-agent-js",
   workflow: "quiet-agent-workflow",
+  adaptive: "quiet-agent-adaptive",
 } as const;
 export const quietAgentArm = agentArm("mixed");
-export function agentArm(toolMode: keyof typeof agentNames): Arm {
-  const name = agentNames[toolMode];
+export function agentArm(variant: keyof typeof agentNames): Arm {
+  const name = agentNames[variant];
+  const toolMode = variant === "adaptive" ? "javascript" : variant;
   return {
     name,
     async version() {
@@ -112,6 +114,7 @@ export function agentArm(toolMode: keyof typeof agentNames): Arm {
       const service = await startTestBrowserService({
         tracer,
         stateDirectory: run.directory,
+        adaptiveSettle: variant === "adaptive",
         identities: ["temporary"],
         headless: run.chromium.headless,
         executablePath: run.chromium.executablePath,
