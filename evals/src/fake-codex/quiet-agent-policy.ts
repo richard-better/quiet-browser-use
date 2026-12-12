@@ -110,6 +110,10 @@ function act(request: RequestView, task: TrackA, page: string): FakeTurn | undef
       const submit = refOf(page, "button", "Submit");
       const code = task.family === "shadow-form" ? task.code : /REF-\d+/u.exec(page)?.[0];
       if (!field || !submit || !code) return undefined;
+      if (request.instructions.includes("page.form("))
+        return call("page_run", {
+          code: `await page.form({"Reference":${JSON.stringify(code)}},"Submit")`,
+        });
       return call("page_act", {
         actions: [
           { type: "type", ref: field, text: code },
@@ -118,9 +122,14 @@ function act(request: RequestView, task: TrackA, page: string): FakeTurn | undef
       });
     }
     case "portal-menu": {
-      const format = task.format && refOf(page, "button", task.format);
+      const format =
+        task.format && (refOf(last, "button", task.format) ?? refOf(page, "button", task.format));
       if (format) return call("page_act", { actions: [{ type: "click", ref: format }] });
       const menu = refOf(page, "button", "Export menu");
+      if (menu && task.format && request.instructions.includes("page.choose("))
+        return call("page_run", {
+          code: `await page.choose("Export menu",${JSON.stringify(task.format)})`,
+        });
       return menu ? call("page_act", { actions: [{ type: "click", ref: menu }] }) : undefined;
     }
     case "virtual-list": {

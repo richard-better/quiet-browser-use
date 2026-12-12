@@ -97,6 +97,7 @@ const CHAT_CAPABLE: readonly ArmName[] = [
   ...CHAT_ARMS,
   "quiet-agent-json",
   "quiet-agent-js",
+  "quiet-agent-workflow",
   "quiet-agent-base",
   "browse-execute",
   "browse-plain",
@@ -261,6 +262,7 @@ const arms: Record<ArmName, Arm> = {
   "quiet-agent": quietAgentArm,
   "quiet-agent-json": agentArm("json"),
   "quiet-agent-js": agentArm("javascript"),
+  "quiet-agent-workflow": agentArm("workflow"),
   "quiet-agent-base": baseAgentArm(ROOT, options.base),
 };
 

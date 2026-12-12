@@ -44,6 +44,12 @@ const JS = `Write an async JavaScript body in code. Await each page operation in
 - For same-page forms, await page.batch([{op:"fill",target:"City",text:"Oslo"},{op:"click",target:"Search"}]) reads once at the end.
 Also page.fill(target,text,submitBoolean?), page.read(partNumber?,fullBoolean?), page.navigate(url), page.back(), page.hover(target), page.press(key), page.select(target,value), page.extract(terms), page.scroll(direction,pixels?,ref?), page.wait({text,gone?,timeoutMs?} or {seconds}), page.screenshot(labels?), page.clickAt(x,y), page.dialog(accept,text?), page.switchTab(index), page.upload(ref,artifact), page.handoff(reason).`;
 
+const WORKFLOW = `Prefer these checked helpers inside page_run. Combine them with page.find or page.extract when you know what evidence to look for.
+- await page.search("Oslo") fills the unique search field and presses Enter. Give a second argument to specify its name or ref.
+- await page.form({"From":"Oslo","To":"Paris"},"Search") fills text fields in order and clicks the optional final button. Use page.choose("Trip type","One way") for a select or menu.
+- await page.filters({"Nonstop":true,"Overnight":false}) sets named checkboxes. Verify the resulting selections.
+- return await page.table(8) reads up to eight rows including headers with evidence refs.`;
+
 const JSON_STEPS = `Write steps as JSON. Examples:
 - One step: {"steps":[{"op":"click","target":"k3:e12"}]}
 - Search with Enter: {"steps":[{"op":"fill","target":"Search","text":"Oslo","submit":true},{"op":"find","text":["Price","Duration"]}]}
@@ -102,7 +108,15 @@ export function systemPrompt(options: {
   return [
     "You do one task on the web in a browser tab of your own, with the page tools. Your first message is the task; it is all you know about the work.",
     adapt(PAGE),
-    adapt(completion(mixed ? MIXED : PROGRAM + "\n" + (mode === "javascript" ? JS : JSON_STEPS))),
+    adapt(
+      completion(
+        mixed
+          ? MIXED
+          : PROGRAM +
+              "\n" +
+              (mode === "json" ? JSON_STEPS : mode === "workflow" ? JS + "\n" + WORKFLOW : JS),
+      ),
+    ),
     adapt(options.access === "public" ? PUBLIC_LIMITS : OWNER_LIMITS),
     (mixed
       ? `Finish with ${REPORT_TOOL}; it is the only way your work reaches whoever started you, and a plain final answer is never seen. `

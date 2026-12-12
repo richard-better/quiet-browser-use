@@ -593,7 +593,7 @@ export function agentTools(options: {
   ];
 
   if (!options.toolMode || options.toolMode === "mixed") return tools;
-  const js = options.toolMode === "javascript";
+  const js = options.toolMode !== "json";
   const run = tool(
     "page_run",
     js
@@ -613,6 +613,7 @@ export function agentTools(options: {
           return handle(args, stepId, signal);
         },
         input,
+        options.toolMode === "workflow",
       );
       return finishAction(outcome, input.finish, signal);
     },

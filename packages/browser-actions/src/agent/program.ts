@@ -2,9 +2,10 @@ import { SNAPSHOT_REF, browserWaitFields } from "@quietlabs/browser-contract";
 import { z } from "zod";
 import type { PageSession } from "./page-session";
 import { extractFields, queries } from "./page-run";
+import { workflowMethods, workflowPlan, tableRows } from "./workflow";
 import type { Outcome } from "./tools";
 
-export type ToolMode = "mixed" | "json" | "javascript";
+export type ToolMode = "mixed" | "json" | "javascript" | "workflow";
 const target = {
   target: z.string().min(1),
   role: z.string().optional(),
@@ -70,9 +71,11 @@ const stepsSchema = z.array(step).min(1).max(12);
 export const jsonProgram = z.object({ steps: stepsSchema, batch: z.boolean().optional() });
 export const jsProgram = z.object({ code: z.string().min(1).max(16000) });
 
-const facade = `
+const facade = (workflow: boolean) => `
+ ${workflow ? 'const workflow=async input=>parse(await call("workflow",stringify(input)));' : ""}
  const send = async step => parse(await call("step", stringify(step)));
  const page = Object.freeze({
+   ${workflow ? workflowMethods : ""}
    click:(target,role)=>send({op:"click",target,role}),
    hover:(target,role)=>send({op:"hover",target,role}),
    fill:(target,text,submit)=>send({op:"fill",target,text,submit}),
@@ -118,6 +121,7 @@ export async function executeProgram(
   input: (z.infer<typeof jsonProgram> | z.infer<typeof jsProgram>) & {
     finish?: { whenShown: string };
   },
+  workflow = false,
 ): Promise<Outcome> {
   let count = 0;
   let last: Outcome | undefined;
@@ -170,19 +174,45 @@ export async function executeProgram(
     if (op === "extract") last.text = extractFields(s.text, last.text);
     return last.text;
   };
+  const runWorkflow = async (value: unknown) => {
+    if (boundary)
+      throw new Error("Inspect the new origin, tab, screenshot or dialog before continuing.");
+    const plan = workflowPlan(value, page.latestSnapshot());
+    if (plan.limit !== undefined) {
+      await run([{ op: "read" }]);
+      if (!last || boundary) return last?.text ?? "";
+      last.text = tableRows(page.latestSnapshot()!.full, plan.limit);
+      page.resetView();
+      return last.text;
+    }
+    const steps = stepsSchema.parse(plan.steps);
+    if (plan.batch) return run(steps);
+    if (count + steps.length > 12) throw new Error("At most 12 operations per program.");
+    let text = "";
+    for (const s of steps) {
+      if (plan.option && s === steps.at(-1) && s.op === "click" && !boundary) {
+        const found = await page.named({ name: plan.option, exact: true }, false, signal);
+        if ("error" in found) throw new Error(found.error);
+        s.target = found.ref;
+      }
+      text = await run([s]);
+    }
+    return text;
+  };
   try {
     if ("steps" in input) {
       if (input.batch) await run(input.steps);
       else for (const s of input.steps) await run([s]);
     } else {
       const { ScriptRuntime } = await import("@quietlabs/browser-sandbox");
-      const runtime = new ScriptRuntime(facade, { cpuMs: 500, timeoutMs: 60000 });
+      const runtime = new ScriptRuntime(facade(workflow), { cpuMs: 500, timeoutMs: 60000 });
       const result = await runtime.run(
         id,
         input.code,
         async (method, value) => {
           if (method === "step") return run([step.parse(value)]);
           if (method === "batch") return run(jsonProgram.shape.steps.parse(value));
+          if (workflow && method === "workflow") return runWorkflow(value);
           throw new Error("Unknown page operation.");
         },
         { signal },

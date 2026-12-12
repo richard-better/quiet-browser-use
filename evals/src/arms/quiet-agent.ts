@@ -68,15 +68,15 @@ export function approveOn(origin: string) {
   };
 }
 
+const agentNames = {
+  mixed: "quiet-agent",
+  json: "quiet-agent-json",
+  javascript: "quiet-agent-js",
+  workflow: "quiet-agent-workflow",
+} as const;
 export const quietAgentArm = agentArm("mixed");
-
-export function agentArm(toolMode: "mixed" | "json" | "javascript"): Arm {
-  const name =
-    toolMode === "mixed"
-      ? "quiet-agent"
-      : toolMode === "json"
-        ? "quiet-agent-json"
-        : "quiet-agent-js";
+export function agentArm(toolMode: keyof typeof agentNames): Arm {
+  const name = agentNames[toolMode];
   return {
     name,
     async version() {

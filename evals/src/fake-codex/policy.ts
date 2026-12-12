@@ -711,6 +711,7 @@ export const scriptedBrowserAgent: Policy = (request) => {
   if (
     !request.tools.includes("report") ||
     request.tools.includes("page_act") ||
+    turn.call?.name === "page_run" ||
     !turn.call?.name.startsWith("page_")
   )
     return turn;

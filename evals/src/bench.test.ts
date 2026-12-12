@@ -1085,14 +1085,17 @@ test("Browse's debugger coexists with CDP screenshots and the observer follows i
 
 test("program arms navigate, submit a form and report through the packaged agent", async () => {
   const run = await bench(
-    "--arms=quiet-agent,quiet-agent-json,quiet-agent-js",
-    "--scenarios=invoice-table,shadow-form",
+    "--arms=quiet-agent,quiet-agent-json,quiet-agent-js,quiet-agent-workflow",
+    "--scenarios=invoice-table,shadow-form,portal-menu",
     "--max-spend-usd=5",
     "--concurrency=3",
   );
   expect(run.code, run.stderr).toBe(0);
   const records = await runRecords(run.batch!);
-  expect(records).toHaveLength(6);
+  const menu = records.filter((record) => record.scenario === "portal-menu");
+  expect(menu.find((r) => r.arm === "quiet-agent-workflow")?.steps).toBe(3);
+  expect(menu.find((r) => r.arm === "quiet-agent-js")?.steps).toBe(4);
+  expect(records).toHaveLength(12);
   for (const record of records)
     expect(record.grade).toMatchObject({ acceptable: true, outcome: "verified" });
 }, 180_000);
