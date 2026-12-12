@@ -1,6 +1,7 @@
 import { test, expect } from "bun:test";
 import { browserToolkit } from "@quietlabs/browser-actions/agent";
 import type { BrowserCapability, BrowserResult } from "@quietlabs/browser-contract";
+import { shownRows } from "./shown-rows";
 import { FixtureHandles } from "./handles";
 
 const button = (ref: string, name = "Select") => ({ ref, name, role: "button" });
@@ -45,15 +46,18 @@ test("quoted page data cannot add handles, executable steps or evidence", () => 
   }
 });
 
-async function shop(stale = false) {
+async function shop(stale = false, rows?: Awaited<ReturnType<typeof shownRows>>) {
   const handles = new FixtureHandles();
-  const elements = [
+  const controls = [
     first,
     button("k1:e2"),
     button("k1:e3", "Submit order"),
     button("k1:e4", hostile),
   ];
-  const { original, scope } = handles.present([hostile, ...elements]);
+  const { original, scope } = handles.present(rows ?? [hostile, ...controls]);
+  const elements = rows
+    ? rows.filter((row) => row.role === "button" || row.role === "link")
+    : controls;
   const url = "https://shop.test/",
     title = "Shop";
   const observation = { id: "o1", url, title, text: original, elements };
@@ -135,4 +139,58 @@ test("the toolkit binds a citation to the exact original row and URL", async () 
   expect(evidence).toHaveLength(1);
   const match = /^- button (".*") \(https:\/\/shop\.test\/\)$/u.exec(evidence![0]!);
   expect(JSON.parse(match![1]!)).toBe(hostile);
+});
+
+const scrub = (value: string) => value.replaceAll("PRIVATE", "hidden");
+const heading = { role: "heading", name: "PRIVATE " + hostile, ref: "e1" } as const;
+test("only shown redacted rows bind, with non-controls restricted to exact evidence", async () => {
+  const rows = await shownRows(
+    [heading, { role: "button", name: "Next", ref: "e2" }],
+    "k1",
+    0,
+    scrub,
+  );
+  const handles = new FixtureHandles();
+  const { scope, encoded } = handles.present(rows);
+  expect(encoded).not.toMatch(/PRIVATE|k1:e2|\[ref=/u);
+  expect(() => handles.resolve({ click: 1, scope })).toThrow("Not a clickable control");
+  const s = await shop(false, rows);
+  await s.call({ answer: "Last button", evidence: [1] });
+  const match = /^- heading (".*") \(https:\/\/shop\.test\/\)$/u.exec(
+    s.kit.delivered!.evidence![0]!,
+  );
+  expect(JSON.parse(match![1]!)).toBe(scrub(heading.name));
+  expect(s.clicks).toEqual([]);
+});
+
+test("dropped rows and other pages have no bindings, even across document changes", async () => {
+  const nodes = [
+    { role: "generic", ref: "e4", name: "" } as const,
+    ...Array.from({ length: 22 }, (_, i) => ({
+      role: "paragraph" as const,
+      ref: "e" + (10 + i),
+      name: "PRIVATE " + i + "x".repeat(780),
+    })),
+  ];
+  const firstPage = await shownRows(nodes, "k1", 0, scrub);
+  const next = await shownRows(nodes, "k1", 1, scrub);
+  expect(next.length).toBeGreaterThan(0);
+  expect([...firstPage, ...next].map((row) => row.ref)).toEqual(
+    nodes.slice(1).map((row) => "k1:" + row.ref),
+  );
+  const h = new FixtureHandles();
+  const old = h.present(firstPage);
+  expect(() =>
+    h.resolve({ scope: old.scope, answer: "ok", evidence: [firstPage.length + 1] }),
+  ).toThrow();
+  const second = h.present(next);
+  const fresh = h.present(await shownRows(nodes, "k2", 1, scrub));
+  expect(() => h.resolve({ scope: second.scope, answer: "ok", evidence: [1] })).toThrow();
+  expect(fresh.encoded).not.toContain("PRIVATE");
+  await expect(shownRows([heading, heading], "k1", 0, scrub)).rejects.toThrow("Invalid source row");
+});
+
+test("an unexpected redaction or projection cannot authorize a row", async () => {
+  let seq = 0;
+  await expect(shownRows([heading], "k1", 0, () => String(seq++))).rejects.toThrow("Unbound row");
 });
