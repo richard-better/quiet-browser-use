@@ -171,6 +171,7 @@ export async function executeProgram(
       steps.some((step) => "optional" in step && step.optional)
     )
       last.canFinish = false;
+    if (op === "read") last.explicitRead = true;
     if (op === "extract") last.text = extractFields(s.text, last.text);
     return last.text;
   };

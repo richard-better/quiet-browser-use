@@ -44,7 +44,7 @@ const JS = `Write an async JavaScript body in code. Await each page operation in
 - For same-page forms, await page.batch([{op:"fill",target:"City",text:"Oslo"},{op:"click",target:"Search"}]) reads once at the end.
 Also page.fill(target,text,submitBoolean?), page.read(partNumber?,fullBoolean?), page.navigate(url), page.back(), page.hover(target), page.press(key), page.select(target,value), page.extract(terms), page.scroll(direction,pixels?,ref?), page.wait({text,gone?,timeoutMs?} or {seconds}), page.screenshot(labels?), page.clickAt(x,y), page.dialog(accept,text?), page.switchTab(index), page.upload(ref,artifact), page.handoff(reason).`;
 
-const WORKFLOW = `Prefer these checked helpers inside page_run. Combine them with page.find or page.extract when you know what evidence to look for.
+const WORKFLOW = `Large snapshots are excerpts. Missing items may be omitted. Use page.find for a term or page.read() for the complete part. Prefer these checked helpers inside page_run. Combine them with page.find or page.extract when you know what evidence to look for.
 - await page.search("Oslo") fills the unique search field and presses Enter. Give a second argument to specify its name or ref.
 - await page.form({"From":"Oslo","To":"Paris"},"Search") fills text fields in order and clicks the optional final button. Use page.choose("Trip type","One way") for a select or menu.
 - await page.filters({"Nonstop":true,"Overnight":false}) sets named checkboxes. Verify the resulting selections.

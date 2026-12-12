@@ -2188,3 +2188,38 @@ test("a script cannot finish with unchanged page text or invented output", async
   assert.equal(result.status, "blocked", result.error);
   assert.equal(result.steps, 3);
 });
+
+test("workflow excerpts leave a full read and original evidence available", async () => {
+  const site = shop();
+  const browser: BrowserCapability = {
+    ...site.capability,
+    async execute(name, input, signal) {
+      const result = await site.capability.execute(name, input, signal);
+      if (result.observation)
+        result.observation.text =
+          Array.from({ length: 260 }, (_, i) => `- link "Entry ${i}" [ref=k1:e${i + 100}]`).join(
+            "\n",
+          ) + "\n- paragraph [ref=k1:e2]: Blue kettle 24 EUR";
+      return result;
+    },
+  };
+  const { model } = scripted([
+    ({ prompt }) => {
+      assert.match(prompt, /Compact view/u);
+      assert.doesNotMatch(prompt, /Entry 235/u);
+      return { calls: [call("page_run", { code: "await page.read()" })] };
+    },
+    ({ results }) => {
+      assert.match(results.at(-1)!, /Entry 235/u);
+      return { calls: [report("24 EUR", ["k1:e2"])] };
+    },
+  ]);
+  const result = await agent({
+    model,
+    toolMode: "workflow",
+    browser,
+    start: { url: "https://shop.test/" },
+  }).run().result;
+  assert.equal(result.status, "done", result.error);
+  assert.match(result.evidence?.[0] ?? "", /Blue kettle 24 EUR/u);
+});

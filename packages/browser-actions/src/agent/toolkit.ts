@@ -123,6 +123,7 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
     options.browser,
     {
       task: options.task,
+      workflow: options.toolMode === "workflow",
       access: options.access,
       ...(options.assigned === undefined ? {} : { assigned: options.assigned }),
       ...(options.ownerRequest === undefined ? {} : { ownerRequest: options.ownerRequest }),

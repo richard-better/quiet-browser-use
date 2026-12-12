@@ -151,6 +151,7 @@ const finishInput = z
 /** What a page tool's step or the report hands back: the model's text and whether it worked. */
 export type Outcome = PageToolDetails & {
   canFinish?: boolean;
+  explicitRead?: boolean;
   text: string;
   image?: { mediaType: string; data: string };
 };
@@ -615,6 +616,14 @@ export function agentTools(options: {
         input,
         options.toolMode === "workflow",
       );
+      if (
+        options.toolMode === "workflow" &&
+        outcome.ok &&
+        !outcome.explicitRead &&
+        !outcome.image &&
+        !outcome.text.startsWith("Program output")
+      )
+        outcome.text = page.compact(outcome.text);
       return finishAction(outcome, input.finish, signal);
     },
   );
