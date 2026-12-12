@@ -72,12 +72,11 @@ export class VisualRecovery {
     const target =
       action?.type === "type"
         ? "field:" + action.ref
-        : action?.type === "click_at"
+        : action?.type === "click_at" && pixels
           ? "point:" + action.x + "," + action.y
           : undefined;
     const repeated = target && this.recent.includes(target);
-    const visual = pixels || action?.type === "click_at";
-    this.recent.push(target ?? (visual ? "shot" : undefined));
+    this.recent.push(target ?? (pixels ? "shot" : undefined));
     if (this.recent.length > 12) this.recent.shift();
     const images = this.recent.filter((x) => x === "shot" || x?.startsWith("point:")).length;
     const stalled = action?.type === "click_at" && pixels && pixels === this.pixels;
@@ -85,7 +84,7 @@ export class VisualRecovery {
     this.unchanged = stalled ? target : undefined;
     this.pixels = pixels;
     this.notice =
-      repeated && images >= 3
+      repeated && images >= 3 && (action?.type === "type" || stalled)
         ? "Repeated edits or clicks on the same target after several screenshots. Check whether the task advanced. Try a different control or method once. If still stuck, report the partial result and blocker."
         : undefined;
   }

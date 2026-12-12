@@ -723,7 +723,7 @@ export class PageSession {
     } else this.failedCall = undefined;
     if (this.recovery && this.recovery === previousRecovery) {
       if (action.type === "click_at" && result.ok) this.pendingPoint = action;
-      else this.recovery.observe(action);
+      else this.recovery.observe(result.ok ? action : undefined);
     }
     return result;
   }

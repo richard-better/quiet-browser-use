@@ -33,3 +33,16 @@ test("different points or changing pixels can drive long canvas workflows", () =
   for (let i = 0; i < 40; i++) progress.observe({ type: "click_at", x: 4, y: 7 }, String(i));
   assert.equal(progress.exhausted, false);
 });
+
+test("a stale coordinate followed by a fresh click that changes the page is progress", () => {
+  const visual = new VisualRecovery();
+  const click = { type: "click_at", x: 1193, y: 162 } as const;
+  visual.observe(undefined, "first");
+  visual.observe(click);
+  visual.observe(undefined, "refreshed");
+  visual.observe(click, "opened");
+  assert.equal(visual.notice, undefined);
+  visual.observe(click, "closed");
+  assert.equal(visual.notice, undefined);
+  assert.equal(visual.exhausted, false);
+});
