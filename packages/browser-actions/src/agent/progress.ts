@@ -4,6 +4,7 @@ import type { PageToolDetails } from "./tools";
 /** Recovery hints only. Repeating a read or a click can be intentional. */
 export class PageProgress {
   private readonly reads: string[] = [];
+  private readonly obstacles: (string | undefined)[] = [];
   private image?: string;
   private point?: { x: number; y: number };
   notice?: string;
@@ -12,7 +13,7 @@ export class PageProgress {
     result: AgentTurnContext["toolResults"][number],
     input: Record<string, unknown> | undefined,
   ) {
-    const { ok, observation } = (result.details as Partial<PageToolDetails> | undefined) ?? {};
+    const { ok, observation, url } = (result.details as Partial<PageToolDetails> | undefined) ?? {};
     this.notice = undefined;
     if (
       ok &&
@@ -25,6 +26,18 @@ export class PageProgress {
         this.notice =
           "Repeated reads returned the same evidence. Use the results already shown, change your approach, or report what is missing.";
     } else this.reads.length = 0;
+
+    // A changed script can keep reaching the same failed step, even with reads in between.
+    const reason =
+      result.toolName === "page_run" && ok === false
+        ? result.content.find((part) => part.type === "text")?.text.split("\n", 1)[0]
+        : undefined;
+    const obstacle = reason ? JSON.stringify([url, reason]) : undefined;
+    if (obstacle && this.obstacles.includes(obstacle))
+      this.notice =
+        "You hit the same obstacle again. Inspect the visible controls or screenshot, then change how you reach the target. Avoid retrying a hidden control. If no route remains, report the blocker.";
+    this.obstacles.push(obstacle);
+    if (this.obstacles.length > 5) this.obstacles.shift();
 
     const pixels = result.content.find((part) => part.type === "image")?.data;
     const { x, y } = typeof observation === "object" ? observation : (input ?? {});

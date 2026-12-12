@@ -2075,3 +2075,25 @@ for (const toolMode of ["json", "javascript"] as const) {
     assert.equal(result.steps, 6);
   });
 }
+
+test("equivalent failures in different scripts prompt a new strategy", async () => {
+  const site = shop();
+  const { model } = scripted([
+    ...[
+      "await page.click('Missing')",
+      "await page.find('Blue')",
+      "await page.click('Missing'); await page.read()",
+    ].map((code) => () => ({ calls: [call("page_run", { code })] })),
+    ({ prompt }) => {
+      assert.match(prompt, /hit the same obstacle again/iu);
+      return { calls: [report("Stopped", [], "blocked")] };
+    },
+  ]);
+  const result = await agent({
+    model,
+    toolMode: "javascript",
+    browser: site.capability,
+    start: { url: "https://shop.test/" },
+  }).run().result;
+  assert.equal(result.failure, undefined, result.error);
+});

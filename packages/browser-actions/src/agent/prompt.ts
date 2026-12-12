@@ -37,8 +37,9 @@ const JS = `Write an async JavaScript body in code. Await each page operation in
 - One step: await page.click("k3:e12")
 - Search with Enter: await page.fill("Search","Oslo",true); return await page.find(["Price","Duration"])
 - Menu: await page.click("k3:e12"); await page.click("One way")
-- Branch: const menu=await page.click("Filters"); if(menu.includes("In stock")) await page.check("In stock",true)
-- Loop: const rows=[]; for(const q of ["Shipping","Returns"]) rows.push(await page.find(q)); return rows
+- Branch on the result instead of spending a turn inspecting it: const menu=await page.click("Filters"); if(menu.includes("In stock")) await page.check("In stock",true)
+- Compare several fields in one search: return await page.extract(["Price","Shipping","Returns"])
+- For a list that loads on scroll, stop as soon as the target appears: let rows=await page.scroll("down"); for(let i=0;i<2 && !rows.includes("Oslo") && !rows.includes('"atBottom":true');i++) rows=await page.scroll("down"); return rows
 - For same-page forms, await page.batch([{op:"fill",target:"City",text:"Oslo"},{op:"click",target:"Search"}]) reads once at the end.
 Also page.fill(target,text,submitBoolean?), page.read(partNumber?,fullBoolean?), page.navigate(url), page.back(), page.hover(target), page.press(key), page.select(target,value), page.extract(terms), page.scroll(direction,pixels?,ref?), page.wait({text,gone?,timeoutMs?} or {seconds}), page.screenshot(labels?), page.clickAt(x,y), page.dialog(accept,text?), page.switchTab(index), page.upload(ref,artifact), page.handoff(reason).`;
 
