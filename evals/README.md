@@ -565,3 +565,28 @@ overlapping these groups. Historical traces lack action arguments, so it counts 
 `browser_act` after a successful `read(0)` program showing an unnamed generic root, and counts
 a subsequent inspection refusal only when that final span failed. Do not add these times to
 the containing tool times.
+
+### Offline browser latency gate
+
+Run from the repository root with the pinned tools and Chromium already installed.
+
+```sh
+cd packages/browser
+mise exec -- node --import tsx src/testing/latency-gate.ts 10
+```
+
+This standalone experiment writes one JSON record per run to stdout. It starts a fresh
+headless Chromium per arm and serves only synthetic pages on loopback. It uses no provider
+or model. It drives the JS toolkit with deterministic local action and finish checks.
+Each repetition rotates the scenario order and reverses the arm order per scenario.
+Compare the sum of candidate `ms` to the sum of baseline `ms`, including failures. Require
+identical evidence for every pair, no failures or unexpected network requests, and a ratio
+of at most 0.5. The timer includes launch, opening, all checks and shutdown. Opening and
+stage times overlap. Do not add them.
+
+The candidate combines the existing unpaced click mode with a test-only replacement of
+the module instance's settle method. It waits for a new exact heading supplied by the
+scenario and falls back to ordinary settling on uncertainty. The fixtures can predict the
+heading, and the record arrives with it. Ordinary pages may do neither. The experiment
+cannot attribute gains to either change separately or establish real-site performance.
+It does not change the browser service or benchmark drivers.
