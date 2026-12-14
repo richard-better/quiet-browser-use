@@ -131,6 +131,40 @@ test("a wait for text keeps waiting while the request that brings it is pending"
   }
 });
 
+test("a wait for several texts ends at the first shown, in a frame attached during the wait", async () => {
+  const s = await setup("<h1>Checkout</h1>");
+  try {
+    const act = (action: Record<string, string | boolean | number | string[]>) =>
+      s.capability.execute("browser_act", { tab: s.tab, action });
+    // A frame from another site, attached after the wait starts, shows one of the texts.
+    const other = fixture.origin.replace("127.0.0.1", "localhost");
+    await s.page.evaluate((src) => {
+      setTimeout(() => {
+        const frame = document.createElement("iframe");
+        frame.src = src;
+        document.body.append(frame);
+      }, 200);
+    }, `${other}/help`);
+    const waited = await act({
+      type: "wait",
+      text: ["Order confirmed", "Invoice help"],
+      timeoutMs: 5_000,
+    });
+    assert.equal(waited.status, "succeeded", waited.message);
+    assert.match(waited.message!, /Text "Invoice help" appeared/);
+    const failed = await act({ type: "wait", text: ["Paid", "Declined"], timeoutMs: 30 });
+    assert.equal(failed.status, "failed");
+    assert.match(failed.message!, /None of the texts "Paid" or "Declined" appeared within 0.03 s/);
+    assert.equal(
+      (await act({ type: "wait", text: ["Paid", "Declined"], gone: true })).status,
+      "succeeded",
+    );
+    assert.equal((await act({ type: "wait", text: Array(6).fill("Paid") })).status, "failed");
+  } finally {
+    await s.close();
+  }
+});
+
 test("waits cover text disappearance, URL glob and regex, element state, settle and timeout", async () => {
   const s = await setup(
     '<p id="loading">Loading</p><button disabled>Continue</button><input type="checkbox" aria-label="Ready">',

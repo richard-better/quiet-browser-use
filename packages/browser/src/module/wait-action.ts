@@ -21,6 +21,29 @@ async function shown(node: Locator) {
     .catch(() => false);
 }
 
+/** Each text shown in some frame of the page, including frames attached during the wait. */
+async function shownTexts(page: Page, texts: string[]) {
+  const frames = page.frames().filter((frame) => !frame.isDetached());
+  return Promise.all(
+    texts.map(async (text) => {
+      const found = await Promise.all(
+        frames.map(async (frame) => {
+          const matches = await frame
+            .getByText(text, { exact: false })
+            .all()
+            .catch(() => []);
+          return (await Promise.all(matches.map((node) => shown(node)))).some(Boolean);
+        }),
+      );
+      return found.some(Boolean);
+    }),
+  );
+}
+
+/**
+ * Waits for one condition of a wait action. What it found, for the result to say, when the wait
+ * was for one of several texts.
+ */
 export async function waitForCondition(
   page: Page,
   action: Extract<BrowserAction, { type: "wait" }>,
@@ -42,6 +65,13 @@ export async function waitForCondition(
     throw new ActionRefused(
       "Choose one wait: text (optional gone), url (optional urlRegex), target and state, or settle:true.",
     );
+  const texts = action.text === undefined ? [] : [action.text].flat();
+  const several = texts.length > 1;
+  const quoted = texts.map((text) => `"${text}"`).join(" or ");
+  const missing = several
+    ? `None of the texts ${quoted} appeared`
+    : `Text ${quoted} did not appear`;
+  const shownStill = several ? `Some of the texts ${quoted}` : `Text ${quoted}`;
   const limit = action.timeoutMs ?? timeout;
   let url: RegExp | undefined;
   if (action.url) {
@@ -87,10 +117,12 @@ export async function waitForCondition(
       break;
     }
     if (url?.test(page.url())) return;
-    if (action.text) {
-      const matches = page.getByText(action.text, { exact: false });
-      const visible = await Promise.all((await matches.all()).map((node) => shown(node)));
-      if (action.gone ? !visible.some(Boolean) : visible.some(Boolean)) return;
+    if (texts.length) {
+      const visible = await shownTexts(page, texts);
+      if (action.gone ? !visible.some(Boolean) : visible.some(Boolean))
+        return several && !action.gone
+          ? `Text "${texts[visible.indexOf(true)]}" appeared.`
+          : undefined;
     }
     if (target) {
       const ready =
@@ -105,17 +137,17 @@ export async function waitForCondition(
     }
     if (await stopped())
       throw new ActionRefused(
-        `Text "${action.text}" ${action.gone ? "is still shown" : "did not appear"}, and the page has not changed for ${STILL_MILLISECONDS / 1000} s. Read the page: what it shows now is probably all it will show.`,
+        `${action.gone ? `${shownStill} ${several ? "are" : "is"} still shown` : missing}, and the page has not changed for ${STILL_MILLISECONDS / 1000} s. Read the page: what it shows now is probably all it will show.`,
       );
     await new Promise((resolve) =>
       setTimeout(resolve, Math.min(50, Math.max(0, deadline - performance.now()))),
     );
   } while (performance.now() < deadline);
   const seconds = `${limit / 1000} s`;
-  const missed = action.text
+  const missed = texts.length
     ? action.gone
-      ? `Text "${action.text}" was still visible after ${seconds}.`
-      : `Text "${action.text}" did not appear within ${seconds}.`
+      ? `${shownStill} ${several ? "were" : "was"} still visible after ${seconds}.`
+      : `${missing} within ${seconds}.`
     : action.url
       ? `The URL did not match "${action.url}" within ${seconds}; it is ${page.url()}.`
       : action.settle

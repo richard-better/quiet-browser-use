@@ -2016,6 +2016,8 @@ export class BrowserModule {
         if (inPage && !tab.dialog) await watchPage(page);
         const localSince = this.options.adaptiveSettle && inPage ? performance.now() : undefined;
         let stillScrolling: string | undefined;
+        /** Which of several texts a wait found. */
+        let waited: string | undefined;
         const dispatch = async () => {
           switch (action.type) {
             case "navigate":
@@ -2202,7 +2204,7 @@ export class BrowserModule {
               );
               break;
             case "wait":
-              await waitForCondition(
+              waited = await waitForCondition(
                 page,
                 action,
                 target,
@@ -2297,6 +2299,7 @@ export class BrowserModule {
           message:
             [
               downloadError,
+              waited,
               stillScrolling,
               coveredClickRecipient
                 ? `After two covered-click refusals, clicked the target's centre with the pointer. The click reached ${coveredClickRecipient}.`

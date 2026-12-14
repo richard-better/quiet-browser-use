@@ -94,7 +94,7 @@ const facade = (mode: ToolMode) => `
    extract:text=>send({op:"extract",text}),
    navigate:url=>send({op:"navigate",url}),
    back:()=>send({op:"back"}),
-   wait:options=>send({op:"wait",...(typeof options==="string"?{text:options}:options)}),
+   wait:options=>send({op:"wait",...(typeof options==="string"||Array.isArray(options)?{text:options}:options)}),
    scroll:(direction="down",pixels,ref)=>send({op:"scroll",direction,pixels,ref}),
    screenshot:labels=>send({op:"screenshot",labels}),
    clickAt:(x,y)=>send({op:"click_at",x,y}),

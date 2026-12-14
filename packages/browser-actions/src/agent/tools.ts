@@ -387,7 +387,7 @@ export function agentTools(options: {
     ),
     act(
       "page_wait",
-      `Wait for text (gone:true for disappearance), a URL glob (urlRegex:true for regex), ref and state, or settle:true. timeoutMs bounds the wait to at most ${MAX_WAIT_MILLISECONDS} ms; wait again if the page is still working. seconds pauses briefly.`,
+      `Wait for text, or up to 5 texts as an array where the first shown ends the wait, such as a result and an error message (gone:true waits for all to disappear); every frame is searched. Or wait for a URL glob (urlRegex:true for regex), ref and state, or settle:true. timeoutMs bounds the wait to at most ${MAX_WAIT_MILLISECONDS} ms; wait again if the page is still working. seconds pauses briefly.`,
       z.object({
         ...browserWaitFields,
         ref: snapshotRef.optional(),

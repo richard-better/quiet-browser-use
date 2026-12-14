@@ -337,6 +337,34 @@ test("a page_wait asked for longer than 10 s waits 10 s", async () => {
   assert.deepEqual(waits, [10_000]);
 });
 
+test("page_wait and page.wait pass several texts through to one wait", async () => {
+  const texts = ["Receipt", "Payment declined"];
+  const waits = (site: ReturnType<typeof shop>) =>
+    site.calls.flatMap(({ input }) => {
+      const action = input.action as { type?: string; text?: unknown } | undefined;
+      return action?.type === "wait" ? [action.text] : [];
+    });
+  const tools = shop();
+  await agent({
+    model: scripted([
+      () => ({ calls: [open] }),
+      () => ({ calls: [call("page_wait", { text: texts })] }),
+    ]).model,
+    browser: tools.capability,
+  }).run().result;
+  assert.deepEqual(waits(tools), [texts]);
+  const program = shop();
+  await agent({
+    model: scripted([
+      () => ({ calls: [call("page_run", { code: `await page.wait(${JSON.stringify(texts)})` })] }),
+    ]).model,
+    toolMode: "javascript",
+    browser: program.capability,
+    start: { url: "https://shop.test/" },
+  }).run().result;
+  assert.deepEqual(waits(program), [texts]);
+});
+
 test("a supported but unfinished report is delivered as partial", async () => {
   const site = shop();
   const verdicts = checks({ complete: [false, false] });
