@@ -85,6 +85,23 @@ See the [benchmark](evals/README.md) to compare them.
 - `scrubber` (`Scrubber`): scrubs credentials from reported request URLs and headers. Default:
   `defaultScrubber`.
 
+## The agent
+
+`createBrowserAgent` in `packages/browser-actions` runs one task on a browser capability until it
+reports. Owner values a task needs typed, such as a phone number or a one-time code, go in
+`variables` rather than the task text:
+
+```ts
+createBrowserAgent({
+  ...options,
+  variables: { phone: { value: ownerPhone, description: "Owner's mobile number" } },
+});
+```
+
+The model reads the names and descriptions and writes `%phone%` in a type action. The value goes
+to the browser through the capability's trusted `setVariables`, the browser types it at dispatch,
+and every result redacts it. `origins: ["https://example.com"]` limits where it may be typed.
+
 ## Benchmark
 
 `evals/` runs the same browser tasks through this package and competing browser agents on one
