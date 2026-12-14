@@ -17,6 +17,7 @@ import type { Page } from "patchright";
 import { annotateColumns } from "./aria-columns";
 import { compactAria, CONTROL_ROLES, markScrollable, scrollingRefs } from "./aria-compact";
 import { annotateHints } from "./aria-hints";
+import { withoutGlyphs } from "./aria-glyphs";
 import { annotateImages } from "./aria-images";
 import { annotateLinks } from "./aria-links";
 import { annotateModals, modalFirst } from "./aria-modal";
@@ -59,7 +60,8 @@ export type AriaObservation = Pick<
 /**
  * The whole page's snapshot. Playwright resolves `aria-ref=` against the latest snapshot of a
  * frame, so every snapshot is of the whole page: one of a single element would leave only that
- * element's refs resolvable.
+ * element's refs resolvable. Every reader of a page's names reads them here: the observation and
+ * the check that an element still has the role and name it was seen with.
  */
 export async function pageSnapshot(page: Page) {
   const deadline = Date.now() + SNAPSHOT_TIMEOUT;
@@ -67,7 +69,10 @@ export async function pageSnapshot(page: Page) {
   // The caller has given the document time to be parsed; a body can exist before that, and a
   // document that never finishes parsing is read as it stands.
   await body.waitFor({ state: "attached", timeout: Math.max(1, deadline - Date.now()) });
-  return body.ariaSnapshot({ mode: "ai", timeout: Math.max(1, deadline - Date.now()) });
+  // Without icon-font glyphs, so the names an action is checked against are the ones shown.
+  return withoutGlyphs(
+    await body.ariaSnapshot({ mode: "ai", timeout: Math.max(1, deadline - Date.now()) }),
+  );
 }
 
 /** The element's line and the lines under it, or undefined when the ref is not on the page. */
