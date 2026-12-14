@@ -13,6 +13,7 @@ export const program = z.object({
     .array(
       z.union([
         z.strictObject({ click: literal, role: literal.optional(), ...conditional }),
+        z.strictObject({ drag: literal, to: literal, role: literal.optional(), ...conditional }),
         z.strictObject({
           fill: literal,
           text: z.string(),
@@ -106,6 +107,14 @@ export async function runPage(
     checkPage();
   };
 
+  /** The ref of a drag's end: given as a ref, or found now by its name and role. */
+  const locate = async (target: string, role?: string) => {
+    if (SNAPSHOT_REF.test(target)) return target;
+    const found = await page.named({ name: target, role }, false, signal);
+    if ("error" in found) throw new Error(found.error);
+    return found.ref;
+  };
+
   try {
     for (const [i, step] of input.steps.entries()) {
       if (step.ifShown && !page.shows(step.ifShown)) {
@@ -124,6 +133,11 @@ export async function runPage(
       } else if ("waitFor" in step) {
         if (!page.shows(step.waitFor))
           await perform({ type: "wait", text: step.waitFor, timeoutMs: 5000 });
+      } else if ("drag" in step) {
+        if (i !== 0 && [step.drag, step.to].some((end) => SNAPSHOT_REF.test(end)))
+          throw new Error("After the first step, use a live name instead of a ref.");
+        const from = await locate(step.drag, step.role);
+        await perform({ type: "drag", ref: from, to: await locate(step.to) });
       } else {
         const typing = "fill" in step;
         const target = typing ? step.fill : step.click;

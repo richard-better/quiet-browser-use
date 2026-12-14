@@ -168,6 +168,7 @@ export const codeLocatorSchema = z.discriminatedUnion("method", [
     })
     .strict(),
   z.object({ method: z.literal("click"), selectors }).strict(),
+  z.object({ method: z.literal("dragTo"), selectors, to: selectors }).strict(),
   z.object({ method: z.literal("fill"), selectors, text }).strict(),
   z.object({ method: z.literal("press"), selectors, key: z.string().min(1).max(80) }).strict(),
   z
@@ -311,6 +312,10 @@ export const pageFacadeSource = `
           ...(has === undefined ? {} : {has:paths.get(has)})}]);
       },
       click: () => locatorCall({method:"click",selectors}),
+      dragTo: target => {
+        if (!paths.has(target)) throw new TypeError("dragTo requires a locator from this page.");
+        return locatorCall({method:"dragTo",selectors,to:paths.get(target)});
+      },
       fill: text => locatorCall({method:"fill",selectors,text}),
       press: async (key, options = {}) => {
         const {count = 1, ...rest} = options;

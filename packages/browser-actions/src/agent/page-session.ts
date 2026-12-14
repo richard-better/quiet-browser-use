@@ -682,6 +682,12 @@ export class PageSession {
     return session ? { tab: session.tab(), url: this.latest?.url } : undefined;
   }
 
+  /** The element of `ref` in `page`, or one read earlier when `page` is the latest. */
+  private elementOf(page: Snapshot, ref: string): AriaElement | undefined {
+    const named = (text: string) => ariaElements(text).find((candidate) => candidate.ref === ref);
+    return named(page.text) ?? (page === this.latest ? this.known.get(ref) : undefined);
+  }
+
   /**
    * The element an action works on: its ref's, or for a click at a point of the screenshot the
    * one there in the latest snapshot, so the check of the click reads what it lands on and not
@@ -693,11 +699,7 @@ export class PageSession {
     action: BrowserAction,
   ): Promise<AriaElement | undefined> {
     const elements = () => ariaElements(page.text);
-    if ("ref" in action && action.ref) {
-      const ref = action.ref;
-      const named = (text: string) => ariaElements(text).find((candidate) => candidate.ref === ref);
-      return named(page.text) ?? (page === this.latest ? this.known.get(ref) : undefined);
-    }
+    if ("ref" in action && action.ref) return this.elementOf(page, action.ref);
     if (action.type !== "click_at") return undefined;
     // It names the click for the check, which a public helper skips only when the element there
     // plainly keeps nothing and is no link (`keepsNothing`). The page may change between this
@@ -900,7 +902,12 @@ export class PageSession {
     const refused = opening && this.refused.get(opening.url);
     if (refused) throw new Error(refused);
     if (page && mayCommit(action)) {
-      const label = besideUnnamed(describeBrowserAction(action, target, page.dialog), target, page);
+      const drop = action.type === "drag" ? this.elementOf(page, action.to) : undefined;
+      const label = besideUnnamed(
+        describeBrowserAction(action, target, page.dialog, drop),
+        target,
+        page,
+      );
       const checks = this.hooks.checks();
       // A public agent holds nothing of the owner's, so a step that plainly keeps nothing needs
       // no check there.

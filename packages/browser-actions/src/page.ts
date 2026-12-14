@@ -18,11 +18,18 @@ export const SNAPSHOT_MARKER = "\n--- page snapshot ---\n";
 export const SUPERSEDED =
   "[Older page snapshot removed; the latest one is further down. Refs from removed snapshots remain valid as evidenceRefs.]";
 
-const MUTATIONS = new Set<BrowserAction["type"]>(["click", "click_at", "type", "select", "check"]);
+const MUTATIONS = new Set<BrowserAction["type"]>([
+  "click",
+  "click_at",
+  "drag",
+  "type",
+  "select",
+  "check",
+]);
 
 /**
- * Whether the site might keep what `action` does: a click (by ref or at a point), typing, a
- * choice, Enter, or accepting a dialog, which is how a page asks to confirm a step it keeps.
+ * Whether the site might keep what `action` does: a click (by ref or at a point), a drag, typing,
+ * a choice, Enter, or accepting a dialog, which is how a page asks to confirm a step it keeps.
  */
 export function mayCommit(action: BrowserAction) {
   return (
@@ -52,12 +59,14 @@ export function keepsNothing(action: BrowserAction, element?: AriaElement) {
 
 /**
  * The action in words: `click button "Place order"`, `type "77449" into textbox "From ZIP"`.
- * `dialog` is the dialog the page shows, which an answer to it is about.
+ * `dialog` is the dialog the page shows, which an answer to it is about; `drop` is the element a
+ * drag ends on.
  */
 export function describeBrowserAction(
   action: BrowserAction,
   element?: AriaElement,
   dialog?: { type: string; message: string },
+  drop?: AriaElement,
 ) {
   let target = "";
   if (element) target = `${element.role} "${element.name}"`;
@@ -71,6 +80,8 @@ export function describeBrowserAction(
       return `${action.checked ? "check" : "uncheck"} ${target}`;
     case "press":
       return `press ${action.key}`;
+    case "drag":
+      return `drag ${target} onto ${drop ? `${drop.role} "${drop.name}"` : action.to}`;
     case "click_at":
       return `click at (${action.x}, ${action.y}) on the screenshot${target ? `, on ${target}` : ""}`;
     case "dialog":

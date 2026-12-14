@@ -28,6 +28,8 @@ export const browserAction = z.discriminatedUnion("type", [
   z.object({ type: z.literal("select"), ref, values: z.array(z.string()).min(1) }),
   z.object({ type: z.literal("check"), ref, checked: z.boolean() }),
   z.object({ type: z.literal("hover"), ref }),
+  /** Presses on the element of `ref`, moves to the element of `to` and releases there. */
+  z.object({ type: z.literal("drag"), ref, to: ref }),
   /** Without `ref`, fills the file chooser the page already opened. */
   z.object({ type: z.literal("upload"), ref: ref.optional(), artifact: z.string().min(1) }),
   z.object({ type: z.literal("press"), key: z.string().min(1) }),

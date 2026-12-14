@@ -712,6 +712,48 @@ test("variables need a browser that takes them, valid names and values, and orig
   });
 });
 
+test("a drag is a kept step named by both of its elements", async () => {
+  const site = shop();
+  const approvals: string[] = [];
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({
+      calls: [call("page_act", { actions: [{ type: "drag", ref: "k1:e3", to: "k1:e2" }] })],
+    }),
+    () => ({ calls: [report("Dragged.", [], "blocked")] }),
+  ]);
+  const result = await agent({
+    model,
+    browser: site.capability,
+    access: "owner",
+    approveStep: async (step) => void approvals.push(step.action),
+  }).run().result;
+  assert.equal(result.failure, undefined, result.error);
+  assert.deepEqual(approvals, ['drag button "Submit order" onto textbox "Reference"']);
+  assert.deepEqual(site.acts().at(-1)?.input, {
+    tab: "k1",
+    action: { type: "drag", target: "k1:e3", to: "k1:e2" },
+  });
+});
+
+test("page_run drags between live names after the step check", async () => {
+  const site = shop();
+  const verdicts = checks({ keeps: 0 });
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_run", { steps: [{ drag: "Show more", to: "Reference" }] })] }),
+    () => ({ calls: [report("Dragged.", [], "blocked")] }),
+  ]);
+  const result = await agent({ model, browser: site.capability, checks: verdicts.checks }).run()
+    .result;
+  assert.equal(result.failure, undefined, result.error);
+  assert.deepEqual(verdicts.asked.commit, ['drag button "Show more" onto textbox "Reference"']);
+  assert.deepEqual(site.acts().at(-1)?.input, {
+    tab: "k1",
+    action: { type: "drag", target: "k1:e8", to: "k1:e2" },
+  });
+});
+
 test("an owner agent needs an approval hook, and a public one takes none", () => {
   const { model } = scripted([]);
   const site = shop();

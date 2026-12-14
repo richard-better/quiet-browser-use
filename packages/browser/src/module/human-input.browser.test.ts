@@ -103,6 +103,36 @@ test("a click on a small button is one trusted click, reached along a visible pa
   }
 });
 
+test("a drag between refs travels the human path with the button held", async () => {
+  const s = await setup(
+    `<div role="button" aria-label="Card" style="position:absolute;left:40px;top:40px;width:80px;height:40px"
+      onpointerdown="document.body.dataset.held='0'">Card</div>
+     <div role="group" aria-label="Done" style="position:absolute;left:400px;top:300px;width:120px;height:120px"
+      onpointerup="if(document.body.dataset.held)document.body.dataset.dropped='yes'">Done</div>
+     <script>document.addEventListener("pointermove", (event) => {
+       if (event.buttons === 1 && document.body.dataset.held)
+         document.body.dataset.held = String(Number(document.body.dataset.held) + 1);
+     });</script>`,
+  );
+  try {
+    const result = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: {
+        type: "drag",
+        target: refNamed(s.observation, "Card"),
+        // A drop zone is no control, so only the page text carries its ref.
+        to: /group "Done" \[ref=([^\]]+)\]/.exec(s.observation.text)![1]!,
+      },
+    });
+    assert.equal(result.status, "succeeded", result.message);
+    assert.equal(await s.page.locator("body").getAttribute("data-dropped"), "yes");
+    const held = Number(await s.page.locator("body").getAttribute("data-held"));
+    assert.ok(held > 3, `${held} pointer moves with the button held`);
+  } finally {
+    await s.close();
+  }
+});
+
 test("a fill types into a plain text input key by key and the value matches", async () => {
   const s = await setup(`<label>Code <input name="code" aria-label="Code" value="old"></label>`);
   try {

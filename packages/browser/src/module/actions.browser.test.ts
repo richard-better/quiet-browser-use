@@ -331,6 +331,83 @@ test("native selection forgives case, spacing and a unique prefix but refuses a 
   }
 });
 
+const POINTER_BOARD = `<div style="display:flex;gap:40px">
+  <div role="button" aria-label="Card A" style="width:80px;height:40px;background:#ccc"
+    onpointerdown="window.dragging='Card A'">Card A</div>
+  <div role="group" aria-label="Todo" style="width:120px;height:120px;border:1px solid"
+    onpointerup="if(window.dragging)document.querySelector('output').textContent=window.dragging+' in Todo'">Todo</div>
+  <div role="group" aria-label="Done" style="width:120px;height:120px;border:1px solid"
+    onpointerup="if(window.dragging)document.querySelector('output').textContent=window.dragging+' in Done'">Done</div>
+</div><output>Waiting</output>`;
+
+test("drag presses on one ref and releases on another", async () => {
+  const s = await setup(POINTER_BOARD);
+  try {
+    const seen = await s.capability.execute("browser_observe", { tab: s.tab });
+    const card = refAt(seen.observation!.text, /button "Card A"/);
+    const done = refAt(seen.observation!.text, /group "Done"/);
+    const self = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "drag", target: card, to: card },
+    });
+    assert.equal(self.status, "failed");
+    const dragged = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "drag", target: card, to: done },
+    });
+    assert.equal(dragged.status, "succeeded", dragged.message);
+    assert.equal(await s.page.locator("output").textContent(), "Card A in Done");
+  } finally {
+    await s.close();
+  }
+});
+
+test("drag drops through native drag and drop", async () => {
+  const s = await setup(
+    `<div draggable="true" role="button" aria-label="Report.pdf" ondragstart="event.dataTransfer.setData('text/plain','Report.pdf')">Report.pdf</div>
+     <div role="group" aria-label="Archive" style="margin-top:80px;width:200px;height:100px;border:1px solid"
+       ondragover="event.preventDefault()" ondrop="event.preventDefault();document.querySelector('output').textContent='Archived '+event.dataTransfer.getData('text/plain')">Archive</div>
+     <output>Waiting</output>`,
+  );
+  try {
+    const seen = await s.capability.execute("browser_observe", { tab: s.tab });
+    const dragged = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: {
+        type: "drag",
+        target: refAt(seen.observation!.text, /button "Report.pdf"/),
+        to: refAt(seen.observation!.text, /group "Archive"/),
+      },
+    });
+    assert.equal(dragged.status, "succeeded", dragged.message);
+    assert.equal(await s.page.locator("output").textContent(), "Archived Report.pdf");
+  } finally {
+    await s.close();
+  }
+});
+
+test("drag refuses a drop ref that no longer names what was observed", async () => {
+  const s = await setup(POINTER_BOARD);
+  try {
+    const seen = await s.capability.execute("browser_observe", { tab: s.tab });
+    const card = refAt(seen.observation!.text, /button "Card A"/);
+    const done = refAt(seen.observation!.text, /group "Done"/);
+    await s.page.locator('[aria-label="Done"]').evaluate((node) => {
+      node.setAttribute("aria-label", "Delete forever");
+    });
+    const dragged = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "drag", target: card, to: done },
+    });
+    assert.equal(dragged.status, "failed");
+    assert.equal(dragged.failureCode, "stale_target");
+    assert.match(dragged.message!, /Target changed since it was observed/);
+    assert.equal(await s.page.locator("output").textContent(), "Waiting");
+  } finally {
+    await s.close();
+  }
+});
+
 test("upload can click a chooser button and still fill a file input directly", async () => {
   const s = await setup(
     '<button onclick="document.querySelector(\'input\').click()">Attach</button><input type="file" aria-label="File">',

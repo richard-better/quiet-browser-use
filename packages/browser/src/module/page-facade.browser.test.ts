@@ -90,6 +90,31 @@ test("page facade composes scoped locators, form actions and reads with one fina
   }
 });
 
+test("page facade drags one locator onto another and refuses a foreign target", async () => {
+  const s = await setup(
+    `<div role="button" aria-label="Card" style="width:80px;height:40px" onpointerdown="window.dragging=true">Card</div>
+     <div role="group" aria-label="Done" style="width:120px;height:80px;border:1px solid"
+       onpointerup="if(window.dragging)document.querySelector('output').textContent='Dropped'">Done</div>
+     <output>Waiting</output>`,
+  );
+  try {
+    const refused = await s.capability.execute("browser_run", {
+      tab: s.tab,
+      code: `await page.getByRole('button',{name:'Card'}).dragTo({});`,
+    });
+    assert.equal(refused.status, "failed");
+    assert.match(refused.message!, /dragTo requires a locator/);
+    const result = await s.capability.execute("browser_run", {
+      tab: s.tab,
+      code: `await page.getByRole('button',{name:'Card'}).dragTo(page.getByRole('group',{name:'Done'}));return await page.locator('output').textContent();`,
+    });
+    assert.equal(result.status, "succeeded", result.message);
+    assert.equal(result.code!.output, "Dropped");
+  } finally {
+    await s.close();
+  }
+});
+
 test("page facade resolves reused locators freshly and supports fill then press", async () => {
   const s = await setup(
     `<label>Name<input onkeydown="if(event.key==='Enter'){document.querySelector('output').textContent=this.value;this.outerHTML='<input aria-label=Name>'}"></label><output></output>`,

@@ -309,6 +309,7 @@ const ANSWERED_INPUT = new Set<BrowserAction["type"]>([
   "click",
   "visual_click",
   "visual_drag",
+  "drag",
   "press",
   "select",
   "check",
@@ -2089,6 +2090,28 @@ export class BrowserModule {
     return target.element;
   }
 
+  /** Presses at `from`, moves with the button held and releases at `to`. */
+  private async dragBetween(
+    page: Page,
+    from: { x: number; y: number },
+    to: { x: number; y: number },
+    guard: () => void,
+    signal?: AbortSignal,
+  ) {
+    if (this.humanInput) await move(page, pointerOf(page), from, guard, signal);
+    else await page.mouse.move(from.x, from.y);
+    guard();
+    await page.mouse.down();
+    try {
+      guard();
+      if (this.humanInput) await move(page, from, to, guard, signal);
+      else await page.mouse.move(to.x, to.y, { steps: 10 });
+      guard();
+    } finally {
+      await page.mouse.up();
+    }
+  }
+
   private async perform(
     task: Task,
     tab: Tab,
@@ -2254,6 +2277,15 @@ export class BrowserModule {
         return target;
       });
     }
+    // Where a drag drops is a ref like its source, held to what was observed in the same way.
+    let dropTarget: ElementHandle | undefined;
+    if (action.type === "drag") {
+      if (action.to === action.target)
+        throw new BrowserFailure("Drag onto a different element than the one dragged.");
+      if (this.current(tab, action.to).verification)
+        throw new BrowserFailure("A verification widget can only be clicked or checked.");
+      dropTarget = await this.target(tab, action.to);
+    }
     // The page can move on while the action runs, as a site's own history update does; the handle
     // the action holds stays usable until the action is done with it.
     const dispatching = { element: target, released: false };
@@ -2305,6 +2337,7 @@ export class BrowserModule {
         throw new BrowserFailure("Page changed before dispatch. Observe again.", "stale_target");
       if ("target" in action && action.target && !verification)
         await this.target(tab, action.target, action.type === "wait");
+      if (action.type === "drag") await this.target(tab, action.to);
       this.checkControl(task, tab, signal);
       checkBound(false);
       const guard = () => {
@@ -2474,19 +2507,31 @@ export class BrowserModule {
               else await page.mouse.click(action.x, action.y);
               break;
             case "visual_drag":
-              if (this.humanInput) await move(page, pointerOf(page), action.from, guard, signal);
-              else await page.mouse.move(action.from.x, action.from.y);
-              this.checkControl(task, tab, signal);
-              await page.mouse.down();
-              try {
-                this.checkControl(task, tab, signal);
-                if (this.humanInput) await move(page, action.from, action.to, guard, signal);
-                else await page.mouse.move(action.to.x, action.to.y, { steps: 10 });
-                this.checkControl(task, tab, signal);
-              } finally {
-                await page.mouse.up();
-              }
+              await this.dragBetween(page, action.from, action.to, guard, signal);
               break;
+            case "drag": {
+              // The drop element first, so scrolling the source into view keeps both in view
+              // where they fit together.
+              await dropTarget!.scrollIntoViewIfNeeded({ timeout: this.actionability });
+              await target!.scrollIntoViewIfNeeded({ timeout: this.actionability });
+              const [from, to, view] = await Promise.all([
+                target!.boundingBox(),
+                dropTarget!.boundingBox(),
+                page.evaluate(() => ({ width: innerWidth, height: innerHeight })),
+              ]);
+              const centre = (box: { x: number; y: number; width: number; height: number }) => ({
+                x: box.x + box.width / 2,
+                y: box.y + box.height / 2,
+              });
+              const shown = (point: { x: number; y: number }) =>
+                point.x >= 0 && point.y >= 0 && point.x < view.width && point.y < view.height;
+              if (!from || !to || !shown(centre(from)) || !shown(centre(to)))
+                throw new ActionRefused(
+                  "The element and where it goes do not fit in the view together; nothing was dragged. Scroll so both show, or drag on a screenshot with visual_drag.",
+                );
+              await this.dragBetween(page, centre(from), centre(to), guard, signal);
+              break;
+            }
             case "dialog": {
               const dialog = tab.dialog!;
               if (action.accept) await dialog.value.accept(action.promptText);
@@ -3220,6 +3265,7 @@ export class BrowserModule {
   /**
    * Acts on the one element the locator matches; among several, on the one a person could see
    * and use, when only one is visible, as a page's hidden copy of a menu or a closed sheet's.
+   * `dragTo` holds the element its other locator matches the same way.
    */
   private async locatorAction(
     task: Task,
@@ -3228,35 +3274,44 @@ export class BrowserModule {
     locator: Locator,
     signal: AbortSignal,
   ): Promise<{ result: BrowserResult; changed: boolean }> {
-    const count = await locator.count();
-    let one = locator;
-    if (count !== 1) {
+    const one = async (locator: Locator) => {
+      const count = await locator.count();
+      if (count === 1) return locator;
       const visible: number[] = [];
       for (let index = 0; index < Math.min(count, 20); index++)
         if (await locator.nth(index).isVisible()) visible.push(index);
       if (visible.length !== 1 || count > 20)
         throw new BrowserFailure(notOneMatch(count, visible.length));
-      one = locator.nth(visible[0]!);
-    }
+      return locator.nth(visible[0]!);
+    };
+    const located = [await one(locator)];
+    if (request.method === "dragTo")
+      located.push(await one(resolveCodeLocator(tab.page, request.to)));
     this.checkControl(task, tab, signal);
     const revision = tab.revision;
-    const element = await one.elementHandle({ timeout: this.timeout });
-    if (!element) throw new BrowserFailure("Locator target is no longer available.");
-    const target = randomBytes(12).toString("base64url") + ".l";
+    const held: { ref: string; element: ElementHandle; fingerprint: string | null }[] = [];
     try {
-      const fingerprint = await targetFingerprint(element);
+      for (const found of located) {
+        const element = await found.elementHandle({ timeout: this.timeout });
+        if (!element) throw new BrowserFailure("Locator target is no longer available.");
+        const ref = randomBytes(12).toString("base64url") + ".l";
+        held.push({ ref, element, fingerprint: await targetFingerprint(element) });
+      }
       this.checkControl(task, tab, signal);
-      if (revision !== tab.revision || fingerprint === null)
+      if (revision !== tab.revision || held.some((entry) => entry.fingerprint === null))
         throw new BrowserFailure(
           "Page changed during locator resolution. Observe again.",
           "stale_target",
         );
-      tab.targets.set(target, { element, revision, fingerprint, kind: "control" });
+      for (const { ref, element, fingerprint } of held)
+        tab.targets.set(ref, { element, revision, fingerprint, kind: "control" });
+      const target = held[0]!.ref;
       let action: BrowserAction;
       if (request.method === "fill") action = { type: "fill", target, text: request.text };
       else if (request.method === "press") action = { type: "press", target, key: request.key };
       else if (request.method === "selectOption")
         action = { type: "select", target, values: request.values };
+      else if (request.method === "dragTo") action = { type: "drag", target, to: held[1]!.ref };
       else action = { type: "click", target };
       const result = await this.groundedAction(
         task,
@@ -3268,11 +3323,16 @@ export class BrowserModule {
         // The target is a fresh handle each time; the locator is what a retry repeats.
         attemptKey(request),
       );
-      const after = await targetFingerprint(element).catch(() => null);
-      return { result, changed: result.status === "succeeded" && fingerprint !== after };
+      const after = await targetFingerprint(held[0]!.element).catch(() => null);
+      return {
+        result,
+        changed: result.status === "succeeded" && held[0]!.fingerprint !== after,
+      };
     } finally {
-      tab.targets.delete(target);
-      await element.dispose().catch(() => {});
+      for (const { ref, element } of held) {
+        tab.targets.delete(ref);
+        await element.dispose().catch(() => {});
+      }
     }
   }
 

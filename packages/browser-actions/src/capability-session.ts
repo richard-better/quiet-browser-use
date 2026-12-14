@@ -231,6 +231,8 @@ export async function openCapabilitySession(options: {
         return settled(await act({ type: "click", target: action.ref }));
       case "hover":
         return settled(await act({ type: "hover", target: action.ref }));
+      case "drag":
+        return settled(await act({ type: "drag", target: action.ref, to: action.to }));
       case "type":
         return settled(
           action.submit

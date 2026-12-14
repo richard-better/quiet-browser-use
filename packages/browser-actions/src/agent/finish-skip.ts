@@ -17,6 +17,7 @@ export function appliesState(action: BrowserAction, role: string | undefined) {
     case "check":
     case "press":
     case "click_at":
+    case "drag":
       return true;
     default:
       return false;
