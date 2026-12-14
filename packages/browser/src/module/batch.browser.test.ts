@@ -368,6 +368,36 @@ test("batch stops after a download instead of dispatching the next valid control
   }
 });
 
+test("a click's result names the file it downloaded, once, with its name scrubbed", async () => {
+  const s = await setup(`<a href="${fixture.origin}/token-download">Download</a>`);
+  // A token-shaped name, as a signed export link may give its file.
+  const token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJxdWlldCJ9.c2lnbmF0dXJlLXZhbHVl";
+  try {
+    await s.page.route("**/token-download", (route) =>
+      route.fulfill({
+        status: 200,
+        headers: { "content-disposition": `attachment; filename="${token}.csv"` },
+        contentType: "text/csv",
+        body: "name,total\nfixture,42\n",
+      }),
+    );
+    const session = await openCapabilitySession({
+      capability: s.capability,
+      start: { tab: s.tab },
+    });
+    const result = await session.act({ type: "click", ref: s.ref("Download") });
+    assert.equal(result.downloads?.length, 1, JSON.stringify(result));
+    const [download] = result.downloads!;
+    assert.equal(download!.name, "[redacted].csv");
+    assert.equal(download!.size, 22);
+    assert.doesNotMatch(JSON.stringify(result), /eyJhbGci/u);
+    const again = await session.act({ type: "scroll", direction: "down" });
+    assert.equal(again.downloads, undefined);
+  } finally {
+    await s.close();
+  }
+});
+
 test("type with submit presses the focused replacement after suggestions re-render a field", async () => {
   const s = await setup(
     `<input aria-label="Query" oninput="const next=this.cloneNode();next.value=this.value;this.replaceWith(next);next.focus()" onkeydown="if(event.key==='Enter')document.querySelector('output').textContent=this.value"><output></output>`,

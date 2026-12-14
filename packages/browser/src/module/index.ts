@@ -386,10 +386,11 @@ export class BrowserModule {
           message: step.message === undefined ? undefined : this.redact(task, step.message),
         })),
       };
+    // A download's name is the site's, and a model reads it.
     if (shown.artifacts)
       shown.artifacts = shown.artifacts.map((artifact) => ({
         ...artifact,
-        name: this.redact(task, artifact.name),
+        name: this.scrubber.scrubText(this.redact(task, artifact.name)),
       }));
     if (shown.tabs)
       shown.tabs = shown.tabs.map((tab) => ({
