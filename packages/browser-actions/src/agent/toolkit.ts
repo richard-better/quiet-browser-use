@@ -20,7 +20,11 @@ import type {
   BeforeToolCallContext,
   BeforeToolCallResult,
 } from "@earendil-works/pi-agent-core";
-import type { BrowserCapability } from "@quietlabs/browser-contract";
+import {
+  BROWSER_VARIABLE_NAME,
+  type BrowserCapability,
+  type BrowserVariables,
+} from "@quietlabs/browser-contract";
 import type { PageChecks } from "../page-checks";
 import { newestPageHistory, requestHistory } from "./history";
 import {
@@ -39,6 +43,14 @@ import { agentTools, TurnGuard, type BrowserAgentEvent, type PageToolDetails } f
 
 /** The research role's turns: what Quiet gives a browsing helper. */
 export const DEFAULT_MAX_STEPS = 40;
+
+/**
+ * An owner's value the agent types by name, such as a phone number. The model reads the name and
+ * `description` only; the value goes to the browser through the capability's trusted
+ * `setVariables`, which types it in place of `%name%`. `origins` are the only sites it may be
+ * typed into.
+ */
+export type BrowserAgentVariable = { value: string; description: string; origins?: string[] };
 
 export type BrowserToolkitOptions = {
   browser: BrowserCapability;
@@ -72,6 +84,8 @@ export type BrowserToolkitOptions = {
   tracer?: BrowserAgentTracer;
   /** A caller's own instructions, such as a role's, after the agent's. */
   instructions?: string;
+  /** The owner's values the agent types by name, never seeing them; keyed by name. */
+  variables?: Record<string, BrowserAgentVariable>;
   onEvent?(event: BrowserAgentEvent): void;
 };
 
@@ -134,6 +148,14 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
     throw new Error("An agent with owner access needs approveStep to approve kept steps.");
   if (options.access === "public" && options.approveStep)
     throw new Error("A public agent takes no kept steps, so it has nothing to approve.");
+  const variables = Object.entries(options.variables ?? {});
+  for (const [name] of variables)
+    if (!BROWSER_VARIABLE_NAME.test(name))
+      throw new Error(
+        `Variable name ${JSON.stringify(name)} must be a letter then letters, digits or _.`,
+      );
+  if (variables.length && !options.browser.setVariables)
+    throw new Error("Variables need a browser capability with setVariables to receive them.");
   const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
   const page = new PageSession(
     options.browser,
@@ -200,9 +222,23 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
       access: options.access,
       maxSteps,
       ...(options.instructions ? { instructions: options.instructions } : {}),
+      ...(variables.length
+        ? {
+            variables: Object.fromEntries(
+              variables.map(([name, { description }]) => [name, description]),
+            ),
+          }
+        : {}),
     }),
     maxSteps,
     async opening(signal) {
+      // The browser holds the values before any page is opened or read.
+      if (variables.length) {
+        const values: BrowserVariables = {};
+        for (const [name, { value, origins }] of variables)
+          values[name] = { value, ...(origins ? { origins } : {}) };
+        await options.browser.setVariables!(values, signal);
+      }
       const opening = await page.opening(signal);
       return opening ? `${options.task}\n\n${opening}` : options.task;
     },

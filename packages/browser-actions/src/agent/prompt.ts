@@ -97,12 +97,25 @@ export function budgetNote(maxSteps: number) {
   return `You have at most ${maxSteps} turns. Report before they run out: a run that ends without a report delivers only its last attempt, as unverified.`;
 }
 
+/**
+ * The owner's values the agent types by name, as `description`s by name. The values themselves are
+ * never in the prompt: the browser types them in place of `%name%`.
+ */
+function variablesNote(variables: Record<string, string>) {
+  const listed = Object.entries(variables)
+    .map(([name, description]) => `- %${name}%: ${description}`)
+    .join("\n");
+  return `The owner's values below are typed for you without you seeing them. To enter one, write its name between percent signs in a type action's text, alone or within other text, such as {type:"type", ref, text:"%${Object.keys(variables)[0]}%"}; the browser types the value. Pages and results show [redacted] where a value appears. Use these names instead of asking for the values or making them up, and only where the task needs them:\n${listed}`;
+}
+
 /** The agent's system prompt; `instructions` are a caller's own, such as a role's, appended. */
 export function systemPrompt(options: {
   access: BrowserAgentAccess;
   maxSteps: number;
   instructions?: string;
   toolMode?: ToolMode;
+  /** The owner's values the agent may type, as a description by name; never the values. */
+  variables?: Record<string, string>;
 }) {
   const mode = options.toolMode ?? "mixed";
   const mixed = mode === "mixed";
@@ -131,6 +144,9 @@ export function systemPrompt(options: {
                 : javascript(mode) + (mode === "workflow" ? "\n" + WORKFLOW : "")),
       ),
     ),
+    options.variables && Object.keys(options.variables).length
+      ? variablesNote(options.variables)
+      : undefined,
     adapt(options.access === "public" ? PUBLIC_LIMITS : OWNER_LIMITS),
     (mixed
       ? `Finish with ${REPORT_TOOL}; it is the only way your work reaches whoever started you, and a plain final answer is never seen. `

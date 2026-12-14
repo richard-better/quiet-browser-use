@@ -28,6 +28,7 @@ export {
   browserToolkit,
   DEFAULT_MAX_STEPS,
   type BrowserToolkit,
+  type BrowserAgentVariable,
   type BrowserToolkitOptions,
 } from "./toolkit";
 export type { BrowserAgentEvent, PageToolDetails } from "./tools";

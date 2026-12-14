@@ -631,6 +631,69 @@ test("an owner agent takes a kept step only once it is approved, and not when re
   }
 });
 
+test("a variable reaches the browser by its trusted path; the model, checks and approval see only its name", async () => {
+  const phone = "+36 30 555 0142";
+  const site = shop();
+  const registered: unknown[] = [];
+  const browser: BrowserCapability = {
+    execute: (name, input, signal) => site.capability.execute(name, input, signal),
+    async setVariables(variables) {
+      registered.push(variables);
+    },
+  };
+  const verdicts = checks();
+  const approvals: string[] = [];
+  const { model, prompts } = scripted([
+    () => ({ calls: [open] }),
+    () => ({
+      calls: [
+        call("page_act", {
+          actions: [
+            { type: "type", ref: "k1:e2", text: "Call %phone%" },
+            { type: "click", ref: "k1:e3" },
+          ],
+        }),
+      ],
+    }),
+    () => ({ calls: [report("R-1", ["k1:e5"])] }),
+  ]);
+  const result = await agent({
+    model,
+    browser,
+    access: "owner",
+    checks: verdicts.checks,
+    approveStep: async (step) => void approvals.push(step.action + step.pageText),
+    variables: { phone: { value: phone, description: "Owner's mobile number" } },
+  }).run().result;
+  assert.equal(result.status, "done");
+  assert.deepEqual(registered, [{ phone: { value: phone } }]);
+  // The system prompt travels in each request's messages.
+  assert.match(prompts[0]!, /- %phone%: Owner's mobile number/u);
+  assert.deepEqual(site.submissions, ["Call %phone%"]);
+  assert.ok([...verdicts.asked.commit, ...approvals].some((seen) => seen.includes("%phone%")));
+  for (const seen of [...prompts, ...verdicts.asked.commit, ...approvals])
+    assert.equal(seen.includes(phone), false);
+});
+
+test("variables need a browser that takes them, and names a fill can write", () => {
+  const { model } = scripted([]);
+  const site = shop();
+  const variables = { phone: { value: "+36 30 555 0142", description: "Owner's mobile number" } };
+  assert.throws(
+    () => agent({ model, browser: site.capability, variables }),
+    /capability with setVariables/u,
+  );
+  assert.throws(
+    () =>
+      agent({
+        model,
+        browser: { ...site.capability, setVariables: async () => {} },
+        variables: { "my phone": variables.phone },
+      }),
+    /must be a letter/u,
+  );
+});
+
 test("an owner agent needs an approval hook, and a public one takes none", () => {
   const { model } = scripted([]);
   const site = shop();
