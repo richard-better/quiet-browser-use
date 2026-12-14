@@ -17,6 +17,7 @@ import type {
   BatchStep,
   BrowserAction,
   BrowserSession,
+  Download,
   Screenshot,
   Snapshot,
 } from "../actions";
@@ -268,6 +269,9 @@ export class PageSession {
   private failedCall?: { key: string; state: string; message: string };
   private readonly calls: { key: string; state: string; type: BrowserAction["type"] }[] = [];
 
+  /** Files the browser downloaded that no result shown to the model has named yet. */
+  private unnamedDownloads: Download[] = [];
+
   /** Pages the owner's rules stopped this agent from opening, and why; they stay stopped. */
   private readonly refused = new Map<string, string>();
 
@@ -497,6 +501,9 @@ export class PageSession {
     )
       return `Failed: ${failure ?? result.message}`;
     if (failure) result = { ...result, ok: false, message: failure };
+    // A download is named by the next result the model reads, whichever step of a call made it.
+    if (this.unnamedDownloads.length)
+      result = { ...result, downloads: this.unnamedDownloads.splice(0) };
     const rendered = renderActResult(result, this.listsChangesOnly(result.snapshot));
     const key = `${result.snapshot.url}\n${this.selections ?? ""}`;
     if (!this.selections || this.sentSelections === key) return rendered;
@@ -651,6 +658,7 @@ export class PageSession {
     this.recovery?.observe(undefined);
     const result = await session.batch(this.byName(steps));
     this.saw(result.snapshot);
+    if (result.downloads) this.unnamedDownloads.push(...result.downloads);
     for (const { action, named } of steps)
       this.steps.push(
         `${action.type} ${JSON.stringify(named ? { ...action, ref: undefined, named } : action)} -> ${result.ok ? result.snapshot.url : `failed: ${result.message}`}`.slice(
@@ -799,8 +807,9 @@ export class PageSession {
     if (page && !this.applied) this.applied = appliesState(action, target?.role);
     try {
       const opened = opens ? session.latest() : undefined;
-      const result = opened ? { ok: true, snapshot: opened } : await session.act(action);
+      const result: ActResult = opened ? { ok: true, snapshot: opened } : await session.act(action);
       this.saw(result.snapshot);
+      if (result.downloads) this.unnamedDownloads.push(...result.downloads);
       this.steps.push(
         `${action.type} ${JSON.stringify(action)} -> ${result.ok ? result.snapshot.url : `failed: ${result.message}`}`.slice(
           0,

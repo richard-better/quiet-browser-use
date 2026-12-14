@@ -10,7 +10,7 @@ import {
   type AriaElement,
 } from "@quietlabs/browser-contract";
 import { z } from "zod";
-import type { BrowserAction, Snapshot } from "./actions";
+import type { BrowserAction, Download, Snapshot } from "./actions";
 
 /** Separates an action's outcome from the page snapshot after it in a tool result. */
 export const SNAPSHOT_MARKER = "\n--- page snapshot ---\n";
@@ -120,7 +120,7 @@ export const SAME_PAGE =
  * with `sameAsShown`, `SAME_PAGE` in place of a page the model already holds.
  */
 export function renderActResult(
-  result: { ok: boolean; message?: string; snapshot: Snapshot },
+  result: { ok: boolean; message?: string; snapshot: Snapshot; downloads?: Download[] },
   sameAsShown = false,
 ) {
   const tabs = result.snapshot.tabs
@@ -133,6 +133,7 @@ export function renderActResult(
         ? `Done. ${result.message}`
         : "Done."
       : `Failed: ${result.message}`,
+    ...(result.downloads?.length ? [renderDownloads(result.downloads)] : []),
     ...(result.snapshot.effect ? [renderEffect(result.snapshot.effect)] : []),
     `Page: ${result.snapshot.title} <${result.snapshot.url}>`,
     `Tabs:\n${tabs}`,
@@ -149,6 +150,19 @@ export function renderActResult(
   ]
     .join("\n")
     .concat(sameAsShown ? `\n${SAME_PAGE}` : `${SNAPSHOT_MARKER}${result.snapshot.text}`);
+}
+
+/**
+ * The files an action downloaded, which the browser saved as task artifacts. Said so the model
+ * knows the download worked: one it never heard of, it starts again, and gets a second copy.
+ */
+function renderDownloads(downloads: Download[]) {
+  return [
+    "Downloaded, and saved as task artifacts; do not download these again:",
+    ...downloads.map(
+      ({ id, name, size }) => `- ${JSON.stringify(name)}, ${size} bytes [artifact=${id}]`,
+    ),
+  ].join("\n");
 }
 
 const ARIA_REF_MARK = / ?\[ref=[^\]]+\]/g;

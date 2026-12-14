@@ -101,7 +101,12 @@ export type ActResult = {
   ended?: string;
   /** The browser facts of the result, such as its saved evidence, for clients to show. */
   browser?: BrowserDetails;
+  /** Files the page downloaded during the action, saved as task artifacts. */
+  downloads?: Download[];
 };
+
+/** A file the page downloaded, saved as a task artifact; its name is redacted by the browser. */
+export type Download = { id: string; name: string; size: number };
 
 /**
  * A step of a batch: an action on the element of its ref, or, with `named`, on the element its

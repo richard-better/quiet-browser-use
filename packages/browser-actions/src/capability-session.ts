@@ -21,6 +21,7 @@ import type {
   BatchStep,
   BrowserAction,
   BrowserSession,
+  Download,
   Screenshot,
   Snapshot,
 } from "./actions";
@@ -44,6 +45,18 @@ export async function openCapabilitySession(options: {
   let dialog: string | undefined;
   /** The newest screenshot's id, which a click at a point names. */
   let screenshot: string | undefined;
+  /** The task's downloads a result has named, so each is named once. */
+  const named = new Set<string>();
+  /**
+   * The downloads a result lists that no earlier one did. Only a download carries where it came
+   * from; a file the task was given, or evidence the browser saved, is no download.
+   */
+  const downloadsIn = (result: BrowserResult): Download[] =>
+    (result.artifacts ?? []).flatMap((artifact) => {
+      if (!artifact.provenance || artifact.evidence || named.has(artifact.id)) return [];
+      named.add(artifact.id);
+      return [{ id: artifact.id, name: artifact.name, size: artifact.size }];
+    });
 
   const call = (name: Parameters<BrowserCapability["execute"]>[0], input: BrowserInput) =>
     capability.execute(name, input, signal);
@@ -133,6 +146,7 @@ export async function openCapabilitySession(options: {
       ok && result.observation ? await toSnapshot(result.observation, 0, result) : await observe();
     const browser = { ...startBrowser, ...browserDetailsOf(result) };
     startBrowser = undefined;
+    const downloads = downloadsIn(result);
     return {
       ok,
       recovery:
@@ -146,6 +160,7 @@ export async function openCapabilitySession(options: {
           .join("\n") || undefined,
       snapshot,
       browser: Object.keys(browser).length ? browser : undefined,
+      ...(downloads.length ? { downloads } : {}),
     };
   };
 
@@ -170,6 +185,8 @@ export async function openCapabilitySession(options: {
     own.add(tab);
     if (opened.observation) await toSnapshot(opened.observation, 0, opened);
     startBrowser = browserDetailsOf(opened);
+    // Files downloaded before this session are not its own.
+    downloadsIn(opened);
   }
 
   /** Why the session can no longer drive its tab, when someone else now holds it. */

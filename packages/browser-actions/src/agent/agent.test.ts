@@ -1471,6 +1471,67 @@ test("a request still too long with only the newest page ends the run as a model
   assert.match(result.error ?? "", /too long/u);
 });
 
+test("an action's result names the file it downloaded once, and no other artifact", async () => {
+  const site = shop();
+  const execute = site.capability.execute.bind(site.capability);
+  const provenance = {
+    tab: "k1",
+    origin: "https://shop.test",
+    account: null,
+    sha256: "0".repeat(64),
+  };
+  const invoice = {
+    id: "6f0c2a1e-3b4d-4e5f-8a9b-0c1d2e3f4a5b",
+    name: "invoice.csv",
+    size: 120,
+    provenance,
+  };
+  /** The task's artifacts so far, as every result lists them. */
+  const artifacts: NonNullable<BrowserResult["artifacts"]> = [
+    // A file the task was given, and evidence the browser saved: neither is a download.
+    { id: "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", name: "given.pdf", size: 10 },
+    {
+      id: "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e",
+      name: "recording.webm",
+      size: 20,
+      mediaType: "video/webm",
+      evidence: "recording",
+    },
+  ];
+  const browser: BrowserCapability = {
+    async execute(name, input, signal) {
+      const action = (input as { action?: { type?: string; target?: string } }).action;
+      if (name === "browser_act" && action?.type === "click" && action.target === "k1:e8")
+        artifacts.push(invoice);
+      const result = await execute(name, input, signal);
+      return name === "browser_act" || name === "browser_open"
+        ? { ...result, artifacts: [...artifacts] }
+        : result;
+    },
+  };
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e8" }] })] }),
+    () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e6" }] })] }),
+    () => ({ calls: [report("Downloaded the invoice.", [], "blocked")] }),
+  ]);
+  const events: BrowserAgentEvent[] = [];
+  const result = await agent({
+    model,
+    browser,
+    checks: checks({ keeps: 0 }).checks,
+    onEvent: (event) => events.push(event),
+  }).run().result;
+  assert.equal(result.failure, undefined, result.error);
+  const outputs = events.flatMap((event) => (event.type === "tool" ? [event.output] : []));
+  assert.match(
+    outputs[1]!,
+    /^Done\.\nDownloaded, and saved as task artifacts; do not download these again:\n- "invoice\.csv", 120 bytes \[artifact=6f0c2a1e-3b4d-4e5f-8a9b-0c1d2e3f4a5b\]\n/u,
+  );
+  for (const output of outputs) assert.doesNotMatch(output, /given\.pdf|recording\.webm/u);
+  assert.doesNotMatch(outputs[2]!, /invoice/u);
+});
+
 test("unchanged failures stay concise and an identical retry is refused with alternatives", async () => {
   const site = shop();
   let clicks = 0;
