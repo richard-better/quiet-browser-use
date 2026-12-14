@@ -709,7 +709,7 @@ function online(request: RequestView, url: string): FakeTurn {
 export const scriptedBrowserAgent: Policy = (request) => {
   const turn = scriptedTurn(request);
   if (
-    !request.tools.includes("report") ||
+    !request.tools.includes("page_run") ||
     request.tools.includes("page_act") ||
     turn.call?.name === "page_run" ||
     !turn.call?.name.startsWith("page_")
