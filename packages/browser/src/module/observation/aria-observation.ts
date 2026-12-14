@@ -15,7 +15,7 @@ import {
 } from "@quietlabs/browser-contract";
 import type { Page } from "patchright";
 import { annotateColumns } from "./aria-columns";
-import { compactAria, CONTROL_ROLES, scrollingRefs } from "./aria-compact";
+import { compactAria, CONTROL_ROLES, markScrollable, scrollingRefs } from "./aria-compact";
 import { annotateHints } from "./aria-hints";
 import { annotateImages } from "./aria-images";
 import { annotateLinks } from "./aria-links";
@@ -93,18 +93,25 @@ export async function ariaObservation(
    */
   choose?: (whole: string, starts: number[]) => number,
 ): Promise<AriaObservation> {
-  const { snapshot: read, blocking } = await annotateModals(
+  const hinted = await annotateHints(
     page,
-    await annotateHints(
+    await annotateImages(
       page,
-      await annotateImages(
+      await annotateLinks(
         page,
-        await annotateLinks(
-          page,
-          await annotateOffscreen(page, await annotateColumns(page, await pageSnapshot(page))),
-        ),
+        await annotateOffscreen(page, await annotateColumns(page, await pageSnapshot(page))),
       ),
     ),
+  );
+  // An element that scrolls its own content is marked, as a scroll targets it by ref, and its
+  // line stays in the compact page whatever it carries.
+  const scrolling = await scrollingRefs(
+    page,
+    ariaElements(hinted).map((element) => element.ref),
+  );
+  const { snapshot: read, blocking } = await annotateModals(
+    page,
+    markScrollable(hinted, scrolling),
   );
   // A subtree read is of one element; a verification widget belongs to the page.
   const verification = root === undefined ? await detectVerification(page) : EMPTY_VERIFICATION;
@@ -114,10 +121,7 @@ export async function ariaObservation(
   const all = ariaElements(snapshot);
   // The compact page is what the model reads and what an action's effect is read from; a read of
   // one element keeps that element's line.
-  const keep = await scrollingRefs(
-    page,
-    rawRefs.map((element) => element.ref),
-  );
+  const keep = new Set(scrolling);
   if (root !== undefined) keep.add(root);
   const origin = new URL(page.url()).origin;
   const hidden = await transparentRefs(

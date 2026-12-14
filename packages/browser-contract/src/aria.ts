@@ -12,7 +12,8 @@ import { z } from "zod";
  * reading in order would misplace, and `[offscreen]` after the ref of one laid out outside the
  * page, as a closed drawer's or filter sheet's items are. A control whose name is empty or shared
  * with another carries `[hint="icon:trash in:Blue mug $12"]`, what tells it apart, which is never
- * part of its name.
+ * part of its name. `[scrollable]` marks an element that scrolls its own content, such as a
+ * list in a side panel, which a scroll targets by ref.
  */
 
 export type AriaLine = {

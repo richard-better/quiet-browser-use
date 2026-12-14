@@ -91,9 +91,9 @@ test("the default view leaves out bare wrappers, and every ref of the page still
       await s.capability.execute("browser_observe", { tab: s.tab, target: cell }),
     );
     assert.match(subtree, /^\s*- cell \[ref=[^\]]+\]:\n\s+- link "Ticket"/);
-    // The cell that scrolls keeps its line, which a scroll targets.
-    const scroller = refOn(compact, /- cell \[ref=[^\]]+\]:$/);
-    assert.match(compact, /- cell \[ref=[^\]]+\]:\n\s+- list/);
+    // The cell that scrolls keeps its line, marked, which a scroll targets.
+    const scroller = refOn(compact, /- cell \[ref=[^\]]+\] \[scrollable\]:$/);
+    assert.match(compact, /- cell \[ref=[^\]]+\] \[scrollable\]:\n\s+- list/);
     const scrolled = await s.capability.execute("browser_act", {
       tab: s.tab,
       action: { type: "scroll", direction: "down", pixels: 200, target: scroller },

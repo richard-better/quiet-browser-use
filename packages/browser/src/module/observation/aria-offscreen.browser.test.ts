@@ -104,3 +104,28 @@ test("elements laid out outside the page are marked offscreen until they are sho
     await s.close();
   }
 });
+
+test("an element that scrolls its own content is marked scrollable, and the page is not", async () => {
+  const messages = Array.from({ length: 20 }, (_, i) => `<div role="listitem">Message ${i}</div>`);
+  const s = await observe(`<style>html,body{height:100%;margin:0}body{overflow:auto}</style>
+<div role="list" aria-label="Messages" style="height:80px;overflow-y:auto">${messages.join("")}</div>
+<div role="list" aria-label="Pinned" style="height:200px;overflow-y:auto"><div role="listitem">Only one</div></div>
+<div style="overflow:hidden;height:20px"><p>Clipped</p><p>Clipped more</p><p>And more</p></div>
+<div style="height:3000px"></div>`);
+  try {
+    const text = s.observation.text;
+    const marked = text.split("\n").filter((line) => line.includes("[scrollable]"));
+    assert.equal(marked.length, 1, text);
+    assert.match(marked[0]!, /list "Messages" \[ref=[^\]]+\] \[scrollable\]/);
+    const ref = /\[ref=([^\]]+)\]/.exec(marked[0]!)![1]!;
+    const scrolled = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "scroll", target: ref, direction: "down" },
+    });
+    assert.equal(scrolled.status, "succeeded", scrolled.message);
+    const top = await s.page.locator('[aria-label="Messages"]').evaluate((list) => list.scrollTop);
+    assert.ok(top > 0);
+  } finally {
+    await s.close();
+  }
+});

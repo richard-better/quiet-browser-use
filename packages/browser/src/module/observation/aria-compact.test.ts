@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { ariaElements } from "@quietlabs/browser-contract";
-import { compactAria } from "./aria-compact";
+import { compactAria, markScrollable } from "./aria-compact";
 
 const page = (...lines: string[]) => lines.join("\n");
 
@@ -93,6 +93,26 @@ describe("compactAria", () => {
     );
     assert.equal(compactAria(snapshot, { keep: new Set(["e1"]) }), snapshot);
     assert.equal(compactAria(snapshot), page("- list [ref=e2]:", '  - listitem "Item 0" [ref=e3]'));
+  });
+
+  test("an element that scrolls is marked after its ref, and the mark is not a name", () => {
+    const snapshot = page(
+      "- generic [ref=e1]:",
+      '  - list "Messages" [ref=e2]:',
+      '    - listitem "Item 0" [ref=e3]',
+      '    - listitem "Item 1" [ref=e22]',
+    );
+    const marked = markScrollable(snapshot, new Set(["e2"]));
+    assert.equal(
+      marked,
+      page(
+        "- generic [ref=e1]:",
+        '  - list "Messages" [ref=e2] [scrollable]:',
+        '    - listitem "Item 0" [ref=e3]',
+        '    - listitem "Item 1" [ref=e22]',
+      ),
+    );
+    assert.equal(ariaElements(marked)[1]!.name, "Messages");
   });
 
   test("a pointer cursor goes from controls and stays where only it says an element is clickable", () => {

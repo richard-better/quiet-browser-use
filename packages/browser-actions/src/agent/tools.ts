@@ -370,7 +370,7 @@ export function agentTools(options: {
     act("page_back", "Go back to the previous page.", z.object({}), () => ({ type: "back" })),
     act(
       "page_scroll",
-      "Scroll the page to load more results; with ref, scroll inside that element, such as a list that scrolls within the page. pixels sets how far (800 by default). screenshot:true also returns a screenshot of where it scrolled to, for what only a screenshot shows, which page_click_at can then click.",
+      "Scroll the page to load more results; with ref, scroll inside that element, such as a list marked [scrollable] that scrolls within the page. pixels sets how far (800 by default). screenshot:true also returns a screenshot of where it scrolled to, for what only a screenshot shows, which page_click_at can then click.",
       z.object({
         direction: z.enum(["down", "up"]),
         ref: snapshotRef.optional(),

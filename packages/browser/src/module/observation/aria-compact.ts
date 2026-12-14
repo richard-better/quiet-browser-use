@@ -298,15 +298,36 @@ export async function scrollingRefs(page: Page, refs: readonly string[]): Promis
   return new Set(frames.flat());
 }
 
-/** Runs in the page: the shown refs of elements whose overflow scrolls. */
+const REF = /\[ref=([^\]\s]+)\]/u;
+
+/** The snapshot with `[scrollable]` after the ref of each element in `scrolling`. */
+export function markScrollable(snapshot: string, scrolling: ReadonlySet<string>) {
+  if (!scrolling.size) return snapshot;
+  return snapshot
+    .split("\n")
+    .map((line) => {
+      const ref = REF.exec(line)?.[1];
+      return ref !== undefined && scrolling.has(ref)
+        ? line.replace(`[ref=${ref}]`, `[ref=${ref}] [scrollable]`)
+        : line;
+    })
+    .join("\n");
+}
+
+/**
+ * Runs in the page: the shown refs of elements whose overflow scrolls. The document scrolls
+ * without a ref, so its root and body, which can carry its scrolling, are not counted.
+ */
 function scrollers(input: { refs: readonly string[]; maxElements: number }) {
   const shown = new Set(input.refs);
   const found: string[] = [];
+  const page = new Set([document.documentElement, document.body, document.scrollingElement]);
   let scanned = 0;
   const visit = (scope: Document | ShadowRoot) => {
     for (const element of scope.querySelectorAll("*")) {
       if (++scanned > input.maxElements) return;
       if (element.shadowRoot) visit(element.shadowRoot);
+      if (page.has(element)) continue;
       // SAFETY: Playwright assigns this ref while taking the snapshot in its isolated world.
       const ref = (element as Element & { _ariaRef?: { ref: string } })._ariaRef?.ref;
       if (ref === undefined || !shown.has(ref)) continue;
