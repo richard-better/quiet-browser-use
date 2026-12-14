@@ -1171,24 +1171,21 @@ export class BrowserModule {
       answered(request);
       recordNetworkError(tab.network.failed, request, request.failure()?.errorText, this.scrubber);
     };
-    page.on("framenavigated", navigated);
-    page.on("request", requested);
-    page.on("response", responded);
-    page.on("requestfinished", answered);
-    page.on("requestfailed", failed);
-    page.on("close", closed);
-    page.on("popup", popupOpened);
-    page.on("download", downloaded);
-    page.on("dialog", dialogOpened);
+    // One table for attaching and detaching, so every listener added is the one removed.
+    const listeners = [
+      ["framenavigated", navigated],
+      ["request", requested],
+      ["response", responded],
+      ["requestfinished", answered],
+      ["requestfailed", failed],
+      ["close", closed],
+      ["popup", popupOpened],
+      ["download", downloaded],
+      ["dialog", dialogOpened],
+    ] as const;
+    for (const [event, listener] of listeners) page.on(event as "close", listener as () => void);
     tab.detachListeners = () => {
-      page.off("framenavigated", navigated);
-      page.off("close", closed);
-      page.off("popup", popupOpened);
-      page.off("download", downloaded);
-      page.off("dialog", dialogOpened);
-      page.off("request", requested);
-      page.off("requestfinished", answered);
-      page.off("requestfailed", answered);
+      for (const [event, listener] of listeners) page.off(event as "close", listener as () => void);
     };
     this.recorder.track(task, tab);
     return tab;
