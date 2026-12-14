@@ -76,6 +76,7 @@ import { elementAtPoint } from "./observation/point";
 import { captureVisual, validateVisual } from "./observation/visual";
 import { labelScreenshot } from "./observation/visual-labels";
 import { failedRequestLines, recordNetworkError, recordResponse } from "./failed-requests";
+import { pendingRequestLines } from "./pending-requests";
 import { defaultScrubber, type Scrubber } from "../scrubber";
 import type { Tracer } from "../tracing";
 import { PageShields, type PlaywrightBlocker } from "./page-shields";
@@ -1745,6 +1746,7 @@ export class BrowserModule {
       failedRequests: tab.network.failed.size
         ? failedRequestLines(tab.network.failed).map((line) => this.redact(task, line))
         : undefined,
+      ...this.stillLoading(task, tab),
       text: tagged(captured.text),
       ...(effect
         ? {
@@ -1764,6 +1766,23 @@ export class BrowserModule {
       },
       resyncRequired: options.baseline ? !baselineMatches : undefined,
     });
+  }
+
+  /**
+   * The requests a page was still waiting on when the last settle gave up, so a model reading a
+   * page that had not finished loading knows the missing part may still come.
+   */
+  private stillLoading(task: Task, tab: Tab): Pick<BrowserObservation, "settled" | "pending"> {
+    if (!tab.network.busy) return {};
+    const pending = pendingRequestLines(
+      tab.network.pending,
+      this.scrubber,
+      performance.now(),
+      STILL_NETWORK_MILLISECONDS,
+    );
+    return pending.length
+      ? { settled: false, pending: pending.map((line) => this.redact(task, line)) }
+      : {};
   }
 
   private destination(url: string) {

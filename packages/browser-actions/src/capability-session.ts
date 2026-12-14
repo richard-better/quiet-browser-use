@@ -124,6 +124,7 @@ export async function openCapabilitySession(options: {
         more,
       full: observation.text,
       failedRequests: observation.failedRequests,
+      ...(observation.settled === false ? { pending: observation.pending ?? [] } : {}),
       ...(observation.effect ? { effect: observation.effect } : {}),
       ...(observation.dialog
         ? { dialog: { type: observation.dialog.type, message: observation.dialog.message } }

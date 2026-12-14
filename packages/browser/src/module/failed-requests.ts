@@ -9,7 +9,8 @@ const REFUSED_STATUSES = new Set([403, 429]);
 const IGNORED_ERRORS = new Set(["net::ERR_ABORTED", "net::ERR_BLOCKED_BY_CLIENT"]);
 const MOST_REPORTED = 5;
 
-function endpoint(request: Request, scrubber: Scrubber) {
+/** A request as a model reads it: its method and scrubbed address, without the query. */
+export function endpoint(request: Request, scrubber: Scrubber) {
   const url = new URL(request.url());
   return `${request.method()} ${scrubber.scrubUrl(url.origin + url.pathname)}`;
 }

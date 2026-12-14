@@ -73,6 +73,8 @@ export type Snapshot = {
   full: string;
   /** Backend requests of this document that failed, which can explain a page left blank. */
   failedRequests?: string[];
+  /** Requests the page was still waiting on when it was read: it had not finished loading. */
+  pending?: string[];
   /** A native dialog the page opened and is waiting on; the page takes no input until answered. */
   dialog?: { type: string; message: string };
   /** What the action this snapshot is the result of did to the page. */

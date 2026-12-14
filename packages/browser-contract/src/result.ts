@@ -175,6 +175,13 @@ export type BrowserObservation = {
   textUnchangedFrom?: string;
   /** The current document's backend requests that failed, which can explain a page left blank. */
   failedRequests?: string[];
+  /**
+   * False when the page had not gone quiet by the time it was read, with up to three requests it
+   * was still waiting on (method and address without the query, scrubbed): what is missing may
+   * still come.
+   */
+  settled?: false;
+  pending?: string[];
   nextPage?: number;
   /** `options` lists a native select's choices, which a select action takes by label or value. */
   elements: { ref: string; role: string; name: string; options?: string[] }[];
@@ -264,6 +271,8 @@ export const browserResultSchema: z.ZodType<BrowserResult> = z.object({
       text: z.string(),
       textUnchangedFrom: z.string().optional(),
       failedRequests: z.array(z.string()).optional(),
+      settled: z.literal(false).optional(),
+      pending: z.array(z.string()).max(3).optional(),
       nextPage: z.number().int().nonnegative().optional(),
       elements: z.array(
         z.object({
