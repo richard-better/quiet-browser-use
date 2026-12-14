@@ -5,6 +5,12 @@ export { loginAccessSchema } from "./result";
 export { browserPaymentCredentialSchema } from "./payment";
 export type { BrowserPaymentCredential } from "./payment";
 export {
+  BROWSER_VARIABLE_NAME,
+  BROWSER_VARIABLE_REFERENCE,
+  browserVariablesSchema,
+} from "./variables";
+export type { BrowserVariables } from "./variables";
+export {
   browserModelTools,
   browserModelToolsFor,
   browserTools,

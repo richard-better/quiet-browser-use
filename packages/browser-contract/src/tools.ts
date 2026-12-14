@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { BrowserVariables } from "./variables";
 import { browserIdentitySchema, browserRunIdentities, type BrowserIdentity } from "./identity";
 import { snapshotSearch } from "./aria";
 import { procedureToolSchema } from "./procedure";
@@ -334,4 +335,9 @@ export type BrowserObserveOptions = z.infer<typeof browserTools.browser_observe.
 export type BrowserInput = z.infer<ReturnType<typeof z.json>>;
 export type BrowserCapability = {
   execute(name: BrowserToolName, input: BrowserInput, signal?: AbortSignal): Promise<BrowserResult>;
+  /**
+   * Trusted, outside the model's tools: the owner's values a fill types for `%name%` in this
+   * task. Each call replaces the task's variables.
+   */
+  setVariables?(variables: BrowserVariables, signal?: AbortSignal): Promise<void>;
 };

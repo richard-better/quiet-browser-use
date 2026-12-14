@@ -118,6 +118,11 @@ export type Task = {
   downloads: Set<Promise<void>>;
   downloadErrors: string[];
   secrets: CredentialRedaction;
+  /**
+   * The owner's values a fill types for `%name%`, from the trusted runtime; each is a secret too.
+   * `origins`, when present, are the only sites the value may be typed into.
+   */
+  variables: Map<string, { value: string; origins?: readonly string[] }>;
   closed: boolean;
   /** Being discarded: its artifacts go with it, so nothing records new evidence for it. */
   disposing: boolean;

@@ -8,6 +8,7 @@ import {
 } from "./owner";
 import { browserRunAdmittedSchema, type BrowserIdentity } from "./identity";
 import type { BrowserPaymentCredential } from "./payment";
+import type { BrowserVariables } from "./variables";
 import { browserResultSchema, type BrowserResult } from "./result";
 import type { BrowserInput, BrowserToolName } from "./tools";
 
@@ -223,6 +224,16 @@ export class BrowserServiceClient {
         signal?: AbortSignal,
       ) {
         await ownerRequest("fill-payment-credential", { tab, expectedOrigin, credential }, signal);
+      },
+      /**
+       * Trusted runtime-only path: the owner's values a fill types for `%name%`, kept by the
+       * service for this run and redacted from everything it returns. Replaces earlier ones.
+       * Admits the run when nothing has yet, since variables come before the first page.
+       */
+      async setVariables(variables: BrowserVariables, signal?: AbortSignal) {
+        if (finished) throw new Error("Browser run is unavailable.");
+        if (!admission) admission = admit(signal);
+        await ownerRequest("variables", { variables }, signal);
       },
       async handoffs(signal?: AbortSignal) {
         const result = z

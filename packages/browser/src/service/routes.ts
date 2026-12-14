@@ -1,4 +1,4 @@
-import { paymentFillRequestSchema } from "./credential-operation";
+import { paymentFillRequestSchema, variablesRequestSchema } from "./credential-operation";
 import { browserArtifactTransferSchema } from "./artifact-transfer";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -215,6 +215,11 @@ export function createBrowserRoutes(options: {
     if (path.length === 3 && path[2] === "fill-payment-credential" && !run.finishedAt) {
       const { tab, expectedOrigin, credential } = paymentFillRequestSchema.parse(body);
       await options.module.fillPaymentCredential(id, tab, expectedOrigin, credential);
+      return { completed: true };
+    }
+    if (path.length === 3 && path[2] === "variables" && !run.finishedAt) {
+      const { variables } = variablesRequestSchema.parse(body);
+      options.module.setVariables(id, variables);
       return { completed: true };
     }
     if (path.length === 3 && path[2] === "tools" && !run.finishedAt) {

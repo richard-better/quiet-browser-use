@@ -133,6 +133,9 @@ import {
   type BrowserResult,
   type BrowserTab,
   type BrowserToolName,
+  type BrowserVariables,
+  BROWSER_VARIABLE_REFERENCE,
+  browserVariablesSchema,
 } from "@quietlabs/browser-contract";
 
 /** Actions that load another document; they stay allowed when a page has stopped making progress. */
@@ -356,6 +359,7 @@ export class BrowserModule {
       downloads: new Set(),
       downloadErrors: [],
       secrets: new CredentialRedaction(),
+      variables: new Map(),
       closed: false,
       disposing: false,
       evidence: new Map(),
@@ -367,7 +371,46 @@ export class BrowserModule {
           task,
           await this.timings.run(() => this.execute(task, name, input, signal), name, signal),
         ),
+      setVariables: async (variables) => this.setVariables(taskId, variables),
     };
+  }
+
+  /**
+   * Keeps the owner's values a fill types for `%name%`, from a trusted internal caller, in place of
+   * the task's earlier ones. Each value is a secret from now on, so nothing the browser returns or
+   * saves shows it, and a model only ever writes its name.
+   */
+  setVariables(taskId: string, variables: BrowserVariables) {
+    const task = this.requireTask(taskId);
+    if (task.closed) throw new BrowserFailure("Task browser is closed.");
+    const parsed = browserVariablesSchema.parse(variables);
+    for (const { value } of Object.values(parsed)) this.registerSecret(task, value);
+    task.variables = new Map(Object.entries(parsed));
+  }
+
+  /**
+   * A fill's text with each `%name%` replaced by the task's value, and the origin lists of the
+   * values it used, which the page must stay on while it types. A task without variables types its
+   * text as written.
+   */
+  private substitute(task: Task, tab: Tab, text: string) {
+    const bound: (readonly string[])[] = [];
+    if (task.variables.size === 0) return { text, bound };
+    const origin = new URL(tab.page.url()).origin;
+    const substituted = text.replace(BROWSER_VARIABLE_REFERENCE, (_, name: string) => {
+      const variable = task.variables.get(name);
+      if (!variable)
+        throw new BrowserFailure(
+          `No variable is named %${name}%; nothing was typed. The variables are ${[...task.variables.keys()].map((known) => `%${known}%`).join(", ")}.`,
+        );
+      if (variable.origins) {
+        if (!variable.origins.includes(origin))
+          throw new BrowserFailure(`%${name}% may not be typed on ${origin}; nothing was typed.`);
+        bound.push(variable.origins);
+      }
+      return variable.value;
+    });
+    return { text: substituted, bound };
   }
 
   private publish(task: Task, result: BrowserResult): BrowserResult {
@@ -895,6 +938,7 @@ export class BrowserModule {
     await Promise.allSettled(task.evidence.keys());
     for (const artifact of task.artifacts.values()) await rm(artifact.path, { force: true });
     for (const tab of task.tabs.values()) this.options.procedures?.forget(tab.id);
+    task.variables.clear();
     task.secrets.clear();
     this.tasks.delete(taskId);
   }
@@ -1843,6 +1887,19 @@ export class BrowserModule {
     const interruptions = tab.interruptions;
     const documentBefore = tab.document;
     const tabsBefore = new Set(task.tabs.keys());
+    // The model writes `%name%`; only here, at dispatch, does the owner's value take its place.
+    let bound: (readonly string[])[] = [];
+    if (action.type === "fill") {
+      const substituted = this.substitute(task, tab, action.text);
+      action = { ...action, text: substituted.text };
+      bound = substituted.bound;
+    }
+    /** A value bound to origins is typed only while the page is on one of them. */
+    const checkBound = () => {
+      const origin = new URL(page.url()).origin;
+      if (bound.some((origins) => !origins.includes(origin)))
+        throw new BrowserFailure("The page left the site this value is for; typing stopped.");
+    };
     if ("screenshot" in action) {
       try {
         await validateVisual(
@@ -2008,7 +2065,11 @@ export class BrowserModule {
       if ("target" in action && action.target && !verification)
         await this.target(tab, action.target, action.type === "wait");
       this.checkControl(task, tab, signal);
-      const guard = () => this.checkControl(task, tab, signal);
+      checkBound();
+      const guard = () => {
+        this.checkControl(task, tab, signal);
+        checkBound();
+      };
       try {
         const inPage = !["navigate", "back", "forward", "reload", "wait", "dialog"].includes(
           action.type,

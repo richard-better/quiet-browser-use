@@ -1,11 +1,19 @@
 import { z } from "zod";
-import { browserPaymentCredentialSchema, browserTools } from "@quietlabs/browser-contract";
+import {
+  browserPaymentCredentialSchema,
+  browserTools,
+  browserVariablesSchema,
+} from "@quietlabs/browser-contract";
 
 export const paymentFillRequestSchema = z.strictObject({
   sessionId: z.string(),
   tab: z.string().min(1).max(200),
   expectedOrigin: z.url(),
   credential: browserPaymentCredentialSchema,
+});
+export const variablesRequestSchema = z.strictObject({
+  sessionId: z.string(),
+  variables: browserVariablesSchema,
 });
 const loginFillRequestSchema = z.strictObject({
   sessionId: z.string(),
@@ -20,6 +28,10 @@ export function registersBrowserCredential(
 ) {
   if (operation === "fill-payment-credential") {
     paymentFillRequestSchema.parse(body);
+    return true;
+  }
+  if (operation === "variables") {
+    variablesRequestSchema.parse(body);
     return true;
   }
   if (
