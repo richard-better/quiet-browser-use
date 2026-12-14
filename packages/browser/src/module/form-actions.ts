@@ -25,6 +25,36 @@ export async function keyboardField(target: ElementHandle) {
   return element;
 }
 
+type NativeOption = { label: string; value: string; disabled: boolean };
+
+/**
+ * Models often write an option the way they read it ("united states" for "United States of
+ * America"), so an exact value or label wins, then a label or value equal up to case and
+ * whitespace, then the one enabled label that starts with it. Several equally good matches are
+ * returned as a list so the caller can refuse rather than pick one.
+ */
+export function matchNativeOption(
+  options: NativeOption[],
+  want: string,
+): NativeOption | NativeOption[] | undefined {
+  const exact =
+    options.find((option) => option.value === want) ??
+    options.find((option) => option.label === want);
+  if (exact) return exact;
+  const normal = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
+  const wanted = normal(want);
+  if (!wanted) return undefined;
+  const equal = options.filter(
+    (option) => normal(option.label) === wanted || normal(option.value) === wanted,
+  );
+  if (equal.length) return equal.length === 1 ? equal[0] : equal;
+  const prefixed = options.filter(
+    (option) => !option.disabled && normal(option.label).startsWith(wanted),
+  );
+  if (prefixed.length) return prefixed.length === 1 ? prefixed[0] : prefixed;
+  return undefined;
+}
+
 export async function selectValues(target: ElementHandle, values: string[]) {
   if (await target.evaluate((node) => node instanceof HTMLSelectElement)) {
     const options = await target.evaluate((node) =>
@@ -39,16 +69,26 @@ export async function selectValues(target: ElementHandle, values: string[]) {
           }))
         : [],
     );
-    const choices = values.map(
-      (value) =>
-        options.find((option) => option.value === value) ??
-        options.find((option) => option.label === value),
-    );
-    if (choices.some((option) => !option || option.disabled))
-      throw new ActionRefused(
-        `Option was not found or is disabled. Available options: ${options.map((option) => `${JSON.stringify(option.label)} (value=${JSON.stringify(option.value)}${option.disabled ? ", disabled" : ""})`).join(", ") || "(none)"}.`,
-      );
-    await target.selectOption(choices.map((option) => ({ value: option!.value })));
+    const describe = (list: NativeOption[]) =>
+      list
+        .map(
+          (option) =>
+            `${JSON.stringify(option.label)} (value=${JSON.stringify(option.value)}${option.disabled ? ", disabled" : ""})`,
+        )
+        .join(", ") || "(none)";
+    const choices = values.map((value) => {
+      const match = matchNativeOption(options, value);
+      if (Array.isArray(match))
+        throw new ActionRefused(
+          `Option ${JSON.stringify(value)} matches several options: ${describe(match)}. Give its full label or value.`,
+        );
+      if (!match || match.disabled)
+        throw new ActionRefused(
+          `Option was not found or is disabled. Available options: ${describe(options)}.`,
+        );
+      return match;
+    });
+    await target.selectOption(choices.map((option) => ({ value: option.value })));
     return;
   }
   try {

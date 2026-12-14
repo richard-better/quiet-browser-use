@@ -300,6 +300,37 @@ test("native selection lists values on a miss and accepts labels", async () => {
   }
 });
 
+test("native selection forgives case, spacing and a unique prefix but refuses a shared one", async () => {
+  const s = await setup(
+    '<select aria-label="Country"><option value="hu">Hungary</option><option value="us">United States of America</option><option value="uk">United Kingdom</option></select>',
+  );
+  const choose = async (value: string) => {
+    const seen = await s.capability.execute("browser_observe", { tab: s.tab });
+    return await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: {
+        type: "select",
+        target: refAt(seen.observation!.text, /combobox "Country"/),
+        values: [value],
+      },
+    });
+  };
+  try {
+    const prefixed = await choose("united  states");
+    assert.equal(prefixed.status, "succeeded", prefixed.message);
+    assert.equal(await s.page.locator("select").inputValue(), "us");
+    const shared = await choose("United");
+    assert.equal(shared.status, "failed");
+    assert.match(shared.message!, /several options.*United States of America.*United Kingdom/);
+    assert.equal(await s.page.locator("select").inputValue(), "us");
+    const cased = await choose("HUNGARY");
+    assert.equal(cased.status, "succeeded", cased.message);
+    assert.equal(await s.page.locator("select").inputValue(), "hu");
+  } finally {
+    await s.close();
+  }
+});
+
 test("upload can click a chooser button and still fill a file input directly", async () => {
   const s = await setup(
     '<button onclick="document.querySelector(\'input\').click()">Attach</button><input type="file" aria-label="File">',
