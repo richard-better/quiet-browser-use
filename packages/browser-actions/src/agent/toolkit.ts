@@ -6,7 +6,7 @@
  *
  * The rules: a turn's page calls run in order and stop at the first that leaves the page; history
  * drops superseded snapshots and old screenshots from each request; the run ends once a report
- * passes the finish check or its turns are used; the last turn may only report; a tool refused
+ * passes the finish check or its turns or time are used; the last turn may only report; a tool refused
  * twice in a row for the same input is not run in the next turn; and a model that stops without
  * reporting is reminded once. The tools stay declared throughout: pi announces a change of tools
  * in the transcript, which would also break the provider's prompt cache, so what a turn may not
@@ -87,8 +87,11 @@ export type BrowserToolkit = {
   extracted(url: string, content: string): void;
   /** The tab and page the agent is in. */
   binding(): Promise<{ tab: string; url?: string } | undefined>;
-  /** Begins a run: its turns are counted from 0 and it has delivered nothing yet. */
-  startRun(): void;
+  /**
+   * Begins a run: its turns are counted from 0 and it has delivered nothing yet. `finalAt` is the
+   * time (as `Date.now()`) from which a request is the final turn, whatever turns remain.
+   */
+  startRun(options?: { finalAt?: number }): void;
   /** For pi's `transformContext`: the request's history, and the final turn's notice. */
   transformContext(messages: AgentMessage[]): Promise<AgentMessage[]>;
   /** For pi's `beforeToolCall`: refuses what the final turn or a cooling tool may not run. */
@@ -100,6 +103,8 @@ export type BrowserToolkit = {
    * reporting while turns remain; once a run.
    */
   reminder(turn: AgentTurnContext): string | undefined;
+  /** Whether the request being made is the run's final turn, which may only report. */
+  readonly finalTurn: boolean;
   /** The run so far. */
   readonly steps: number;
   readonly delivered: Report | undefined;
@@ -156,7 +161,13 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
   let coolingNext: { tool: string; key?: string } | undefined;
   let progress = new PageProgress();
   let cooling: typeof coolingNext;
-  const finalTurn = () => steps >= maxSteps - 1 || page.recovery?.exhausted === true;
+  let finalAt: number | undefined;
+  const late = () => finalAt !== undefined && Date.now() >= finalAt;
+  /** The final turn as turns decide it: the last one, or every one once recovery is exhausted. */
+  const finalByTurns = () => steps >= maxSteps - 1 || page.recovery?.exhausted === true;
+  const finalTurn = () => finalByTurns() || late();
+  /** Whether the request being made is the final turn, as its notice said. */
+  let final = false;
 
   const tools = agentTools({
     toolMode: options.toolMode,
@@ -190,9 +201,11 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
     },
     extracted: (url, content) => page.extracted(url, content),
     binding: () => page.binding(),
-    startRun() {
+    startRun(options = {}) {
       steps = 0;
       page.resetRecovery();
+      finalAt = options.finalAt;
+      final = false;
       delivered = undefined;
       attempted = undefined;
       lastText = "";
@@ -206,8 +219,9 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
       guard.begin();
       cooling = coolingNext;
       coolingNext = undefined;
+      final = finalTurn();
       // Said for this request only, so the history and the declared tools stay as they were.
-      const notice = finalTurn()
+      const notice = final
         ? FINAL_TURN
         : cooling
           ? cooling.key
@@ -221,7 +235,8 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
     },
     async beforeToolCall({ toolCall }) {
       if (toolCall.name === REPORT_TOOL) return undefined;
-      if (finalTurn()) return { block: true, reason: `Not run: ${FINAL_TURN}` };
+      // Recovery can run out during a turn; the clock decides only at the turn's request.
+      if (final || finalByTurns()) return { block: true, reason: `Not run: ${FINAL_TURN}` };
       if (
         toolCall.name === cooling?.tool &&
         (!cooling.key || cooling.key === JSON.stringify([toolCall.name, toolCall.arguments]))
@@ -262,7 +277,8 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
       const text = textOf(turn.message);
       if (text) lastText = text;
       steps++;
-      return delivered || steps >= maxSteps ? { action: "end" } : undefined;
+      // A final turn the clock gave ends the run; one recovery gave repeats until the turns run out.
+      return delivered || steps >= maxSteps || (final && late()) ? { action: "end" } : undefined;
     },
     reminder(turn) {
       if (
@@ -275,6 +291,9 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
         return undefined;
       reminded = true;
       return REPORT_REMINDER;
+    },
+    get finalTurn() {
+      return final;
     },
     get steps() {
       return steps;

@@ -39,7 +39,20 @@ export type BrowserAgentOptions = Omit<BrowserToolkitOptions, "checks"> & {
   checkModel?: BrowserAgentModel;
   /** More tools, such as web search; they run alongside the page tools, not in their turn order. */
   tools?: AgentTool[];
+  /**
+   * The wall time a run may take. Its last `finalTurnReserve` is the final turn, which may only
+   * report, so a run that would be cut off delivers what it found; at the limit the run stops.
+   */
+  timeLimitMs?: number;
 };
+
+/**
+ * The part of a run's time limit kept for its final turn: a tenth, and at least the time a slow
+ * report takes (its model call and the finish check), but never more than half the limit.
+ */
+export function finalTurnReserve(timeLimitMs: number) {
+  return Math.min(timeLimitMs / 2, Math.max(timeLimitMs / 10, 20_000));
+}
 
 export type BrowserAgentStatus = Report["status"] | "stopped";
 
@@ -62,7 +75,7 @@ export type BrowserAgentResult = {
   steps: number;
   usage: { input: number; cached: number; output: number; total: number };
   /** Why the run ended without a report of its own. */
-  failure?: "step-limit" | "no-report" | "model-error" | "stopped";
+  failure?: "step-limit" | "time-limit" | "no-report" | "model-error" | "stopped";
   error?: string;
 };
 
@@ -74,7 +87,7 @@ export type BrowserAgentRun = {
 
 export type BrowserAgent = {
   /**
-   * Works on the task until it reports, uses its turns or is stopped. A later run continues the
+   * Works on the task until it reports, uses its turns or its time, or is stopped. A later run continues the
    * same history in the same tab; `message` is what it is told first, such as the answer to its
    * question or that the owner gave the tab back.
    */
@@ -129,12 +142,43 @@ export function modelChecks(access: BrowserAgentModel): PageChecks {
 }
 
 export function createBrowserAgent(options: BrowserAgentOptions): BrowserAgent {
-  const { model, checkModel, checks, tools: extra, ...rest } = options;
+  const { model, checkModel, checks, tools: extra, timeLimitMs, ...rest } = options;
   const toolkit = browserToolkit({
     ...rest,
     checks: checks ?? modelChecks(checkModel ?? model),
   });
   const usage = { input: 0, cached: 0, output: 0, total: 0 };
+  /** When the running run's final turn begins, when it has a time limit. */
+  let finalAt: number | undefined;
+  /** Whether a model call was cut off where the final turn begins. */
+  let cut = false;
+  /**
+   * A model call before the final turn is bounded by the time left until it, so that turn keeps
+   * its reserve; the final turn's call ends with the run, whose time limit stops it.
+   */
+  const streamFn: StreamFn = async (called, context, streamOptions) => {
+    if (finalAt === undefined || toolkit.finalTurn)
+      return model.streamFn(called, context, streamOptions);
+    const bound = new AbortController();
+    const timer = setTimeout(
+      () => {
+        cut = true;
+        bound.abort(new Error("The model call ran into the run's final turn."));
+      },
+      Math.max(0, finalAt - Date.now()),
+    );
+    const signal = streamOptions?.signal
+      ? AbortSignal.any([streamOptions.signal, bound.signal])
+      : bound.signal;
+    try {
+      const stream = await model.streamFn(called, context, { ...streamOptions, signal });
+      void stream.result().finally(() => clearTimeout(timer));
+      return stream;
+    } catch (error) {
+      clearTimeout(timer);
+      throw error;
+    }
+  };
   const agent: Agent = new Agent({
     initialState: {
       systemPrompt: toolkit.systemPrompt,
@@ -142,7 +186,7 @@ export function createBrowserAgent(options: BrowserAgentOptions): BrowserAgent {
       thinkingLevel: model.thinkingLevel ?? "off",
       tools: [...(extra ?? []), ...toolkit.tools],
     },
-    streamFn: model.streamFn,
+    streamFn,
     ...(model.sessionId ? { sessionId: model.sessionId } : {}),
     transformContext: (messages) => toolkit.transformContext(messages),
     beforeToolCall: (context) => toolkit.beforeToolCall(context),
@@ -181,8 +225,14 @@ export function createBrowserAgent(options: BrowserAgentOptions): BrowserAgent {
   let running = false;
   let opened = false;
 
-  const work = async (signal: AbortSignal, message?: string): Promise<BrowserAgentResult> => {
-    toolkit.startRun();
+  const work = async (
+    signal: AbortSignal,
+    expired: AbortSignal | undefined,
+    message?: string,
+  ): Promise<BrowserAgentResult> => {
+    finalAt = timeLimitMs ? Date.now() + timeLimitMs - finalTurnReserve(timeLimitMs) : undefined;
+    cut = false;
+    toolkit.startRun(finalAt === undefined ? {} : { finalAt });
     usage.input = usage.cached = usage.output = usage.total = 0;
     const ended = async (
       status: BrowserAgentStatus,
@@ -206,6 +256,9 @@ export function createBrowserAgent(options: BrowserAgentOptions): BrowserAgent {
         ...(error ? { error } : {}),
       };
     };
+    // A run its time limit stopped is cut off, not stopped by its caller.
+    const stopped = () =>
+      expired?.aborted ? ended("blocked", "time-limit") : ended("stopped", "stopped");
     const abort = () => agent.abort();
     signal.addEventListener("abort", abort, { once: true });
     try {
@@ -213,16 +266,24 @@ export function createBrowserAgent(options: BrowserAgentOptions): BrowserAgent {
         ? [user(message ?? CONTINUE)]
         : [user(await toolkit.opening(signal)), ...(message ? [user(message)] : [])];
       opened = true;
-      if (signal.aborted) return ended("stopped", "stopped");
+      if (signal.aborted) return stopped();
       await agent.prompt(prompts);
-      const last = agent.state.messages.findLast(
+      const last = agent.state.messages.at(-1);
+      // A model call cut off where the final turn begins leaves no turn: it is made again as the
+      // final turn, which may only report.
+      if (cut && !signal.aborted && last?.role === "assistant" && last.stopReason === "aborted") {
+        cut = false;
+        agent.state.messages = agent.state.messages.slice(0, -1);
+        await agent.continue();
+      }
+      const reply = agent.state.messages.findLast(
         (entry): entry is AssistantMessage => entry.role === "assistant",
       );
-      if (signal.aborted || last?.stopReason === "aborted") return ended("stopped", "stopped");
-      if (last?.stopReason === "error")
-        return ended("blocked", "model-error", last.errorMessage ?? "The model call failed.");
+      if (signal.aborted || reply?.stopReason === "aborted") return stopped();
+      if (reply?.stopReason === "error")
+        return ended("blocked", "model-error", reply.errorMessage ?? "The model call failed.");
     } catch (error) {
-      if (signal.aborted) return ended("stopped", "stopped");
+      if (signal.aborted) return stopped();
       return ended(
         "blocked",
         "model-error",
@@ -234,7 +295,14 @@ export function createBrowserAgent(options: BrowserAgentOptions): BrowserAgent {
     }
     const report = toolkit.delivered;
     if (!report)
-      return ended("blocked", toolkit.steps >= toolkit.maxSteps ? "step-limit" : "no-report");
+      return ended(
+        "blocked",
+        toolkit.steps >= toolkit.maxSteps
+          ? "step-limit"
+          : finalAt !== undefined && Date.now() >= finalAt
+            ? "time-limit"
+            : "no-report",
+      );
     return {
       status: report.status,
       answer: report.answer,
@@ -252,10 +320,12 @@ export function createBrowserAgent(options: BrowserAgentOptions): BrowserAgent {
       if (running) throw new Error("The agent is already running; stop it before running again.");
       running = true;
       const controller = new AbortController();
-      const signal = input.signal
-        ? AbortSignal.any([controller.signal, input.signal])
-        : controller.signal;
-      const result = work(signal, input.message).finally(() => {
+      const expired = timeLimitMs ? AbortSignal.timeout(timeLimitMs) : undefined;
+      const signal = AbortSignal.any(
+        [controller.signal, input.signal, expired].filter((entry) => entry !== undefined),
+      );
+      const result = work(signal, expired, input.message).finally(() => {
+        finalAt = undefined;
         running = false;
       });
       return {

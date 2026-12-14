@@ -165,15 +165,16 @@ export function agentArm(variant: keyof typeof agentNames): Arm {
           task: run.task,
           ...(start ? { start } : {}),
           maxSteps: run.maxSteps,
+          // The agent keeps the end of the run's time for a report, so a run that would be cut
+          // off delivers what it found.
+          timeLimitMs: run.timeoutMs,
           ...(origin
             ? { access: "owner" as const, approveStep: approveOn(origin) }
             : { access: "public" as const }),
           onEvent: record,
           tracer,
         });
-        const result = await agent.run({
-          signal: AbortSignal.any([AbortSignal.timeout(run.timeoutMs), run.signal]),
-        }).result;
+        const result = await agent.run({ signal: run.signal }).result;
         record({ type: "result", ...result });
         // The run's result is in; a browser that cannot finish, such as one a dialog still holds,
         // is a warning, not a lost run.
@@ -193,6 +194,9 @@ export function agentArm(variant: keyof typeof agentNames): Arm {
         if (result.failure === "stopped") {
           outcome.failure = "timeout";
           outcome.status = "interrupted";
+        } else if (result.failure === "time-limit") {
+          outcome.failure = "timeout";
+          outcome.status = "max_time";
         } else if (result.failure === "step-limit") {
           outcome.failure = "step-limit";
           outcome.status = "max_steps";

@@ -1304,6 +1304,86 @@ test("the last quarter counts turns and the final turn may only report", async (
   assert.equal(result.failure, undefined, result.error);
 });
 
+/**
+ * `model`, except that the requests `hangs` picks never answer: they end only when their call is
+ * aborted, as a model call that is still thinking does. The others go to `model` in order.
+ */
+function slow(model: BrowserAgentModel, hangs: (request: number, prompt: string) => boolean) {
+  let requests = 0;
+  const streamFn: StreamFn = (called, context, options) => {
+    if (!hangs(++requests, JSON.stringify(context.messages)))
+      return model.streamFn(called, context, options);
+    const stream = createAssistantMessageEventStream();
+    const aborted: AssistantMessage = {
+      role: "assistant",
+      content: [],
+      api: called.api,
+      provider: called.provider,
+      model: called.id,
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      stopReason: "aborted",
+      errorMessage: "Request was aborted.",
+      timestamp: Date.now(),
+    };
+    options?.signal?.addEventListener(
+      "abort",
+      () => stream.push({ type: "error", reason: "aborted", error: aborted }),
+      { once: true },
+    );
+    return stream;
+  };
+  return { ...model, streamFn };
+}
+
+test("a model call that runs into a run's final turn is cut off, and the final turn reports", async () => {
+  const site = shop();
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    ({ prompt }) => {
+      assert.match(prompt, /final turn.*what you found so far/u);
+      return { calls: [call("page_read"), report("Partial findings", [], "blocked")] };
+    },
+  ]);
+  const started = Date.now();
+  const subject = agent({
+    model: slow(model, (request) => request === 2),
+    browser: site.capability,
+    timeLimitMs: 1_000,
+  });
+  const result = await subject.run().result;
+  // The final turn begins half way through so short a limit; the run ends well before its end.
+  assert.ok(Date.now() - started < 900);
+  assert.equal(result.findings, "Partial findings");
+  assert.equal(result.status, "blocked");
+  assert.equal(result.failure, undefined, result.error);
+  assert.equal(result.steps, 2);
+  const refused = subject
+    .history()
+    .filter((message) => message.role === "toolResult" && message.toolName === "page_read")
+    .at(-1);
+  assert.match(JSON.stringify(refused), /Not run: This is your final turn/u);
+});
+
+test("a run whose final turn does not answer in time ends at its limit, as a time limit", async () => {
+  const site = shop();
+  const { model } = scripted([() => ({ calls: [open] })]);
+  const result = await agent({
+    model: slow(model, (request) => request > 1),
+    browser: site.capability,
+    timeLimitMs: 600,
+  }).run().result;
+  assert.equal(result.status, "blocked");
+  assert.equal(result.failure, "time-limit");
+  assert.equal(result.steps, 1);
+});
+
 test("unchanged failures stay concise and an identical retry is refused with alternatives", async () => {
   const site = shop();
   let clicks = 0;
