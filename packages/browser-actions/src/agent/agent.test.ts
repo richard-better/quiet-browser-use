@@ -1384,6 +1384,93 @@ test("a run whose final turn does not answer in time ends at its limit, as a tim
   assert.equal(result.steps, 1);
 });
 
+/** `model`, except that the requests `overflows` picks fail as too long for its context window. */
+function overflowing(
+  model: BrowserAgentModel,
+  overflows: (request: number, prompt: string) => boolean,
+) {
+  let requests = 0;
+  const streamFn: StreamFn = (called, context, options) => {
+    if (!overflows(++requests, JSON.stringify(context.messages)))
+      return model.streamFn(called, context, options);
+    const stream = createAssistantMessageEventStream();
+    const failed: AssistantMessage = {
+      role: "assistant",
+      content: [],
+      api: called.api,
+      provider: called.provider,
+      model: called.id,
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      stopReason: "error",
+      errorMessage: "prompt is too long: 213462 tokens > 200000 maximum",
+      timestamp: Date.now(),
+    };
+    queueMicrotask(() => stream.push({ type: "error", reason: "error", error: failed }));
+    return stream;
+  };
+  return { ...model, streamFn };
+}
+
+/** The page snapshots a request or history carries whole, not cut to the line saying so. */
+const snapshotsIn = (prompt: string) =>
+  prompt
+    .split("--- page snapshot ---")
+    .slice(1)
+    .filter((part) => !part.startsWith("\\n[Older")).length;
+
+test("a request too long for the model is made again with only the newest page, and evidence from older pages still counts", async () => {
+  const site = shop();
+  const { model, prompts } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e1" }] })] }),
+    ({ prompt }) => {
+      assert.match(prompt, /Price 24 EUR/u);
+      assert.doesNotMatch(prompt, /Submit order/u);
+      return { calls: [report("24 EUR", ["k1:e2", "k1:e3"])] };
+    },
+    // Later requests stay cut to the newest page.
+    ({ prompt }) => {
+      assert.equal(snapshotsIn(prompt), 1);
+      return { calls: [report("24 EUR", ["k1:e2"])] };
+    },
+  ]);
+  const subject = agent({
+    model: overflowing(model, (_request, prompt) => snapshotsIn(prompt) > 1),
+    browser: site.capability,
+  });
+  const result = await subject.run().result;
+  assert.equal(result.status, "done", result.error);
+  assert.deepEqual(result.evidence, [
+    "- paragraph: Price 24 EUR (https://shop.test/detail)",
+    '- button "Submit order" (https://shop.test/)',
+  ]);
+  assert.equal(result.steps, 3);
+  assert.equal(prompts.length, 3);
+  // The history itself keeps every page, and no failed call.
+  const history = JSON.stringify(subject.history());
+  assert.equal(snapshotsIn(history), 2);
+  assert.doesNotMatch(history, /too long/u);
+});
+
+test("a request still too long with only the newest page ends the run as a model error", async () => {
+  const site = shop();
+  const { model } = scripted([() => ({ calls: [open] })]);
+  const result = await agent({
+    model: overflowing(model, (request) => request > 1),
+    browser: site.capability,
+  }).run().result;
+  assert.equal(result.status, "blocked");
+  assert.equal(result.failure, "model-error");
+  assert.match(result.error ?? "", /too long/u);
+});
+
 test("unchanged failures stay concise and an identical retry is refused with alternatives", async () => {
   const site = shop();
   let clicks = 0;

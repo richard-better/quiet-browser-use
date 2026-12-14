@@ -13,6 +13,7 @@ import {
   type ThinkingLevel,
 } from "@earendil-works/pi-agent-core";
 import {
+  isContextOverflow,
   normalizeContext,
   type Api,
   type AssistantMessage,
@@ -268,11 +269,19 @@ export function createBrowserAgent(options: BrowserAgentOptions): BrowserAgent {
       opened = true;
       if (signal.aborted) return stopped();
       await agent.prompt(prompts);
-      const last = agent.state.messages.at(-1);
-      // A model call cut off where the final turn begins leaves no turn: it is made again as the
-      // final turn, which may only report.
-      if (cut && !signal.aborted && last?.role === "assistant" && last.stopReason === "aborted") {
-        cut = false;
+      // Two failed model calls leave no turn and are made again, each once: one cut off where the
+      // final turn begins, as the final turn; one whose request overflowed the model's context
+      // window, with only the newest page. Report evidence is kept apart from the history.
+      for (;;) {
+        const last = agent.state.messages.at(-1);
+        if (signal.aborted || last?.role !== "assistant") break;
+        let again = false;
+        if (cut && last.stopReason === "aborted") {
+          cut = false;
+          again = true;
+        } else if (last.stopReason === "error" && isContextOverflow(last))
+          again = toolkit.compact();
+        if (!again) break;
         agent.state.messages = agent.state.messages.slice(0, -1);
         await agent.continue();
       }

@@ -22,7 +22,7 @@ import type {
 } from "@earendil-works/pi-agent-core";
 import type { BrowserCapability } from "@quietlabs/browser-contract";
 import type { PageChecks } from "../page-checks";
-import { requestHistory } from "./history";
+import { newestPageHistory, requestHistory } from "./history";
 import {
   PageSession,
   type Approved,
@@ -92,6 +92,11 @@ export type BrowserToolkit = {
    * time (as `Date.now()`) from which a request is the final turn, whatever turns remain.
    */
   startRun(options?: { finalAt?: number }): void;
+  /**
+   * After a request overflowed the model's context window: every later request carries only the
+   * newest page. False when they already did, so there is nothing left to cut.
+   */
+  compact(): boolean;
   /** For pi's `transformContext`: the request's history, and the final turn's notice. */
   transformContext(messages: AgentMessage[]): Promise<AgentMessage[]>;
   /** For pi's `beforeToolCall`: refuses what the final turn or a cooling tool may not run. */
@@ -162,6 +167,8 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
   let progress = new PageProgress();
   let cooling: typeof coolingNext;
   let finalAt: number | undefined;
+  /** Whether requests carry only the newest page, for the agent's life: its history only grows. */
+  let compacted = false;
   const late = () => finalAt !== undefined && Date.now() >= finalAt;
   /** The final turn as turns decide it: the last one, or every one once recovery is exhausted. */
   const finalByTurns = () => steps >= maxSteps - 1 || page.recovery?.exhausted === true;
@@ -214,6 +221,11 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
       refused = undefined;
       coolingNext = undefined;
     },
+    compact() {
+      if (compacted) return false;
+      compacted = true;
+      return true;
+    },
     async transformContext(messages) {
       // A request begins a turn: its calls are chosen against the page the last turn left.
       guard.begin();
@@ -228,7 +240,7 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
             ? "That page_run input was refused twice. Use a different program to inspect the page or try another approach."
             : `${cooling.tool} is not available this turn: it was refused twice in a row for the same input. Try another way.`
           : (page.recovery?.notice ?? progress.notice);
-      const history = requestHistory(messages);
+      const history = compacted ? newestPageHistory(messages) : requestHistory(messages);
       return notice
         ? [...history, { role: "user", content: notice, timestamp: Date.now() }]
         : history;

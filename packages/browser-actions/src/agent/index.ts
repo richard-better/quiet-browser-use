@@ -31,4 +31,9 @@ export {
   type BrowserToolkitOptions,
 } from "./toolkit";
 export type { BrowserAgentEvent, PageToolDetails } from "./tools";
-export { KEPT_SNAPSHOT, SCREENSHOTS_IN_CONTEXT, requestHistory } from "./history";
+export {
+  KEPT_SNAPSHOT,
+  SCREENSHOTS_IN_CONTEXT,
+  newestPageHistory,
+  requestHistory,
+} from "./history";

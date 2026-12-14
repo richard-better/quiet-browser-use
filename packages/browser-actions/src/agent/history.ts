@@ -245,3 +245,17 @@ export function requestHistory(messages: AgentMessage[], budget = STALE_SNAPSHOT
     budget,
   );
 }
+
+/**
+ * `messages` with only the newest page snapshot: every other snapshot and page_find result is
+ * replaced by the line saying so, and every screenshot left out. A request carries this once
+ * the whole history no longer fits the model's context window.
+ */
+export function newestPageHistory(messages: AgentMessage[]) {
+  const snapshots = snapshotsIn(messages);
+  const newest = snapshots.findLast((snapshot) => snapshot.text.includes(SNAPSHOT_MARKER));
+  const result = keepNewestScreenshots(messages, 0);
+  for (const snapshot of snapshots)
+    if (snapshot !== newest) replaceText(result, snapshot, stub(snapshot.text));
+  return result;
+}
