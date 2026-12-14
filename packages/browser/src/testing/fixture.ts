@@ -158,6 +158,30 @@ export async function createBrowserFixture() {
       );
       return;
     }
+    if (path.pathname === "/chunked-results") {
+      // Results drawn in chunks after their fetch, as a list that renders a few rows a frame does.
+      response.end(`<!doctype html><title>Chunked results</title>
+        <button onclick="fetch('/receipt').then(r=>r.text()).then(()=>{let n=0;const add=()=>{const li=document.createElement('li');li.textContent='Result '+(++n);document.querySelector('ul').append(li);if(n<6)setTimeout(add,50)};add()})">Search</button>
+        <ul></ul>`);
+      return;
+    }
+    if (path.pathname === "/timer-render") {
+      // A click that shows a placeholder at once and its content on a timer, with no request.
+      response.end(`<!doctype html><title>Timer render</title>
+        <button onclick="const o=document.querySelector('output');o.textContent='Loading';setTimeout(()=>{o.textContent='Loaded details'},60)">Details</button>
+        <output></output>`);
+      return;
+    }
+    if (path.pathname === "/spinner") {
+      // A spinner that never stops: a CSS animation and a script rewriting its class every frame.
+      response.end(`<!doctype html><title>Spinner</title>
+        <style>@keyframes spin{to{transform:rotate(360deg)}}.spin{width:20px;height:20px;border:2px solid;animation:spin 1s linear infinite}</style>
+        <div class="spin" id="spin"></div>
+        <button onclick="document.querySelector('output').textContent='Shown'">Show</button>
+        <output></output>
+        <script>let f=0;(function tick(){document.getElementById('spin').className='spin frame'+(f++%8);requestAnimationFrame(tick)})()</script>`);
+      return;
+    }
     if (path.pathname === "/slow-receipt") {
       // Longer than a wait's still window, so only a pending request keeps the wait going.
       await new Promise((resolve) => setTimeout(resolve, 6_500));

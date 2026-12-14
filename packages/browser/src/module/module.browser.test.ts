@@ -240,6 +240,42 @@ test("adaptive settling reads local changes and waits for a new receipt request"
   }
 });
 
+for (const adaptiveSettle of [false, true])
+  test(`an action's observation waits for the page to finish drawing (adaptive ${adaptiveSettle})`, async () => {
+    const s = await setup({ humanInput: false, adaptiveSettle });
+    try {
+      for (const [path, name, expected] of [
+        ["/chunked-results", "Search", /Result 6/],
+        ["/timer-render", "Details", /Loaded details/],
+      ] as const) {
+        const opened = await open(s.a, path);
+        const result = await s.a.execute("browser_act", {
+          tab: tab(opened),
+          action: { type: "click", target: ref(opened, name) },
+        });
+        assert.match(result.observation!.text, expected);
+      }
+    } finally {
+      await s.close();
+    }
+  });
+
+test("an action's settle does not wait for a spinner that never stops", async () => {
+  const s = await setup({ humanInput: false, adaptiveSettle: true });
+  try {
+    const opened = await open(s.a, "/spinner");
+    const shown = await s.a.execute("browser_act", {
+      tab: tab(opened),
+      action: { type: "click", target: ref(opened, "Show") },
+    });
+    assert.match(shown.observation!.text, /Shown/);
+    const settles = measured(shown).spans.filter((span) => span.stage === "settle");
+    assert.ok(settles[0]!.durationMilliseconds < 300, JSON.stringify(settles));
+  } finally {
+    await s.close();
+  }
+});
+
 test("an action's observation does not wait again for a network the action found quiet", async () => {
   const s = await setup({ humanInput: false });
   try {

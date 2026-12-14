@@ -54,6 +54,7 @@ import { keepObservedElements, observedElement } from "./observation/observed-el
 import { waitForCondition } from "./wait-action";
 import { changesLater, textSignature } from "./late-change";
 import { animationsEnd } from "./animations";
+import { domQuiet, watchDom } from "./dom-quiet";
 import { declineGoogleConsent, presetGoogleConsent } from "./consent";
 import {
   classifyChallenge,
@@ -1303,6 +1304,20 @@ export class BrowserModule {
   }
 
   /**
+   * Waits for the effect of input: the network going quiet, then the page drawing what it
+   * fetched, then the animations it started. The drawing waits only for the time the network
+   * left of its cap, so a page never waits longer than before for both.
+   */
+  private async settleInput(tab: Tab, signal?: AbortSignal, localSince?: number) {
+    const started = performance.now();
+    const cap = tab.network.busy ? BUSY_SETTLE_MAX_MILLISECONDS : SETTLE_MAX_MILLISECONDS;
+    await this.settle(tab, signal, { localSince });
+    if (tab.dialog || tab.page.isClosed() || signal?.aborted) return;
+    await domQuiet(tab.page, cap - (performance.now() - started));
+    if (!tab.dialog) await animationsEnd(tab.page);
+  }
+
+  /**
    * Runs an action's driver calls until they finish or a native dialog opens. The dialog holds
    * the input that opened it, so the call cannot return before the dialog is resolved and would
    * otherwise wait out the action timeout. Once one opens this fails at once, as that timeout
@@ -1982,11 +1997,12 @@ export class BrowserModule {
       this.checkControl(task, tab, signal);
       const guard = () => this.checkControl(task, tab, signal);
       try {
-        const localSince =
-          this.options.adaptiveSettle &&
-          !["navigate", "back", "forward", "reload", "wait", "dialog"].includes(action.type)
-            ? performance.now()
-            : undefined;
+        const inPage = !["navigate", "back", "forward", "reload", "wait", "dialog"].includes(
+          action.type,
+        );
+        // Nodes the input changes at once count towards the quiet window that follows it.
+        if (inPage && !tab.dialog) await watchDom(page);
+        const localSince = this.options.adaptiveSettle && inPage ? performance.now() : undefined;
         const dispatch = async () => {
           switch (action.type) {
             case "navigate":
@@ -2209,10 +2225,7 @@ export class BrowserModule {
         }
         await this.drainDownloads(task, tab, signal);
         if (observeAfter)
-          await this.timings.measure("settle", async () => {
-            await this.settle(tab, signal, { localSince });
-            if (!tab.dialog) await animationsEnd(page);
-          });
+          await this.timings.measure("settle", () => this.settleInput(tab, signal, localSince));
         if (action.type === "scroll") {
           // Wheel dispatch returns before Chromium applies the scroll on its next frame.
           if (!target)
@@ -2553,10 +2566,7 @@ export class BrowserModule {
       message = [message, "Opened and followed the new tab."].filter(Boolean).join(" ");
     try {
       this.checkControl(task, tab, batchSignal);
-      await this.timings.measure("settle", async () => {
-        await this.settle(resultTab, batchSignal);
-        if (!resultTab.dialog) await animationsEnd(resultTab.page);
-      });
+      await this.timings.measure("settle", () => this.settleInput(resultTab, batchSignal));
       this.checkControl(task, tab, batchSignal);
       observation = await this.observeResult(
         task,
