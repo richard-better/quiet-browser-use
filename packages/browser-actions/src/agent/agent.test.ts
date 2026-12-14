@@ -754,6 +754,44 @@ test("page_run drags between live names after the step check", async () => {
   });
 });
 
+test("a held click goes to the browser with its hold, after the same step check as a click", async () => {
+  const site = shop();
+  const verdicts = checks({ keeps: 0 });
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({
+      calls: [
+        call("page_act", {
+          actions: [
+            { type: "click", ref: "k1:e3", holdMs: 3000 },
+            { type: "click", ref: "k1:e3" },
+          ],
+        }),
+      ],
+    }),
+    () => ({ calls: [call("page_screenshot")] }),
+    () => ({ calls: [call("page_click_at", { x: 20, y: 20, holdMs: 10_000 })] }),
+    () => ({ calls: [report("Held.", [], "blocked")] }),
+  ]);
+  const result = await agent({ model, browser: site.capability, checks: verdicts.checks }).run()
+    .result;
+  assert.equal(result.failure, undefined, result.error);
+  assert.equal(site.calls.filter((entry) => entry.name === "browser_batch").length, 0);
+  assert.deepEqual(
+    site.acts().map((entry) => entry.input.action),
+    [
+      { type: "click", target: "k1:e3", holdMs: 3000 },
+      { type: "click", target: "k1:e3" },
+      { type: "visual_click", screenshot: "shot-1", x: 20, y: 20, holdMs: 10_000 },
+    ],
+  );
+  assert.deepEqual(verdicts.asked.commit, [
+    'click button "Submit order"',
+    'click button "Submit order"',
+    'click at (20, 20) on the screenshot, on button "Submit order"',
+  ]);
+});
+
 test("an owner agent needs an approval hook, and a public one takes none", () => {
   const { model } = scripted([]);
   const site = shop();

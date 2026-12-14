@@ -408,6 +408,80 @@ test("drag refuses a drop ref that no longer names what was observed", async () 
   }
 });
 
+/** A press-and-hold check that passes only when the button stays down for 2 s. */
+const HOLD_BUTTON = `<button style="width:160px;height:60px"
+  onpointerdown="this.dataset.down=performance.now()"
+  onpointerup="const held=performance.now()-Number(this.dataset.down);document.querySelector('output').textContent=held>=2000?'Verified':'Too short'">Press &amp; Hold</button><output>Waiting</output>`;
+
+test("a click with holdMs keeps the button down long enough for a press-and-hold check", async () => {
+  const s = await setup(HOLD_BUTTON, 5000);
+  try {
+    const seen = await s.capability.execute("browser_observe", { tab: s.tab });
+    const button = refAt(seen.observation!.text, /button "Press & Hold"/);
+    const quick = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "click", target: button },
+    });
+    assert.equal(quick.status, "succeeded", quick.message);
+    assert.equal(await s.page.locator("output").textContent(), "Too short");
+    const next = await s.capability.execute("browser_observe", { tab: s.tab });
+    const held = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: {
+        type: "click",
+        target: refAt(next.observation!.text, /button "Press & Hold"/),
+        holdMs: 2200,
+      },
+    });
+    assert.equal(held.status, "succeeded", held.message);
+    assert.equal(await s.page.locator("output").textContent(), "Verified");
+  } finally {
+    await s.close();
+  }
+});
+
+test("a visual click with holdMs holds at the point, and a cancelled hold lets go early", async () => {
+  const s = await setup(HOLD_BUTTON, 5000);
+  try {
+    const seen = await s.capability.execute("browser_observe", { tab: s.tab, screenshot: true });
+    const held = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: {
+        type: "visual_click",
+        screenshot: seen.observation!.screenshot!.id,
+        x: 40,
+        y: 30,
+        holdMs: 2200,
+      },
+    });
+    assert.equal(held.status, "succeeded", held.message);
+    assert.equal(await s.page.locator("output").textContent(), "Verified");
+    const again = await s.capability.execute("browser_observe", { tab: s.tab, screenshot: true });
+    const cancel = new AbortController();
+    setTimeout(() => cancel.abort(), 300);
+    const started = performance.now();
+    const cancelled = await s.capability.execute(
+      "browser_act",
+      {
+        tab: s.tab,
+        action: {
+          type: "visual_click",
+          screenshot: again.observation!.screenshot!.id,
+          x: 40,
+          y: 30,
+          holdMs: 15_000,
+        },
+      },
+      cancel.signal,
+    );
+    assert.ok(performance.now() - started < 5000, "the hold ended soon after the cancel");
+    assert.notEqual(cancelled.status, "succeeded");
+    assert.equal(await s.page.locator("output").textContent(), "Too short");
+  } finally {
+    await s.close();
+  }
+});
+
 test("upload can click a chooser button and still fill a file input directly", async () => {
   const s = await setup(
     '<button onclick="document.querySelector(\'input\').click()">Attach</button><input type="file" aria-label="File">',

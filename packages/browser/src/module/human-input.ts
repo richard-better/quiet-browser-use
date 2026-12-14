@@ -223,6 +223,72 @@ export async function clickAt(
   pointers.set(page, point);
 }
 
+/** How often a held button checks that the task still holds the tab. */
+const HOLD_SLICE_MS = 100;
+
+/**
+ * Presses the button at `point`, keeps it down for `holdMs` and releases it, as a press-and-hold
+ * check (PerimeterX "Press & Hold") wants. The wait is cut into short slices that each run
+ * `guard`, so an owner taking the tab or a cancelled task ends the hold early; the button is
+ * released whatever happens. With `human`, the pointer travels to the point and trembles by a
+ * pixel or so while held, as a resting hand does.
+ */
+export async function holdAt(
+  page: Page,
+  point: Point,
+  holdMs: number,
+  guard: Guard,
+  signal: AbortSignal | undefined,
+  human: boolean,
+): Promise<void> {
+  if (human) await move(page, pointerOf(page), point, guard, signal);
+  else await page.mouse.move(point.x, point.y);
+  guard();
+  await page.mouse.down();
+  try {
+    const end = performance.now() + holdMs;
+    for (let left = holdMs; left > 0; left = end - performance.now()) {
+      await sleep(Math.min(HOLD_SLICE_MS, left), undefined, { signal });
+      guard();
+      if (human)
+        await page.mouse.move(
+          point.x + randomBetween(-1.5, 1.5),
+          point.y + randomBetween(-1.5, 1.5),
+        );
+    }
+    if (human) await page.mouse.move(point.x, point.y);
+  } finally {
+    await page.mouse.up();
+  }
+  pointers.set(page, point);
+}
+
+/**
+ * Presses and holds an element; see `holdAt`. With `human`, the press lands on a point inside it
+ * that passes a trial click, as `clickElement`'s does; otherwise, and when none passes, on its
+ * middle, which the action's own trial click has already checked.
+ */
+export async function holdElement(
+  page: Page,
+  target: ElementHandle,
+  holdMs: number,
+  guard: Guard,
+  signal: AbortSignal | undefined,
+  human: boolean,
+): Promise<void> {
+  await target.scrollIntoViewIfNeeded();
+  const box = await target.boundingBox();
+  if (!box) throw new BrowserFailure("The element has no box to press on. Observe again.");
+  const landing =
+    human &&
+    (await acceptedLanding(
+      box,
+      (position) => target.click({ trial: true, position, timeout: LANDING_CHECK_MS }),
+      guard,
+    ));
+  await holdAt(page, landing ? landing.point : centerOf(box), holdMs, guard, signal, human);
+}
+
 async function isPlainText(target: ElementHandle): Promise<boolean> {
   return target.evaluate((node) => {
     if (node instanceof HTMLTextAreaElement) return true;

@@ -740,6 +740,8 @@ export class PageSession {
       if (!["click", "hover", "type", "select", "check", "press"].includes(step.action.type))
         return false;
       if (step.action.type === "press") return step.action.key !== "Enter";
+      // A batch clicks plainly; a hold goes as an action of its own.
+      if (step.action.type === "click" && step.action.holdMs !== undefined) return false;
       const element = this.stepElement(step);
       if (!element || element.role === "link") return false;
       return !mayCommit(step.action) || keepsNothing(step.action, element);

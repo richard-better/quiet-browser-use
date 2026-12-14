@@ -228,7 +228,13 @@ export async function openCapabilitySession(options: {
       case "back":
         return settled(await act({ type: "back" }));
       case "click":
-        return settled(await act({ type: "click", target: action.ref }));
+        return settled(
+          await act({
+            type: "click",
+            target: action.ref,
+            ...(action.holdMs === undefined ? {} : { holdMs: action.holdMs }),
+          }),
+        );
       case "hover":
         return settled(await act({ type: "hover", target: action.ref }));
       case "drag":
@@ -280,7 +286,15 @@ export async function openCapabilitySession(options: {
             message: "Take a screenshot first: a point is read from the newest screenshot.",
             snapshot: unacted() ?? (await observe()),
           };
-        return settled(await act({ type: "visual_click", screenshot, x: action.x, y: action.y }));
+        return settled(
+          await act({
+            type: "visual_click",
+            screenshot,
+            x: action.x,
+            y: action.y,
+            ...(action.holdMs === undefined ? {} : { holdMs: action.holdMs }),
+          }),
+        );
       case "dialog":
         if (!dialog)
           return {

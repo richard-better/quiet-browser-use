@@ -120,7 +120,7 @@ export async function detectVerification(page: Page): Promise<Verification> {
       lines.push(
         (await hasAccessibleChallenge(page))
           ? '- paragraph: Human-verification wall (PerimeterX "Press & Hold"). Click its "Accessible challenge" button once, wait about 4 seconds for the hold button to read "Press again", then click "Press again" once.'
-          : '- paragraph: Human-verification wall (PerimeterX "Press & Hold"). Its button is not exposed and cannot be pressed from here: hand the tab to the owner with page_handoff and say what the page shows.',
+          : '- paragraph: Human-verification wall (PerimeterX "Press & Hold"). Its button is not exposed: take a screenshot and press and hold the button there with holdMs of about 10000. If the wall is still there after two holds, hand the tab to the owner with page_handoff and say what the page shows.',
       );
     else if (await showsVerificationPage(page))
       lines.push(

@@ -133,6 +133,28 @@ test("a drag between refs travels the human path with the button held", async ()
   }
 });
 
+test("a held click trembles in place and releases after its hold", async () => {
+  const s = await setup(
+    `<button aria-label="Hold" style="position:absolute;left:200px;top:200px;width:160px;height:60px"
+      onpointerdown="this.dataset.down=performance.now();this.dataset.moves='0'"
+      onpointermove="if(event.buttons===1)this.dataset.moves=String(Number(this.dataset.moves)+1)"
+      onpointerup="document.body.dataset.held=String(performance.now()-Number(this.dataset.down))">Hold</button>`,
+  );
+  try {
+    const result = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "click", target: refNamed(s.observation, "Hold"), holdMs: 2000 },
+    });
+    assert.equal(result.status, "succeeded", result.message);
+    const held = Number(await s.page.locator("body").getAttribute("data-held"));
+    assert.ok(held >= 2000 && held < 4000, `held ${held} ms`);
+    const moves = Number(await s.page.getByRole("button").getAttribute("data-moves"));
+    assert.ok(moves > 5, `${moves} pointer moves while held`);
+  } finally {
+    await s.close();
+  }
+});
+
 test("a fill types into a plain text input key by key and the value matches", async () => {
   const s = await setup(`<label>Code <input name="code" aria-label="Code" value="old"></label>`);
   try {

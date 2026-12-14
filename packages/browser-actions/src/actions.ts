@@ -14,11 +14,13 @@ import { z } from "zod";
 
 /** A ref from the latest snapshot, in one of the forms `SNAPSHOT_REF` names. */
 const ref = z.string().regex(SNAPSHOT_REF, SNAPSHOT_REF_HINT);
+const holdMs = z.number().int().min(1).max(15_000);
 
 export const browserAction = z.discriminatedUnion("type", [
   z.object({ type: z.literal("navigate"), url: z.url() }),
   z.object({ type: z.literal("back") }),
-  z.object({ type: z.literal("click"), ref }),
+  /** `holdMs` keeps the button down that long, for a press-and-hold check. */
+  z.object({ type: z.literal("click"), ref, holdMs: holdMs.optional() }),
   z.object({
     type: z.literal("type"),
     ref,
@@ -56,6 +58,7 @@ export const browserAction = z.discriminatedUnion("type", [
     type: z.literal("click_at"),
     x: z.number().finite().nonnegative(),
     y: z.number().finite().nonnegative(),
+    holdMs: holdMs.optional(),
   }),
   /** Answers the native dialog (alert, confirm, prompt) the page shows; `text` fills a prompt. */
   z.object({

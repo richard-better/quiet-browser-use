@@ -108,7 +108,11 @@ const element = {
 
 /** The actions of one page_act call: no navigation, 12 at most. */
 const batchAction = z.discriminatedUnion("type", [
-  z.object({ type: batchType("click"), ...element }),
+  z.object({
+    type: batchType("click"),
+    ...element,
+    holdMs: z.number().int().min(1).max(15_000).optional(),
+  }),
   z.object({
     type: batchType("type"),
     ...element,
@@ -417,8 +421,12 @@ export function agentTools(options: {
     ),
     act(
       "page_click_at",
-      "Click a point of your newest screenshot, in its CSS pixels, for what has no ref: a canvas, an image map, a control the snapshot does not show. It returns a new screenshot of the page after the click, which the next page_click_at points into.",
-      z.object({ x: z.number().nonnegative(), y: z.number().nonnegative() }),
+      "Click a point of your newest screenshot, in its CSS pixels, for what has no ref: a canvas, an image map, a control the snapshot does not show. holdMs presses and holds up to 15000 ms, for a press-and-hold check. It returns a new screenshot of the page after the click, which the next page_click_at points into.",
+      z.object({
+        x: z.number().nonnegative(),
+        y: z.number().nonnegative(),
+        holdMs: z.number().int().min(1).max(15_000).optional(),
+      }),
       (input) => ({ type: "click_at", ...input }),
       () => true,
     ),
@@ -463,7 +471,7 @@ export function agentTools(options: {
     ),
     tool(
       "page_act",
-      'Act on the current page: the actions run in order and one snapshot comes back at the end. Each action is one of {type:"click", ref}, {type:"type", ref, text, submit?} (replaces the field\'s text; submit presses Enter, which in a field that suggests as you type takes the first suggestion), {type:"select", ref, values} for a native select, {type:"check", ref, checked}, {type:"hover", ref} for a menu that opens on hover, {type:"drag", ref, to} to drag an element onto the element of the ref to, {type:"press", key} (Enter, Escape, ArrowDown) on the focused element. In place of ref, an action can name its element as {name, role?}, such as {type:"click", role:"option", name:"One way"} or {type:"type", name:"Where to?", text:"London", submit:true}: it is found when the action runs, so it can be an option, suggestion or day an earlier action of the call opens. A name must match one element, exactly or as the start of its name; optional:true skips a named action whose element is not there. A search form is one call, such as [{type:"type", name:"Departure", text:"January 20, 2027", submit:true}, {type:"click", role:"button", name:"Done", optional:true}, {type:"click", role:"button", name:"Search"}]: a date picker may need its Done button, and may not have one. Each call costs seconds: put every action you can foresee into one call, such as opening a menu and choosing from it, or a whole form\'s fields and its submit button. Stops at the first failure or when the page navigates. If only a final action remains, include finish to report after success when the resulting page shows the given literal text. Use only a known answer and observed refs.',
+      'Act on the current page: the actions run in order and one snapshot comes back at the end. Each action is one of {type:"click", ref, holdMs?} (holdMs presses and holds up to 15000 ms, for a press-and-hold check), {type:"type", ref, text, submit?} (replaces the field\'s text; submit presses Enter, which in a field that suggests as you type takes the first suggestion), {type:"select", ref, values} for a native select, {type:"check", ref, checked}, {type:"hover", ref} for a menu that opens on hover, {type:"drag", ref, to} to drag an element onto the element of the ref to, {type:"press", key} (Enter, Escape, ArrowDown) on the focused element. In place of ref, an action can name its element as {name, role?}, such as {type:"click", role:"option", name:"One way"} or {type:"type", name:"Where to?", text:"London", submit:true}: it is found when the action runs, so it can be an option, suggestion or day an earlier action of the call opens. A name must match one element, exactly or as the start of its name; optional:true skips a named action whose element is not there. A search form is one call, such as [{type:"type", name:"Departure", text:"January 20, 2027", submit:true}, {type:"click", role:"button", name:"Done", optional:true}, {type:"click", role:"button", name:"Search"}]: a date picker may need its Done button, and may not have one. Each call costs seconds: put every action you can foresee into one call, such as opening a menu and choosing from it, or a whole form\'s fields and its submit button. Stops at the first failure or when the page navigates. If only a final action remains, include finish to report after success when the resulting page shows the given literal text. Use only a known answer and observed refs.',
       z.object({
         actions: z.array(batchAction).min(1).max(12),
         finish: finishInput,

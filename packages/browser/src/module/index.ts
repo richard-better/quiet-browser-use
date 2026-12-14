@@ -104,6 +104,8 @@ import {
 import { checkFieldFormat, documentOf, findUsernameField } from "./pages";
 import {
   clickAt,
+  holdAt,
+  holdElement,
   clickElement,
   hoverElement,
   move,
@@ -2377,6 +2379,18 @@ export class BrowserModule {
               await this.loaded(tab, page.reload({ waitUntil: "commit" }));
               break;
             case "click":
+              if (action.holdMs !== undefined) {
+                // A hold is the press itself: a click sent some other way would not be one.
+                if (verification || followLink || dispatchCoveredClick || retryCoveredClick)
+                  throw new ActionRefused(
+                    "This element cannot be pressed and held where it is; nothing was pressed. Observe screenshot:true and hold it with visual_click and holdMs.",
+                  );
+                if (coveredPoint)
+                  await holdAt(page, coveredPoint, action.holdMs, guard, signal, this.humanInput);
+                else
+                  await holdElement(page, target!, action.holdMs, guard, signal, this.humanInput);
+                break;
+              }
               if (verification) {
                 if (!(await clickVerification(page, verification)))
                   throw new BrowserFailure(
@@ -2503,7 +2517,9 @@ export class BrowserModule {
               }
               break;
             case "visual_click":
-              if (this.humanInput) await clickAt(page, action, guard, signal);
+              if (action.holdMs !== undefined)
+                await holdAt(page, action, action.holdMs, guard, signal, this.humanInput);
+              else if (this.humanInput) await clickAt(page, action, guard, signal);
               else await page.mouse.click(action.x, action.y);
               break;
             case "visual_drag":

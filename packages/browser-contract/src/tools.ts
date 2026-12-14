@@ -16,6 +16,8 @@ function searchable(query: string) {
   }
 }
 const text = z.string().max(100_000);
+/** How long a click keeps the button down, for a press-and-hold check; absent, a plain click. */
+const holdMs = z.number().int().min(1).max(15_000).optional();
 const point = z
   .object({ x: z.number().finite().nonnegative(), y: z.number().finite().nonnegative() })
   .strict();
@@ -34,7 +36,7 @@ export const browserWaitFields = {
 export const browserBatchActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("navigate"), url: z.url() }).strict(),
   z.object({ type: z.enum(["back", "forward", "reload"]) }).strict(),
-  z.object({ type: z.literal("click"), target: handle }).strict(),
+  z.object({ type: z.literal("click"), target: handle, holdMs }).strict(),
   z.object({ type: z.literal("check"), target: handle, checked: z.boolean() }).strict(),
   z.object({ type: z.literal("fill"), target: handle, text }).strict(),
   z
@@ -112,6 +114,7 @@ export const browserActionSchema = z.discriminatedUnion("type", [
       screenshot: handle,
       x: z.number().finite().nonnegative(),
       y: z.number().finite().nonnegative(),
+      holdMs,
     })
     .strict(),
   z.object({ type: z.literal("visual_drag"), screenshot: handle, from: point, to: point }).strict(),
@@ -179,7 +182,7 @@ export const browserTools = {
   },
   browser_act: {
     description:
-      "Perform one grounded action and return fresh state. Action types: navigate, back, forward, reload, click(target), check(target,checked), fill(target,text), select(target,values), hover(target), reveal(target) to scroll an element into view and nothing else, press(key) to the focused element or press(target,key), upload(target,artifact) on a file input or chooser button, or upload(chooser,artifact) for a file chooser the observation shows open, scroll, wait(text, or up to 5 texts that end the wait at the first shown, in any frame; gone:true for disappearance of all; url glob or urlRegex:true; target and state; or settle:true; timeoutMs up to 30000), visual_click(screenshot,x,y), visual_drag(screenshot,from,to), drag(target,to) to drag one element onto another, dialog(dialog,accept,promptText). An element not usable within 2 s fails with what blocked it. Visual coordinates require the current screenshot id and CSS viewport pixels. Use scroll target for a nested scrolling element; dialog requires its observed id. Never retry an uncertain mutation without checking its effects; a succeeded action is not proof that the whole task is complete. Support every material task constraint with observed evidence, distinguish written reviews from ratings, and report unresolved source conflicts as partial.",
+      "Perform one grounded action and return fresh state. Action types: navigate, back, forward, reload, click(target, holdMs? to press and hold up to 15000 ms), check(target,checked), fill(target,text), select(target,values), hover(target), reveal(target) to scroll an element into view and nothing else, press(key) to the focused element or press(target,key), upload(target,artifact) on a file input or chooser button, or upload(chooser,artifact) for a file chooser the observation shows open, scroll, wait(text, or up to 5 texts that end the wait at the first shown, in any frame; gone:true for disappearance of all; url glob or urlRegex:true; target and state; or settle:true; timeoutMs up to 30000), visual_click(screenshot,x,y,holdMs?), visual_drag(screenshot,from,to), drag(target,to) to drag one element onto another, dialog(dialog,accept,promptText). An element not usable within 2 s fails with what blocked it. Visual coordinates require the current screenshot id and CSS viewport pixels. Use scroll target for a nested scrolling element; dialog requires its observed id. Never retry an uncertain mutation without checking its effects; a succeeded action is not proof that the whole task is complete. Support every material task constraint with observed evidence, distinguish written reviews from ratings, and report unresolved source conflicts as partial.",
     schema: z.object({ tab: handle, action: browserActionSchema }).strict(),
   },
   browser_batch: {
