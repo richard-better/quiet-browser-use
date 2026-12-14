@@ -36,7 +36,17 @@ export async function openCapabilitySession(options: {
   start: { url: string } | { tab: string };
   identity?: BrowserIdentity;
   signal?: AbortSignal;
-}): Promise<BrowserSession & { tab(): string; latest(): Snapshot | undefined }> {
+}): Promise<
+  BrowserSession & {
+    tab(): string;
+    latest(): Snapshot | undefined;
+    /**
+     * Closes the tab the session is on, such as a pop-up, and carries on in `to`; without `to`,
+     * the session has no tab left.
+     */
+    closeTab(to?: string): Promise<Snapshot | undefined>;
+  }
+> {
   const { capability, signal } = options;
   let tab = "";
   let tabs: BrowserTab[] = [];
@@ -347,6 +357,12 @@ export async function openCapabilitySession(options: {
   return {
     tab: () => tab,
     latest: () => latest,
+    async closeTab(to) {
+      await call("browser_release", { tab, disposition: "close" });
+      if (!to) return undefined;
+      tab = to;
+      return observe();
+    },
     snapshot: (part, options) => observe(part, options?.full),
     async batch(steps) {
       const actions = steps.flatMap(batchActions);

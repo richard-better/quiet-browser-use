@@ -355,10 +355,11 @@ export function agentTools(options: {
       "page_read",
       "Read the current page again, such as after waiting or when you lost track. A long page comes in parts, counted from 0; part reads that one. full:true reads it with every link's address, which the page leaves out where a link has a name, such as to learn the query parameters the site's links use.",
       z.object({ part: z.number().int().min(0).optional(), full: z.boolean().optional() }),
-      async (input, _id, signal) => ({
-        text: await page.readPage(signal, input.part, input.full),
-        ok: true,
-      }),
+      async (input, _id, signal) => {
+        const read = await page.readPage(signal, input.part, input.full);
+        if (!read.ok) guard.stop();
+        return read;
+      },
     ),
     act(
       "page_navigate",

@@ -165,6 +165,28 @@ function openedUrl(
   return undefined;
 }
 
+/** The origin of a web page's address; none for any other address, such as about:blank. */
+function webOrigin(url: string) {
+  if (!URL.canParse(url)) return undefined;
+  const parsed = new URL(url);
+  return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.origin : undefined;
+}
+
+/**
+ * A page the owner's rules refuse, as the model may see it: its address, never what it shows, in
+ * its snapshot or in its tab's title.
+ */
+function withheld(page: Snapshot): Snapshot {
+  const text = "[The page is not shown: the owner's rules refuse it.]";
+  return {
+    url: page.url,
+    title: "",
+    tabs: page.tabs.map((tab) => (tab.url === page.url ? { ...tab, title: "" } : tab)),
+    text,
+    full: text,
+  };
+}
+
 /** Calls an approval hook, and keeps what it returns to call once the step has run. */
 async function approved(approval: Promise<Approved>) {
   return (await approval) ?? undefined;
@@ -272,6 +294,12 @@ export class PageSession {
   /** Files the browser downloaded that no result shown to the model has named yet. */
   private unnamedDownloads: Download[] = [];
 
+  /**
+   * The origins of the pages the owner's rules allowed, or the owner opened. A page an action
+   * leaves on any other, by a redirect, a form, a script or a pop-up, is checked once it lands.
+   */
+  private readonly allowedOrigins = new Set<string>();
+
   /** Pages the owner's rules stopped this agent from opening, and why; they stay stopped. */
   private readonly refused = new Map<string, string>();
 
@@ -353,6 +381,12 @@ export class PageSession {
             signal,
           });
           const page = session.latest();
+          if (page && tab) this.allow(page.url);
+          // A start page the owner's rules refuse where it landed has nothing to go back to.
+          if (page && !tab && !(await this.allowedLanding(page.url, signal))) {
+            await session.closeTab().catch(() => {});
+            throw new Error(this.refused.get(page.url));
+          }
           if (page) this.saw(page);
           return session;
         } finally {
@@ -373,7 +407,9 @@ export class PageSession {
     if (refused) throw new Error(refused);
     if (!this.hooks.checkOpen) return undefined;
     try {
-      return await approved(this.hooks.checkOpen(open, signal));
+      const approval = await approved(this.hooks.checkOpen(open, signal));
+      this.allow(open.url);
+      return approval;
     } catch (error) {
       if (!signal.aborted)
         this.refused.set(open.url, error instanceof Error ? error.message : String(error));
@@ -384,6 +420,62 @@ export class PageSession {
   compact(text: string) {
     if (this.context.leanObservations) return leanObservation(text);
     return this.context.workflow ? compactObservation(text, this.context.task) : text;
+  }
+
+  private allow(url: string) {
+    const origin = webOrigin(url);
+    if (origin) this.allowedOrigins.add(origin);
+  }
+
+  /**
+   * Whether the owner's rules allow the page at `url`, where a step landed: checked only when it
+   * is a web page on an origin they have not allowed, which a redirect, a form, a script or a
+   * pop-up can reach without opening it by URL. A refusal stays with the agent, as before.
+   */
+  private async allowedLanding(url: string, signal: AbortSignal) {
+    const origin = webOrigin(url);
+    if (!this.hooks.checkOpen || !origin || this.allowedOrigins.has(origin)) return true;
+    try {
+      // The step that landed here has already run, so its approval is done with.
+      (await this.checkOpen({ url, action: `stay on ${url}`, start: false }, signal))?.finish();
+      return true;
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!this.refused.has(url))
+        this.refused.set(url, error instanceof Error ? error.message : String(error));
+      return false;
+    }
+  }
+
+  /**
+   * `result`, unless it landed on a page the owner's rules refuse: then that page is left (a
+   * pop-up closed for the tab it came from, any other page gone back from), and the model reads
+   * the refusal and the page it is on now, never the refused page's text. `from` is the tab the
+   * step began in.
+   */
+  private async landed(
+    session: Session,
+    from: string,
+    result: ActResult,
+    signal: AbortSignal,
+  ): Promise<ActResult> {
+    const url = result.snapshot.url;
+    if (await this.allowedLanding(url, signal)) return result;
+    const left = await (
+      session.tab() !== from
+        ? session.closeTab(from)
+        : session.act({ type: "back" }).then((back) => back.snapshot)
+    ).catch(() => undefined);
+    const origin = left && webOrigin(left.url);
+    const back = left && (!origin || this.allowedOrigins.has(origin)) ? left : undefined;
+    this.steps.push(`landed on ${url}: refused by the owner's rules`.slice(0, 240));
+    return {
+      ok: false,
+      message:
+        `Refused: the step landed on ${url}, which the owner's rules refuse, so the page is not shown: ` +
+        `${this.refused.get(url)} ${back ? `It went back to ${back.url}.` : "It could not leave the page."}`,
+      snapshot: back ?? withheld(left ?? result.snapshot),
+    };
   }
 
   /** The page it starts on, for the first prompt, or undefined when there is none yet. */
@@ -468,8 +560,16 @@ export class PageSession {
     if ("ref" in found) return found;
     const session = await this.open(signal);
     await sleep(NAMED_RETRY_MILLISECONDS, undefined, { signal });
-    const page = await session.snapshot();
+    const from = session.tab();
+    const read = await this.landed(
+      session,
+      from,
+      { ok: true, snapshot: await session.snapshot() },
+      signal,
+    );
+    const page = read.snapshot;
     this.saw(page);
+    if (!read.ok) return { error: read.message! };
     if (
       page.dialog ||
       new URL(before.url).origin !== new URL(page.url).origin ||
@@ -656,7 +756,13 @@ export class PageSession {
     if (!this.applied)
       this.applied = steps.some((step) => appliesState(step.action, this.stepElement(step)?.role));
     this.recovery?.observe(undefined);
-    const result = await session.batch(this.byName(steps));
+    const from = session.tab();
+    const result = await this.landed(
+      session,
+      from,
+      await session.batch(this.byName(steps)),
+      signal,
+    );
     this.saw(result.snapshot);
     if (result.downloads) this.unnamedDownloads.push(...result.downloads);
     for (const { action, named } of steps)
@@ -807,7 +913,11 @@ export class PageSession {
     if (page && !this.applied) this.applied = appliesState(action, target?.role);
     try {
       const opened = opens ? session.latest() : undefined;
-      const result: ActResult = opened ? { ok: true, snapshot: opened } : await session.act(action);
+      const from = session.tab();
+      let result: ActResult = opened ? { ok: true, snapshot: opened } : await session.act(action);
+      // The owner moved the page during a hand-off; anywhere else, check where the step landed.
+      if (action.type === "handoff") this.allow(result.snapshot.url);
+      else result = await this.landed(session, from, result, signal);
       this.saw(result.snapshot);
       if (result.downloads) this.unnamedDownloads.push(...result.downloads);
       this.steps.push(
@@ -861,10 +971,19 @@ export class PageSession {
     return found.text;
   }
 
+  /** The page as it is now, or the refusal of the page a script left it on. */
   async readPage(signal: AbortSignal, part?: number, full?: boolean) {
     const session = await this.open(signal);
-    const page = await session.snapshot(part, full ? { full } : undefined);
+    const from = session.tab();
+    const read = await this.landed(
+      session,
+      from,
+      { ok: true, snapshot: await session.snapshot(part, full ? { full } : undefined) },
+      signal,
+    );
+    const page = read.snapshot;
     this.saw(page);
+    if (!read.ok) return { ok: false, text: this.render(read) };
     if (part !== undefined) {
       // Scrolling a layout wrapper can time out and leave the next input awaiting inspection.
       for (const raw of page.full.split("\n")) {
@@ -876,7 +995,7 @@ export class PageSession {
         break;
       }
     }
-    return this.render({ ok: true, snapshot: page });
+    return { ok: true, text: this.render({ ok: true, snapshot: page }) };
   }
 
   /** An image of the tab, which `click_at` points into, and the page it shows in words. */

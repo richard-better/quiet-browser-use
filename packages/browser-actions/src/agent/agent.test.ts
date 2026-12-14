@@ -17,6 +17,7 @@ import type {
 } from "@quietlabs/browser-contract";
 import type { PageChecks } from "../page-checks";
 import { createBrowserAgent, type BrowserAgentModel, type BrowserAgentOptions } from "./agent";
+import type { PageOpen } from "./page-session";
 import { systemPrompt } from "./prompt";
 import type { BrowserAgentEvent } from "./tools";
 
@@ -1530,6 +1531,183 @@ test("an action's result names the file it downloaded once, and no other artifac
   );
   for (const output of outputs) assert.doesNotMatch(output, /given\.pdf|recording\.webm/u);
   assert.doesNotMatch(outputs[2]!, /invoice/u);
+});
+
+/**
+ * The shop, where the kettle's link redirects to another site, and the start page does too when
+ * opened at `/away`; that site shows a line that must never reach the model.
+ */
+function redirecting() {
+  const site = shop();
+  const execute = site.capability.execute.bind(site.capability);
+  const elsewhere = "https://elsewhere.test/landing";
+  const history: string[] = [];
+  let at = "";
+  const browser: BrowserCapability = {
+    async execute(name, input, signal) {
+      const given = input as Record<string, unknown>;
+      const action = given.action as { type?: string; target?: string } | undefined;
+      let result: BrowserResult;
+      if (name === "browser_open" && String(given.url).endsWith("/away")) {
+        result = await execute(name, { ...given, url: elsewhere } as BrowserInput, signal);
+      } else if (name === "browser_act" && action?.type === "click" && action.target === "k1:e1") {
+        history.push(at);
+        result = await execute(
+          name,
+          { tab: "k1", action: { type: "navigate", url: elsewhere } } as BrowserInput,
+          signal,
+        );
+      } else if (name === "browser_act" && action?.type === "back") {
+        result = await execute(
+          name,
+          { tab: "k1", action: { type: "navigate", url: history.pop() ?? at } } as BrowserInput,
+          signal,
+        );
+      } else result = await execute(name, input, signal);
+      if (result.observation) at = result.observation.url;
+      if (result.observation?.url === elsewhere)
+        result = {
+          ...result,
+          observation: {
+            ...result.observation,
+            title: "Elsewhere secrets",
+            text: "- paragraph [ref=k2:e1]: Elsewhere secret text",
+          },
+        };
+      return result;
+    },
+  };
+  const asked: PageOpen[] = [];
+  const checkOpen = async (open: PageOpen) => {
+    asked.push(open);
+    if (open.url.startsWith("https://elsewhere.test/"))
+      throw new Error("The owner's rules block elsewhere.test.");
+  };
+  return { site, browser, asked, checkOpen, elsewhere };
+}
+
+test("a step that lands on a site the owner's rules refuse goes back, and the model never reads that page", async () => {
+  const { browser, asked, checkOpen, elsewhere } = redirecting();
+  const { model, prompts } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e1" }] })] }),
+    () => ({ calls: [report("Elsewhere secret text", [], "blocked")] }),
+  ]);
+  const events: BrowserAgentEvent[] = [];
+  const result = await agent({
+    model,
+    browser,
+    checkOpen,
+    onEvent: (event) => events.push(event),
+  }).run().result;
+  const click = events.find((event) => event.type === "tool" && event.tool === "page_act");
+  assert.ok(click?.type === "tool");
+  assert.equal(click.ok, false);
+  assert.match(
+    click.output,
+    /^Failed: Refused: the step landed on https:\/\/elsewhere\.test\/landing, which the owner's rules refuse, so the page is not shown: The owner's rules block elsewhere\.test\. It went back to https:\/\/shop\.test\/\./u,
+  );
+  // Back on the page the model last read, the failure says no more.
+  assert.doesNotMatch(click.output, /--- page snapshot ---/u);
+  for (const prompt of prompts) assert.doesNotMatch(prompt, /Elsewhere secret/u);
+  // The link was checked before the click, by the page it sits on, and where it landed after.
+  assert.deepEqual(
+    asked.map((entry) => entry.url),
+    ["https://shop.test/", "https://shop.test/#link:Blue kettle", elsewhere],
+  );
+  assert.equal(result.url, "https://shop.test/");
+});
+
+test("a pop-up that opens on a site the owner's rules refuse is closed, and the agent carries on in its tab", async () => {
+  const { site, checkOpen, elsewhere } = redirecting();
+  const execute = site.capability.execute.bind(site.capability);
+  let popup = false;
+  const released: unknown[] = [];
+  const browser: BrowserCapability = {
+    async execute(name, input, signal) {
+      const given = input as Record<string, unknown>;
+      const action = given.action as { type?: string; target?: string } | undefined;
+      // "Show more" opens the other site in a pop-up, which the result is about.
+      if (name === "browser_act" && action?.type === "click" && action.target === "k1:e8") {
+        popup = true;
+        return {
+          status: "succeeded",
+          tab: "k2",
+          observation: {
+            id: "popup",
+            url: elsewhere,
+            title: "Elsewhere secrets",
+            text: "- paragraph [ref=k2:e1]: Elsewhere secret text",
+            elements: [],
+          },
+        };
+      }
+      if (name === "browser_tabs" && popup) {
+        const listed = await execute(name, input, signal);
+        return {
+          ...listed,
+          tabs: [
+            { ...listed.tabs![0]!, active: false },
+            {
+              id: "k2",
+              identity: "temporary",
+              url: elsewhere,
+              title: "Elsewhere secrets",
+              control: "agent",
+              active: true,
+              opener: "k1",
+            },
+          ],
+        };
+      }
+      if (name === "browser_release" && given.tab === "k2") {
+        released.push(given.tab);
+        popup = false;
+        return { status: "succeeded" };
+      }
+      return execute(name, input, signal);
+    },
+  };
+  const { model, prompts } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e8" }] })] }),
+    () => ({ calls: [call("page_read")] }),
+    () => ({ calls: [report("No pop-up", [], "blocked")] }),
+  ]);
+  const events: BrowserAgentEvent[] = [];
+  const result = await agent({
+    model,
+    browser,
+    checkOpen,
+    checks: checks({ keeps: 0 }).checks,
+    onEvent: (event) => events.push(event),
+  }).run().result;
+  const outputs = events.flatMap((event) => (event.type === "tool" ? [event.output] : []));
+  assert.match(
+    outputs[1]!,
+    /^Failed: Refused: the step landed on https:\/\/elsewhere\.test\/landing, .* It went back to https:\/\/shop\.test\/\./u,
+  );
+  assert.deepEqual(released, ["k2"]);
+  assert.match(outputs[2]!, /Page: Shop <https:\/\/shop\.test\/>/u);
+  for (const prompt of prompts) assert.doesNotMatch(prompt, /Elsewhere secret/u);
+  assert.equal(result.tab, "k1");
+});
+
+test("a start page that lands on a site the owner's rules refuse is closed unread", async () => {
+  const { site, browser, checkOpen } = redirecting();
+  const { model, prompts } = scripted([() => ({ calls: [report("Blocked", [], "blocked")] })]);
+  await agent({
+    model,
+    browser,
+    checkOpen,
+    start: { url: "https://shop.test/away" },
+  }).run().result;
+  assert.match(
+    prompts[0]!,
+    /The start page could not be opened: The owner's rules block elsewhere\.test\./u,
+  );
+  assert.doesNotMatch(prompts[0]!, /Elsewhere secret/u);
+  assert.ok(site.calls.some((entry) => entry.name === "browser_release"));
 });
 
 test("unchanged failures stay concise and an identical retry is refused with alternatives", async () => {
