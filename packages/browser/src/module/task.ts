@@ -78,6 +78,8 @@ export type Tab = {
     /** When each pending request's response headers arrived, and when the main frame last committed. */
     responded: Map<Request, number>;
     committed: number;
+    /** When the main frame last asked for a new document. */
+    navigationRequested: number;
     /** Failed backend requests of the current document, by endpoint. */
     failed: Map<string, string>;
     /** When a settle last found the network quiet. */

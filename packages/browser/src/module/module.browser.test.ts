@@ -313,6 +313,22 @@ test("an action's result waits for the scrolling it started and warns when it do
   }
 });
 
+for (const delay of [0, 60, 300])
+  test(`an action's result reads the page a click's script navigates to ${delay} ms later`, async () => {
+    const s = await setup({ humanInput: false, adaptiveSettle: true });
+    try {
+      const opened = await open(s.a, `/script-navigation?delay=${delay}`);
+      const result = await s.a.execute("browser_act", {
+        tab: tab(opened),
+        action: { type: "click", target: ref(opened, "Help") },
+      });
+      assert.equal(result.status, "succeeded", result.message);
+      assert.match(result.observation!.text, /Invoice help/);
+    } finally {
+      await s.close();
+    }
+  });
+
 test("an action's observation does not wait again for a network the action found quiet", async () => {
   const s = await setup({ humanInput: false });
   try {

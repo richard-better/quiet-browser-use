@@ -194,6 +194,12 @@ export async function createBrowserFixture() {
         <div style="height:4000px"></div><h2 id="end">End</h2>`);
       return;
     }
+    if (path.pathname === "/script-navigation") {
+      // A click whose script navigates a moment later, as a router does after its own checks.
+      response.end(`<!doctype html><title>Script navigation</title>
+        <button onclick="setTimeout(()=>{location.href='/help'},${Number(path.searchParams.get("delay") ?? 60)})">Help</button>`);
+      return;
+    }
     if (path.pathname === "/slow-receipt") {
       // Longer than a wait's still window, so only a pending request keeps the wait going.
       await new Promise((resolve) => setTimeout(resolve, 6_500));

@@ -1048,6 +1048,7 @@ export class BrowserModule {
         activity: 0,
         responded: new Map(),
         committed: 0,
+        navigationRequested: 0,
         failed: new Map(),
       },
       regionScrolls: 0,
@@ -1148,6 +1149,7 @@ export class BrowserModule {
     };
     const requested = (request: Request) => {
       if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+        tab.network.navigationRequested = performance.now();
         tab.network.failed.clear();
         tab.httpStatus = undefined;
       }
@@ -1421,7 +1423,10 @@ export class BrowserModule {
    * and no change between its button's ripple at 40 ms and the close, so the result read
    * "Nothing on the page changed" and the agent pressed Enter to close it again (batch
    * 2026-12-08T07-53-23.663Z). A result that shows no change watches the page's text a while
-   * longer, and reads the page again once it changes.
+   * longer, and reads the page again once it changes, or once the page starts loading another
+   * document: a script that navigates a moment after the click, as a router does after its own
+   * checks, can start after a short quiet window ends, and its navigation ends the watch's read of
+   * the old document without a change.
    */
   private async observeResult(
     task: Task,
@@ -1435,10 +1440,13 @@ export class BrowserModule {
       tab.dialog || !action || !ANSWERED_INPUT.has(action.type)
         ? undefined
         : await textSignature(tab.page);
+    const observing = performance.now();
     const observation = await this.observe(task, tab, undefined, after);
     if (observation.effect?.kind !== "unchanged" || before === undefined || tab.dialog)
       return observation;
-    if (!(await changesLater(tab.page, before)) || tab.dialog) return observation;
+    const changed =
+      (await changesLater(tab.page, before)) || tab.network.navigationRequested >= observing;
+    if (!changed || tab.dialog) return observation;
     await this.timings.measure("settle", () => this.settle(tab));
     return this.observe(task, tab, undefined, after);
   }
