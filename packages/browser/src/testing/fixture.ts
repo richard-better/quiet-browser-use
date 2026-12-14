@@ -182,6 +182,18 @@ export async function createBrowserFixture() {
         <script>let f=0;(function tick(){document.getElementById('spin').className='spin frame'+(f++%8);requestAnimationFrame(tick)})()</script>`);
       return;
     }
+    if (path.pathname === "/scrolling") {
+      // Scrolls the document animation lists do not show: smooth, script-driven and endless.
+      response.end(`<!doctype html><title>Scrolling</title>
+        <button onclick="document.getElementById('end').scrollIntoView({behavior:'smooth'})">Smooth</button>
+        <button onclick="let n=0;(function step(){document.scrollingElement.scrollTop=++n*40;if(n<30)requestAnimationFrame(step)})()">Scripted</button>
+        <button onclick="const box=document.getElementById('ticker');(function step(){box.scrollLeft=(box.scrollLeft+2)%400;requestAnimationFrame(step)})()">Ticker</button>
+        <button onclick="document.querySelector('output').textContent='Noted'">Note</button>
+        <output></output>
+        <div id="ticker" style="width:200px;overflow:hidden;white-space:nowrap"><span style="display:inline-block;width:1200px">Ticker</span></div>
+        <div style="height:4000px"></div><h2 id="end">End</h2>`);
+      return;
+    }
     if (path.pathname === "/slow-receipt") {
       // Longer than a wait's still window, so only a pending request keeps the wait going.
       await new Promise((resolve) => setTimeout(resolve, 6_500));

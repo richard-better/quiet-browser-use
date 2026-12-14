@@ -54,7 +54,7 @@ import { keepObservedElements, observedElement } from "./observation/observed-el
 import { waitForCondition } from "./wait-action";
 import { changesLater, textSignature } from "./late-change";
 import { animationsEnd } from "./animations";
-import { domQuiet, watchDom } from "./dom-quiet";
+import { pageQuiet, SCROLL_MAX_MILLISECONDS, watchPage } from "./page-quiet";
 import { declineGoogleConsent, presetGoogleConsent } from "./consent";
 import {
   classifyChallenge,
@@ -1305,16 +1305,20 @@ export class BrowserModule {
 
   /**
    * Waits for the effect of input: the network going quiet, then the page drawing what it
-   * fetched, then the animations it started. The drawing waits only for the time the network
-   * left of its cap, so a page never waits longer than before for both.
+   * fetched and ending the scrolls the input started, then the animations it started. The
+   * drawing waits only for the time the network left of its cap, so a page never waits longer
+   * than before for both. A warning for the result when the page was still scrolling.
    */
   private async settleInput(tab: Tab, signal?: AbortSignal, localSince?: number) {
     const started = performance.now();
     const cap = tab.network.busy ? BUSY_SETTLE_MAX_MILLISECONDS : SETTLE_MAX_MILLISECONDS;
     await this.settle(tab, signal, { localSince });
-    if (tab.dialog || tab.page.isClosed() || signal?.aborted) return;
-    await domQuiet(tab.page, cap - (performance.now() - started));
+    if (tab.dialog || tab.page.isClosed() || signal?.aborted) return undefined;
+    const { scrolling } = await pageQuiet(tab.page, cap - (performance.now() - started));
     if (!tab.dialog) await animationsEnd(tab.page);
+    return scrolling
+      ? `The page was still scrolling ${SCROLL_MAX_MILLISECONDS / 1000} s after the action, so positions and screenshots may still change. Observe again before acting on where things are.`
+      : undefined;
   }
 
   /**
@@ -2001,8 +2005,9 @@ export class BrowserModule {
           action.type,
         );
         // Nodes the input changes at once count towards the quiet window that follows it.
-        if (inPage && !tab.dialog) await watchDom(page);
+        if (inPage && !tab.dialog) await watchPage(page);
         const localSince = this.options.adaptiveSettle && inPage ? performance.now() : undefined;
+        let stillScrolling: string | undefined;
         const dispatch = async () => {
           switch (action.type) {
             case "navigate":
@@ -2225,7 +2230,9 @@ export class BrowserModule {
         }
         await this.drainDownloads(task, tab, signal);
         if (observeAfter)
-          await this.timings.measure("settle", () => this.settleInput(tab, signal, localSince));
+          stillScrolling = await this.timings.measure("settle", () =>
+            this.settleInput(tab, signal, localSince),
+          );
         if (action.type === "scroll") {
           // Wheel dispatch returns before Chromium applies the scroll on its next frame.
           if (!target)
@@ -2282,6 +2289,7 @@ export class BrowserModule {
           message:
             [
               downloadError,
+              stillScrolling,
               coveredClickRecipient
                 ? `After two covered-click refusals, clicked the target's centre with the pointer. The click reached ${coveredClickRecipient}.`
                 : undefined,
@@ -2566,7 +2574,10 @@ export class BrowserModule {
       message = [message, "Opened and followed the new tab."].filter(Boolean).join(" ");
     try {
       this.checkControl(task, tab, batchSignal);
-      await this.timings.measure("settle", () => this.settleInput(resultTab, batchSignal));
+      const stillScrolling = await this.timings.measure("settle", () =>
+        this.settleInput(resultTab, batchSignal),
+      );
+      if (stillScrolling) message = [message, stillScrolling].filter(Boolean).join(" ");
       this.checkControl(task, tab, batchSignal);
       observation = await this.observeResult(
         task,

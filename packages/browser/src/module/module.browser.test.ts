@@ -276,6 +276,43 @@ test("an action's settle does not wait for a spinner that never stops", async ()
   }
 });
 
+test("an action's result waits for the scrolling it started and warns when it does not stop", async () => {
+  const s = await setup({ humanInput: false, adaptiveSettle: true });
+  try {
+    const opened = await open(s.a, "/scrolling");
+    const id = tab(opened);
+    const page = s.owner.pages().at(-1)!;
+    for (const name of ["Smooth", "Scripted"]) {
+      await page.evaluate(() => scrollTo(0, 0));
+      const result = await s.a.execute("browser_act", {
+        tab: id,
+        action: { type: "click", target: ref(opened, name) },
+      });
+      assert.equal(result.status, "succeeded");
+      assert.doesNotMatch(result.message ?? "", /still scrolling/);
+      const read = await page.evaluate(() => scrollY);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      assert.ok(read > 0, name);
+      assert.equal(await page.evaluate(() => scrollY), read, name);
+    }
+    const ticker = await s.a.execute("browser_act", {
+      tab: id,
+      action: { type: "click", target: ref(opened, "Ticker") },
+    });
+    assert.match(ticker.message ?? "", /still scrolling 1 s after the action/);
+    // A scroller already moving before the input is not the input's effect.
+    const started = performance.now();
+    const noted = await s.a.execute("browser_act", {
+      tab: id,
+      action: { type: "click", target: ref(opened, "Note") },
+    });
+    assert.doesNotMatch(noted.message ?? "", /still scrolling/);
+    assert.ok(performance.now() - started < 900);
+  } finally {
+    await s.close();
+  }
+});
+
 test("an action's observation does not wait again for a network the action found quiet", async () => {
   const s = await setup({ humanInput: false });
   try {
