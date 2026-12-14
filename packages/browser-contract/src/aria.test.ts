@@ -106,6 +106,22 @@ describe("aria snapshot elements", () => {
     });
   });
 
+  test("a hint is neither the element's name nor a state", () => {
+    const snapshot = [
+      "- list [ref=e1]:",
+      '  - button [ref=e2] [hint="icon:trash-2"]',
+      '  - button "Add to cart" [ref=e3] [hint="in:Blue mug: $12 [sale]"]',
+      `  - 'button "Note: it''s new" [ref=e4] [hint="in:Kid''s mug"]'`,
+    ].join("\n");
+
+    expect(ariaElements(snapshot).map(({ ref, name, states }) => [ref, name, states])).toEqual([
+      ["e1", "Add to cart Note: it's new", []],
+      ["e2", "", []],
+      ["e3", "Add to cart", []],
+      ["e4", "Note: it's new", []],
+    ]);
+  });
+
   test("an unnamed control's name includes each immediate accessible child", () => {
     const snapshot = [
       "- button [ref=e1]:",

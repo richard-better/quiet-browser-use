@@ -16,6 +16,7 @@ import {
 import type { Page } from "patchright";
 import { annotateColumns } from "./aria-columns";
 import { compactAria, CONTROL_ROLES, scrollingRefs } from "./aria-compact";
+import { annotateHints } from "./aria-hints";
 import { annotateImages } from "./aria-images";
 import { annotateLinks } from "./aria-links";
 import { annotateModals, modalFirst } from "./aria-modal";
@@ -94,11 +95,14 @@ export async function ariaObservation(
 ): Promise<AriaObservation> {
   const { snapshot: read, blocking } = await annotateModals(
     page,
-    await annotateImages(
+    await annotateHints(
       page,
-      await annotateLinks(
+      await annotateImages(
         page,
-        await annotateOffscreen(page, await annotateColumns(page, await pageSnapshot(page))),
+        await annotateLinks(
+          page,
+          await annotateOffscreen(page, await annotateColumns(page, await pageSnapshot(page))),
+        ),
       ),
     ),
   );

@@ -10,7 +10,9 @@ import { z } from "zod";
  * Refs (`e12`, or `f7e42` inside an iframe) resolve through `aria-ref=` locators. The task
  * browser adds `[column=2/7 "09.29 K"]` after the ref of an element laid out in a column that
  * reading in order would misplace, and `[offscreen]` after the ref of one laid out outside the
- * page, as a closed drawer's or filter sheet's items are.
+ * page, as a closed drawer's or filter sheet's items are. A control whose name is empty or shared
+ * with another carries `[hint="icon:trash in:Blue mug $12"]`, what tells it apart, which is never
+ * part of its name.
  */
 
 export type AriaLine = {
@@ -109,7 +111,10 @@ export function ariaElements(snapshot: string): AriaElement[] {
       value,
       states: line.attrs.filter(
         (attr) =>
-          !attr.startsWith("ref=") && !attr.startsWith("cursor") && !attr.startsWith("column="),
+          !attr.startsWith("ref=") &&
+          !attr.startsWith("cursor") &&
+          !attr.startsWith("column=") &&
+          !attr.startsWith("hint="),
       ),
       options,
     });

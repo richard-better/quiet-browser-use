@@ -24,7 +24,7 @@ export function redactAria(snapshot: string, redact: (value: string) => string) 
       const name = parsed.name === undefined ? undefined : redact(parsed.name);
       const value = parsed.value === undefined ? undefined : redact(parsed.value);
       const attrs = parsed.attrs.map((attr) =>
-        attr.startsWith("column=")
+        attr.startsWith("column=") || attr.startsWith("hint=")
           ? attr.replace(/"((?:[^"\\]|\\.)*)"/g, (quoted) =>
               JSON.stringify(redact(z.string().parse(JSON.parse(quoted)))),
             )
