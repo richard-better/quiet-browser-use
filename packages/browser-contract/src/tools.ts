@@ -47,7 +47,19 @@ export const browserBatchActionSchema = z.discriminatedUnion("type", [
   z
     .object({ type: z.literal("press"), target: handle.optional(), key: z.string().min(1).max(80) })
     .strict(),
-  z.object({ type: z.literal("upload"), target: handle, artifact: handle }).strict(),
+  // An upload goes through a file input or chooser button (`target`), or fills a chooser the page
+  // already opened (`chooser`, its observed id).
+  z
+    .object({
+      type: z.literal("upload"),
+      target: handle.optional(),
+      chooser: handle.optional(),
+      artifact: handle,
+    })
+    .strict()
+    .refine((action) => (action.target === undefined) !== (action.chooser === undefined), {
+      message: "An upload names either a target or an open chooser.",
+    }),
   z
     .object({
       type: z.literal("scroll"),
@@ -165,7 +177,7 @@ export const browserTools = {
   },
   browser_act: {
     description:
-      "Perform one grounded action and return fresh state. Action types: navigate, back, forward, reload, click(target), check(target,checked), fill(target,text), select(target,values), hover(target), reveal(target) to scroll an element into view and nothing else, press(key) to the focused element or press(target,key), upload(target,artifact) on a file input or chooser button, scroll, wait(text, or up to 5 texts that end the wait at the first shown, in any frame; gone:true for disappearance of all; url glob or urlRegex:true; target and state; or settle:true; timeoutMs up to 30000), visual_click(screenshot,x,y), visual_drag(screenshot,from,to), dialog(dialog,accept,promptText). An element not usable within 2 s fails with what blocked it. Visual coordinates require the current screenshot id and CSS viewport pixels. Use scroll target for a nested scrolling element; dialog requires its observed id. Never retry an uncertain mutation without checking its effects; a succeeded action is not proof that the whole task is complete. Support every material task constraint with observed evidence, distinguish written reviews from ratings, and report unresolved source conflicts as partial.",
+      "Perform one grounded action and return fresh state. Action types: navigate, back, forward, reload, click(target), check(target,checked), fill(target,text), select(target,values), hover(target), reveal(target) to scroll an element into view and nothing else, press(key) to the focused element or press(target,key), upload(target,artifact) on a file input or chooser button, or upload(chooser,artifact) for a file chooser the observation shows open, scroll, wait(text, or up to 5 texts that end the wait at the first shown, in any frame; gone:true for disappearance of all; url glob or urlRegex:true; target and state; or settle:true; timeoutMs up to 30000), visual_click(screenshot,x,y), visual_drag(screenshot,from,to), dialog(dialog,accept,promptText). An element not usable within 2 s fails with what blocked it. Visual coordinates require the current screenshot id and CSS viewport pixels. Use scroll target for a nested scrolling element; dialog requires its observed id. Never retry an uncertain mutation without checking its effects; a succeeded action is not proof that the whole task is complete. Support every material task constraint with observed evidence, distinguish written reviews from ratings, and report unresolved source conflicts as partial.",
     schema: z.object({ tab: handle, action: browserActionSchema }).strict(),
   },
   browser_batch: {

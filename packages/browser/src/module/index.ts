@@ -16,6 +16,7 @@ import type {
   Dialog,
   Download,
   ElementHandle,
+  FileChooser,
   Frame,
   Locator,
   Page,
@@ -1130,6 +1131,8 @@ export class BrowserModule {
       tab.network.committed = performance.now();
       // A page loading anew is waited for in full until it shows it never goes quiet.
       tab.network.busy = false;
+      // A chooser belongs to the document whose input opened it.
+      tab.fileChooser = undefined;
       this.unsettle(tab);
       if (tab.accountProof && new URL(frame.url()).origin !== tab.accountProof.origin)
         tab.accountProof = null;
@@ -1235,6 +1238,9 @@ export class BrowserModule {
       answered(request);
       recordNetworkError(tab.network.failed, request, request.failure()?.errorText, this.scrubber);
     };
+    const chooserOpened = (value: FileChooser) => {
+      tab.fileChooser = { id: randomUUID(), value };
+    };
     const rendererCrashed = () => {
       tab.crashed = true;
       tab.interruptions++;
@@ -1252,6 +1258,7 @@ export class BrowserModule {
       ["download", downloaded],
       ["dialog", dialogOpened],
       ["crash", rendererCrashed],
+      ["filechooser", chooserOpened],
     ] as const;
     for (const [event, listener] of listeners) page.on(event as "close", listener as () => void);
     tab.detachListeners = () => {
@@ -1280,6 +1287,7 @@ export class BrowserModule {
       page,
       crashed: false,
       dialog: undefined,
+      fileChooser: undefined,
       heldDispatch: undefined,
       previousText: undefined,
       previousWhole: undefined,
@@ -1813,6 +1821,14 @@ export class BrowserModule {
         ? this.redactAddresses(task, failedRequestLines(tab.network.failed))
         : undefined,
       ...this.stillLoading(task, tab),
+      ...(tab.fileChooser
+        ? {
+            fileChooser: {
+              id: tab.fileChooser.id,
+              multiple: tab.fileChooser.value.isMultiple(),
+            },
+          }
+        : {}),
       text: tagged(captured.text),
       ...(effect
         ? {
@@ -2015,6 +2031,8 @@ export class BrowserModule {
       throw new BrowserFailure("Resolve the observed dialog before further actions.");
     if (action.type === "dialog" && tab.dialog?.id !== action.dialog)
       throw new BrowserFailure("Dialog is stale. Observe again.");
+    if (action.type === "upload" && action.chooser && tab.fileChooser?.id !== action.chooser)
+      throw new BrowserFailure("File chooser is stale or was answered. Observe again.");
     if (action.type !== "dialog") await this.finishHeldDispatch(tab);
     let target: ElementHandle | undefined;
     // A verification widget has no element to resolve: its click is one real click on its box.
@@ -2303,20 +2321,26 @@ export class BrowserModule {
               else await page.keyboard.press(action.key);
               break;
             case "upload":
-              if (
-                await target!.evaluate(
+              if (!target) {
+                // The chooser a click opened earlier, which the page waits on.
+                const chooser = tab.fileChooser!;
+                await chooser.value.setFiles(upload!);
+                if (tab.fileChooser === chooser) tab.fileChooser = undefined;
+              } else if (
+                await target.evaluate(
                   (node) => node instanceof HTMLInputElement && node.type === "file",
                 )
               )
-                await target!.setInputFiles(upload!);
+                await target.setInputFiles(upload!);
               else {
                 const chooser = page.waitForEvent("filechooser", { timeout: this.timeout });
                 // Attach a rejection handler before clicking so a refused click cannot leak a rejection.
                 void chooser.catch(() => {});
-                await target!.click({ noWaitAfter: true, timeout: this.actionability });
+                await target.click({ noWaitAfter: true, timeout: this.actionability });
                 const selected = await chooser;
                 guard();
                 await selected.setFiles(upload!);
+                if (tab.fileChooser?.value === selected) tab.fileChooser = undefined;
               }
               break;
             case "visual_click":

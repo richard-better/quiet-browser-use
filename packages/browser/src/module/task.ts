@@ -1,5 +1,5 @@
 import type { CredentialRedaction } from "./credential-redaction";
-import type { Dialog, ElementHandle, Page, Request } from "patchright";
+import type { Dialog, ElementHandle, FileChooser, Page, Request } from "patchright";
 import {
   BROWSER_ARTIFACT_MAX_BYTES,
   type BrowserAccountScope,
@@ -35,6 +35,11 @@ export type Tab = {
   handoff?: BrowserHandoff;
   visual?: VisualGrounding;
   dialog?: { id: string; value: Dialog };
+  /**
+   * A file chooser a click opened, which the page waits on; an upload naming it fills it from a
+   * task artifact. A new document drops it.
+   */
+  fileChooser?: { id: string; value: FileChooser };
   /** The page's renderer crashed: every operation fails until a reload or navigation replaces it. */
   crashed?: boolean;
   /**

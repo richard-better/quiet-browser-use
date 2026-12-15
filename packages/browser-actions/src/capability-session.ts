@@ -53,6 +53,8 @@ export async function openCapabilitySession(options: {
   let latest: Snapshot | undefined;
   /** The dialog the page waits on, by the id an answer names. */
   let dialog: string | undefined;
+  /** The file chooser the page waits on, by the id an upload into it names. */
+  let fileChooser: string | undefined;
   /** The newest screenshot's id, which a click at a point names. */
   let screenshot: string | undefined;
   /** The task's downloads a result has named, so each is named once. */
@@ -104,6 +106,7 @@ export async function openCapabilitySession(options: {
         ? `\n[The page continues in part ${observation.nextPage}. Read that part, or find text in the rest.]`
         : "";
     dialog = observation.dialog?.id;
+    fileChooser = observation.fileChooser?.id;
     latest = {
       url: observation.url,
       title: observation.title,
@@ -128,6 +131,9 @@ export async function openCapabilitySession(options: {
       ...(observation.effect ? { effect: observation.effect } : {}),
       ...(observation.dialog
         ? { dialog: { type: observation.dialog.type, message: observation.dialog.message } }
+        : {}),
+      ...(observation.fileChooser
+        ? { fileChooser: { multiple: observation.fileChooser.multiple } }
         : {}),
     };
     return latest;
@@ -240,7 +246,16 @@ export async function openCapabilitySession(options: {
         return settled(await act({ type: "press", key: keyOf(action.key) }));
       case "upload":
         return settled(
-          await act({ type: "upload", target: action.ref, artifact: action.artifact }),
+          action.ref
+            ? await act({ type: "upload", target: action.ref, artifact: action.artifact })
+            : fileChooser
+              ? await act({ type: "upload", chooser: fileChooser, artifact: action.artifact })
+              : {
+                  status: "failed",
+                  tab,
+                  message:
+                    "The page shows no open file chooser. Upload through a file input or an upload button by its ref.",
+                },
         );
       case "scroll":
         return settled(

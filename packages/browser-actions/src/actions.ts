@@ -28,7 +28,8 @@ export const browserAction = z.discriminatedUnion("type", [
   z.object({ type: z.literal("select"), ref, values: z.array(z.string()).min(1) }),
   z.object({ type: z.literal("check"), ref, checked: z.boolean() }),
   z.object({ type: z.literal("hover"), ref }),
-  z.object({ type: z.literal("upload"), ref, artifact: z.string().min(1) }),
+  /** Without `ref`, fills the file chooser the page already opened. */
+  z.object({ type: z.literal("upload"), ref: ref.optional(), artifact: z.string().min(1) }),
   z.object({ type: z.literal("press"), key: z.string().min(1) }),
   /**
    * With `ref`, scrolls inside that element, such as a list that scrolls within the page; `pixels`
@@ -77,6 +78,8 @@ export type Snapshot = {
   pending?: string[];
   /** A native dialog the page opened and is waiting on; the page takes no input until answered. */
   dialog?: { type: string; message: string };
+  /** A file chooser the page opened and waits on, which an upload without a ref fills. */
+  fileChooser?: { multiple: boolean };
   /** What the action this snapshot is the result of did to the page. */
   effect?: BrowserEffect;
 };

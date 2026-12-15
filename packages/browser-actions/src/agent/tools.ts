@@ -382,8 +382,8 @@ export function agentTools(options: {
     ),
     act(
       "page_upload",
-      "Upload a task artifact through a file input or a button that opens a file chooser.",
-      z.object({ ref: snapshotRef, artifact: z.string().min(1) }),
+      "Upload a task artifact through a file input or a button that opens a file chooser; without ref, into the file chooser the page shows open.",
+      z.object({ ref: snapshotRef.optional(), artifact: z.string().min(1) }),
       (input) => ({ type: "upload", ...input }),
     ),
     act(
