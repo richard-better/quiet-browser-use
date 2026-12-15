@@ -1888,15 +1888,12 @@ export class BrowserModule {
     const interruptions = tab.interruptions;
     const documentBefore = tab.document;
     const tabsBefore = new Set(task.tabs.keys());
-    // The model writes `%name%`; only here, at dispatch, does the owner's value take its place.
-    let variable: { name: string; origins?: readonly string[] } | undefined;
-    if (action.type === "fill") {
-      const substituted = this.substitute(task, action.text);
-      action = { ...action, text: substituted.text };
-      variable = substituted.variable;
-    }
+    // The model writes `%name%`. Its value takes the name's place only once the target's frames
+    // are known to be on the value's sites, just before anything reads the text to type.
+    const typed = action.type === "fill" ? this.substitute(task, action.text) : undefined;
+    const variable = typed?.variable;
     /** The target's frame and each frame above it, which a bound value's origins must all cover. */
-    let frames: Frame[] = [];
+    const frames: Frame[] = [];
     /**
      * A value bound to origins is typed only into a frame on one of them, inside frames that are
      * too: an allowed page can embed another site's frame, and a frame's site can change mid-typing.
@@ -2051,7 +2048,17 @@ export class BrowserModule {
         if (!artifact) throw new BrowserFailure("Artifact is not owned by this task.");
       }
       if (action.type === "navigate") this.destination(action.url);
-      if (action.type === "fill") await checkFieldFormat(target!, action.text);
+      if (action.type === "fill") {
+        if (variable?.origins) {
+          let frame = await (keyboardTarget.element ?? target)?.ownerFrame();
+          if (!frame)
+            throw new BrowserFailure("Target is no longer on the page. Observe the tab again.");
+          for (; frame; frame = frame.parentFrame()) frames.push(frame);
+          checkBound(false);
+        }
+        action = { ...action, text: typed!.text };
+        await checkFieldFormat(target!, action.text);
+      }
       const filledFingerprint =
         !observeAfter && action.type === "fill"
           ? await targetFingerprint(target!, action.text)
@@ -2077,12 +2084,6 @@ export class BrowserModule {
       if ("target" in action && action.target && !verification)
         await this.target(tab, action.target, action.type === "wait");
       this.checkControl(task, tab, signal);
-      if (variable?.origins) {
-        let frame = await (keyboardTarget.element ?? target)?.ownerFrame();
-        if (!frame)
-          throw new BrowserFailure("Target is no longer on the page. Observe the tab again.");
-        for (; frame; frame = frame.parentFrame()) frames.push(frame);
-      }
       checkBound(false);
       const guard = () => {
         this.checkControl(task, tab, signal);

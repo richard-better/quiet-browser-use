@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BrowserServiceClient } from "@quietlabs/browser-contract/client";
+import type { Page } from "patchright";
 import { createBrowserHost } from "../testing/http-host";
 import { browserModuleTests } from "../testing/module-tests";
 
@@ -122,6 +123,53 @@ test(
   },
 );
 
+/**
+ * Records the arguments of every call that hands something to a page: evaluations and input on
+ * element handles, frames, pages, locators and the keyboard, whoever makes them in this process.
+ */
+async function pageCallSpy(page: Page) {
+  const handle = (await page.$("input"))!;
+  // Each class and the classes it extends, such as JSHandle under ElementHandle.
+  const prototypes = new Set<Record<string, unknown>>();
+  for (const object of [handle, page.mainFrame(), page, page.locator("input"), page.keyboard])
+    for (
+      let prototype = Object.getPrototypeOf(object);
+      prototype && prototype !== Object.prototype;
+      prototype = Object.getPrototypeOf(prototype)
+    )
+      prototypes.add(prototype);
+  await handle.dispose();
+  const methods = [
+    "evaluate",
+    "evaluateHandle",
+    "evaluateAll",
+    "$eval",
+    "$$eval",
+    "fill",
+    "type",
+    "press",
+    "pressSequentially",
+    "insertText",
+    "dispatchEvent",
+    "selectOption",
+  ];
+  const sent: string[] = [];
+  const restore: (() => void)[] = [];
+  for (const prototype of prototypes)
+    for (const method of methods) {
+      const original = prototype[method];
+      if (typeof original !== "function" || !Object.hasOwn(prototype, method)) continue;
+      prototype[method] = function (this: unknown, ...args: unknown[]) {
+        sent.push(
+          args.map((arg) => (typeof arg === "function" ? "" : JSON.stringify(arg))).join(" "),
+        );
+        return (original as (...args: unknown[]) => unknown).apply(this, args);
+      };
+      restore.push(() => (prototype[method] = original));
+    }
+  return { sent, restore: () => restore.forEach((undo) => undo()) };
+}
+
 test(
   "a value bound to its site is refused on another, and in another site's frame inside it",
   { timeout: 20_000 },
@@ -130,6 +178,7 @@ test(
     const port = new URL(suite.fixture.origin).port;
     // The same server under another name is another origin.
     const framed = `http://localhost:${port}/variables-inner`;
+    const spies: { restore(): void }[] = [];
     try {
       await owner.route(`${suite.fixture.origin}/variables-outer`, (route) =>
         route.fulfill({
@@ -149,25 +198,34 @@ test(
       });
       const opened = await suite.open(run, "/variables-outer");
       const tab = suite.tab(opened);
-      const elsewhere = await run.execute("browser_act", {
+      const page = owner.pages().find((candidate) => candidate.url().endsWith("/variables-outer"))!;
+      // A batch's fill also fingerprints the field it fills, with the text it is about to type.
+      const spy = await pageCallSpy(page);
+      spies.push(spy);
+      const elsewhere = await run.execute("browser_batch", {
         tab,
-        action: { type: "fill", target: suite.ref(opened, "Phone"), text: "%passport%" },
+        actions: [{ type: "fill", target: suite.ref(opened, "Phone"), text: "%passport%" }],
       });
       assert.equal(elsewhere.status, "failed");
       assert.match(
         elsewhere.message!,
         /%passport% may not be typed into a page or frame on http:\/\/127\.0\.0\.1:\d+; nothing was typed/,
       );
-      const inFrame = await run.execute("browser_act", {
+      const inFrame = await run.execute("browser_batch", {
         tab,
-        action: { type: "fill", target: suite.ref(opened, "Embedded phone"), text: "%phone%" },
+        actions: [{ type: "fill", target: suite.ref(opened, "Embedded phone"), text: "%phone%" }],
       });
       assert.equal(inFrame.status, "failed");
       assert.match(
         inFrame.message!,
         /%phone% may not be typed into a page or frame on http:\/\/localhost:\d+; nothing was typed/,
       );
-      const page = owner.pages().find((candidate) => candidate.url().endsWith("/variables-outer"))!;
+      // Nothing the browser handed either page carried a refused value.
+      assert.ok(spy.sent.length > 0);
+      assert.equal(
+        spy.sent.some((args) => args.includes(PHONE) || args.includes("BA1234567")),
+        false,
+      );
       assert.equal(await page.frameLocator("iframe").getByLabel("Embedded phone").inputValue(), "");
       const allowed = await run.execute("browser_act", {
         tab,
@@ -175,11 +233,14 @@ test(
       });
       assert.equal(allowed.status, "succeeded", allowed.message);
       assert.equal(await page.getByLabel("Phone", { exact: true }).inputValue(), PHONE);
+      // The spy sees a value that is typed, so it would have seen a refused one.
+      assert.ok(spy.sent.some((args) => args.includes(PHONE)));
       for (const result of [opened, elsewhere, inFrame, allowed]) {
         assert.equal(JSON.stringify(result).includes("BA1234567"), false);
         assert.equal(JSON.stringify(result).includes(PHONE), false);
       }
     } finally {
+      for (const spy of spies) spy.restore();
       await close();
     }
   },
