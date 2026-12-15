@@ -138,6 +138,85 @@ test("a chooser is the agent's only while it holds the tab", async () => {
   }
 });
 
+test("a click whose chooser opens in another frame gives that chooser no file", async () => {
+  const s = await setup();
+  try {
+    const opened = await open(s.a, "/help");
+    const tab = tabOf(opened);
+    const page = s.owner.pages()[0]!;
+    // The button opens the chooser of an input in a frame, not one of its own.
+    await page.setContent(
+      `<button onclick="document.querySelector('iframe').contentDocument.querySelector('input').click()">Upload</button><iframe srcdoc="<input type=file aria-label=Inner>"></iframe>`,
+    );
+    const observed = await s.a.execute("browser_observe", { tab });
+    const artifact = await s.module.importArtifact(s.taskId, {
+      id: crypto.randomUUID(),
+      name: "resume.pdf",
+      bytes: Buffer.from("%PDF-1.4 fixture"),
+    });
+    const uploaded = await s.a.execute("browser_act", {
+      tab,
+      action: { type: "upload", target: ref(observed, "Upload"), artifact: artifact.id },
+    });
+    assert.equal(uploaded.status, "failed", JSON.stringify(uploaded));
+    assert.match(uploaded.message ?? "", /another frame/);
+    assert.equal(
+      await page
+        .frameLocator("iframe")
+        .locator("input")
+        .evaluate((input: HTMLInputElement) => input.files!.length),
+      0,
+    );
+  } finally {
+    await s.close();
+  }
+});
+
+test("a chooser the page replaces while an upload is checked gets no file", async () => {
+  const s = await setup();
+  try {
+    const opened = await open(s.a, "/help");
+    const tab = tabOf(opened);
+    const page = s.owner.pages()[0]!;
+    await page.setContent(
+      `<button onclick="document.querySelector('#first').click()">Upload</button><input id="first" type="file" hidden><input id="second" type="file" hidden>`,
+    );
+    const observed = await s.a.execute("browser_observe", { tab });
+    const clicked = await s.a.execute("browser_act", {
+      tab,
+      action: { type: "click", target: ref(observed, "Upload") },
+    });
+    const chooser = clicked.observation!.fileChooser!;
+    assert.ok(chooser);
+    const artifact = await s.module.importArtifact(s.taskId, {
+      id: crypto.randomUUID(),
+      name: "resume.pdf",
+      bytes: Buffer.from("%PDF-1.4 fixture"),
+    });
+    // The page is busy when the upload's check reads it, and opens another chooser after.
+    await page.evaluate(() => {
+      setTimeout(() => {
+        const end = Date.now() + 600;
+        while (Date.now() < end);
+        (document.querySelector("#second") as HTMLInputElement).click();
+      });
+    });
+    const uploaded = await s.a.execute("browser_act", {
+      tab,
+      action: { type: "upload", chooser: chooser.id, artifact: artifact.id },
+    });
+    assert.equal(uploaded.status, "failed", JSON.stringify(uploaded));
+    const files = await page.evaluate(() =>
+      ["#first", "#second"].map(
+        (selector) => (document.querySelector(selector) as HTMLInputElement).files!.length,
+      ),
+    );
+    assert.deepEqual(files, [0, 0]);
+  } finally {
+    await s.close();
+  }
+});
+
 test("the model is told a file chooser is open and how to fill it", () => {
   const text = renderActResult({
     ok: true,

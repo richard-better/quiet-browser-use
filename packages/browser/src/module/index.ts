@@ -1962,6 +1962,7 @@ export class BrowserModule {
       if (tab.fileChooser === chooser) tab.fileChooser = undefined;
       throw new BrowserFailure("File chooser is stale: its page loaded anew. Observe again.");
     }
+    return chooser;
   }
 
   /**
@@ -2145,7 +2146,11 @@ export class BrowserModule {
       throw new BrowserFailure("Resolve the observed dialog before further actions.");
     if (action.type === "dialog" && tab.dialog?.id !== action.dialog)
       throw new BrowserFailure("Dialog is stale. Observe again.");
-    if (action.type === "upload" && action.chooser) await this.checkChooser(tab, action.chooser);
+    /** The open chooser an upload names, as checked before dispatch. */
+    const checkedChooser =
+      action.type === "upload" && action.chooser
+        ? await this.checkChooser(tab, action.chooser)
+        : undefined;
     if (action.type !== "dialog") await this.finishHeldDispatch(tab);
     let target: ElementHandle | undefined;
     // A verification widget has no element to resolve: its click is one real click on its box.
@@ -2436,7 +2441,10 @@ export class BrowserModule {
             case "upload":
               if (!target) {
                 // The chooser a click opened earlier, which the page waits on.
-                const chooser = tab.fileChooser!;
+                const chooser = checkedChooser!;
+                // A chooser the page opened since the check is not the one the model chose.
+                if (tab.fileChooser !== chooser || chooser.id !== action.chooser)
+                  throw new ActionRefused("File chooser is stale or was answered. Observe again.");
                 await chooser.value.setFiles(upload!);
                 if (tab.fileChooser === chooser) tab.fileChooser = undefined;
               } else if (
@@ -2452,6 +2460,11 @@ export class BrowserModule {
                 await target.click({ noWaitAfter: true, timeout: this.actionability });
                 const selected = await chooser;
                 guard();
+                // A chooser some other frame opened meanwhile is not what the model clicked.
+                if ((await selected.element().ownerFrame()) !== (await target.ownerFrame()))
+                  throw new ActionRefused(
+                    "The file chooser that opened belongs to another frame than the element clicked, so no file was given to it.",
+                  );
                 await selected.setFiles(upload!);
                 if (tab.fileChooser?.value === selected) tab.fileChooser = undefined;
               }
