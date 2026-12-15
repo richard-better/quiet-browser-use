@@ -1673,20 +1673,50 @@ export class BrowserModule {
     after?: { target?: string },
   ): Promise<BrowserObservation> {
     const id = randomBytes(12).toString("base64url");
-    if (tab.dialog)
-      return this.captured(task, {
-        id,
-        url: this.redact(task, tab.page.url()),
-        title: tab.title,
-        text: "Browser dialog requires a grounded dialog action or owner help.",
-        elements: [],
-        dialog: {
-          id: tab.dialog.id,
-          type: tab.dialog.value.type(),
-          message: this.redact(task, tab.dialog.value.message()),
-          defaultValue: this.redact(task, tab.dialog.value.defaultValue()),
-        },
-      });
+    if (tab.dialog) return this.dialogObservation(task, tab, id);
+    // A dialog that opens while the page is read, as a timer's does, holds the page's scripts and
+    // the read with them until it is answered; it is what the page shows then.
+    const opened = Promise.withResolvers<void>();
+    const dialogOpened = () => {
+      if (tab.dialog) opened.resolve();
+    };
+    tab.page.on("dialog", dialogOpened);
+    const reading = this.readPage(task, tab, options, id, root, after);
+    try {
+      const read = await Promise.race([reading, opened.promise]);
+      if (read) return read;
+    } finally {
+      tab.page.off("dialog", dialogOpened);
+    }
+    void reading.catch(() => {});
+    return this.dialogObservation(task, tab, id);
+  }
+
+  private dialogObservation(task: Task, tab: Tab, id: string) {
+    const dialog = tab.dialog!;
+    return this.captured(task, {
+      id,
+      url: this.redact(task, tab.page.url()),
+      title: tab.title,
+      text: "Browser dialog requires a grounded dialog action or owner help.",
+      elements: [],
+      dialog: {
+        id: dialog.id,
+        type: dialog.value.type(),
+        message: this.redact(task, dialog.value.message()),
+        defaultValue: this.redact(task, dialog.value.defaultValue()),
+      },
+    });
+  }
+
+  private async readPage(
+    task: Task,
+    tab: Tab,
+    options: BrowserObserveOptions,
+    id: string,
+    root?: string,
+    after?: { target?: string },
+  ): Promise<BrowserObservation> {
     // The tag stands while the document does, so the refs the model holds stay valid alongside the
     // new ones; a new document starts a new tag and the old refs go with it.
     const document = await documentOf(tab.page, this.timeout);
@@ -1724,6 +1754,9 @@ export class BrowserModule {
       page: shownPage,
       ...captured
     } = await ariaObservation(tab.page, options, root, (value) => this.redact(task, value), choose);
+    // A read a dialog or a new document overtook is not the page's, nor a baseline for the next.
+    if (tab.revision !== revision)
+      throw new BrowserFailure("Page changed while observing. Observe again.");
     if (whole) tab.previousWhole = { document, text: whole };
     if (whole && !options.search) tab.shownPage = shownPage;
     await keepObservedElements(tab.page);
