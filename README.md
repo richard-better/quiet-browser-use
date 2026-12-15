@@ -12,7 +12,7 @@ It started as a copy of Quiet's browser packages, taken from the Quiet monorepo 
 | `packages/browser`          | The browser service: `startBrowser`, the launchers, and the seams a host plugs into. See its [README](packages/browser/README.md). |
 | `packages/browser-contract` | The model tools, the result types and the HTTP client (`BrowserServiceClient`).                                                    |
 | `packages/browser-actions`  | The agent on top: page tools, the step and finish checks, and `createBrowserAgent`.                                                |
-| `packages/browser-sandbox`  | The bounded QuickJS runtime shared by the browser service and the agent.                                                          |
+| `packages/browser-sandbox`  | The bounded QuickJS runtime shared by the browser service and the agent.                                                           |
 | `evals`                     | The benchmark. See [`evals/README.md`](evals/README.md).                                                                           |
 
 ## Choosing an agent interface
@@ -44,13 +44,13 @@ no DOM or network access. All modes use the same action and report checks as the
 
 With `toolMode: "workflow"`, the JavaScript sandbox also offers these helpers.
 
-| Call | Behavior |
-| --- | --- |
-| `await page.search("Oslo")` | Fill the unique search field and press Enter. Supply a second argument to specify a field name or ref. |
-| `await page.choose("Sort", "Newest")` | Select a native option or open a menu and click the named choice. |
-| `await page.form({City: "Oslo"}, "Search")` | Fill text fields and optionally click a final button. |
-| `await page.filters({Direct: true})` | Set checkboxes to their requested states. |
-| `return await page.table(8)` | Read up to eight accessible rows including headers, with evidence refs. |
+| Call                                        | Behavior                                                                                               |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `await page.search("Oslo")`                 | Fill the unique search field and press Enter. Supply a second argument to specify a field name or ref. |
+| `await page.choose("Sort", "Newest")`       | Select a native option or open a menu and click the named choice.                                      |
+| `await page.form({City: "Oslo"}, "Search")` | Fill text fields and optionally click a final button.                                                  |
+| `await page.filters({Direct: true})`        | Set checkboxes to their requested states.                                                              |
+| `return await page.table(8)`                | Read up to eight accessible rows including headers, with evidence refs.                                |
 
 The helpers count their underlying steps toward the same 12-operation limit. Large page results
 show an excerpt prioritizing task terms, controls and state. Use `page.read()` for the whole
