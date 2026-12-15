@@ -1992,6 +1992,9 @@ export class BrowserModule {
           `%${variable!.name}% may not be typed into a page or frame on ${outside}; ${typing ? "typing stopped" : "nothing was typed"}.`,
         );
     };
+    const artifactsBefore = new Set(task.artifacts.keys());
+    /** Set when the address asked for answered with a file, which the browser saved. */
+    let navigatedToFile = false;
     if ("screenshot" in action) {
       try {
         await validateVisual(
@@ -2186,7 +2189,14 @@ export class BrowserModule {
           switch (action.type) {
             case "navigate":
               await presetGoogleConsent(page.context(), action.url);
-              await this.loaded(tab, page.goto(action.url, { waitUntil: "commit" }));
+              try {
+                await this.loaded(tab, page.goto(action.url, { waitUntil: "commit" }));
+              } catch (error) {
+                // The address answers with a file: no page loads, and the download saves it.
+                if (!(error instanceof Error && error.message.includes("Download is starting")))
+                  throw error;
+                navigatedToFile = true;
+              }
               break;
             case "back":
               await this.loaded(tab, page.goBack({ waitUntil: "commit" }));
@@ -2469,6 +2479,14 @@ export class BrowserModule {
                 ? `After two covered-click refusals, clicked the target's centre with the pointer. The click reached ${coveredClickRecipient}.`
                 : undefined,
               resultTab !== tab ? "Opened and followed the new tab." : undefined,
+              navigatedToFile
+                ? `The address downloaded ${
+                    [...task.artifacts.values()]
+                      .filter((saved) => !artifactsBefore.has(saved.id))
+                      .map((saved) => saved.name)
+                      .join(", ") || "a file"
+                  } instead of opening a page, and saved it as a task artifact.`
+                : undefined,
               consentDeclined
                 ? "Declined Google's cookie consent page (Reject all), which went on to the site."
                 : undefined,
