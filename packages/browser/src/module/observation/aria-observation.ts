@@ -8,6 +8,7 @@ import { redactAria } from "./aria-redaction";
  * asks for `full`.
  */
 import {
+  parseAriaLine,
   ariaElements,
   type AriaElement,
   type BrowserObservation,
@@ -18,8 +19,8 @@ import { annotateColumns } from "./aria-columns";
 import { compactAria, CONTROL_ROLES, markScrollable, scrollingRefs } from "./aria-compact";
 import { annotateHints } from "./aria-hints";
 import { withoutGlyphs } from "./aria-glyphs";
-import { annotateImages } from "./aria-images";
-import { annotateLinks } from "./aria-links";
+import { contentImageSources } from "./aria-images";
+import { linkDestinations } from "./aria-links";
 import { annotateModals, modalFirst } from "./aria-modal";
 import { annotateOffscreen } from "./aria-offscreen";
 import { searchSnapshot } from "./aria-search";
@@ -86,6 +87,31 @@ export function ariaSubtree(snapshot: string, ref: string) {
   return lines.slice(at, end).join("\n");
 }
 
+/** Add address lines below their controls, preserving any existing value or children. */
+function withAddresses(
+  snapshot: string,
+  links: ReadonlyMap<string, string>,
+  images: ReadonlyMap<string, string>,
+) {
+  if (!links.size && !images.size) return snapshot;
+  return snapshot
+    .split("\n")
+    .map((line) => {
+      const parsed = parseAriaLine(line);
+      const ref = parsed?.attrs.find((attr) => attr.startsWith("ref="))?.slice(4);
+      if (!parsed || !ref) return line;
+      const href = links.get(ref);
+      const source = images.get(ref);
+      if (href === undefined && source === undefined) return line;
+      const indent = " ".repeat(parsed.indent + 2);
+      let parent = line.endsWith(":") || parsed.value !== undefined ? line : `${line}:`;
+      if (source !== undefined) parent += `\n${indent}- /src: ${JSON.stringify(source)}`;
+      if (href !== undefined) parent += `\n${indent}- /url: ${JSON.stringify(href)}`;
+      return parent;
+    })
+    .join("\n");
+}
+
 export async function ariaObservation(
   page: Page,
   options: BrowserObserveOptions,
@@ -98,23 +124,19 @@ export async function ariaObservation(
    */
   choose?: (whole: string, starts: number[]) => number,
 ): Promise<AriaObservation> {
-  const hinted = await annotateHints(
-    page,
-    await annotateImages(
+  const base = await pageSnapshot(page);
+  const elements = ariaElements(base);
+  // These reads share the same snapshot refs. Only the order of the annotations matters.
+  const [layout, links, images, scrolling] = await Promise.all([
+    annotateColumns(page, base).then((columns) => annotateOffscreen(page, columns)),
+    linkDestinations(page, elements),
+    contentImageSources(page, elements),
+    scrollingRefs(
       page,
-      await annotateLinks(
-        page,
-        await annotateOffscreen(page, await annotateColumns(page, await pageSnapshot(page))),
-      ),
+      elements.map((element) => element.ref),
     ),
-    redact,
-  );
-  // An element that scrolls its own content is marked, as a scroll targets it by ref, and its
-  // line stays in the compact page whatever it carries.
-  const scrolling = await scrollingRefs(
-    page,
-    ariaElements(hinted).map((element) => element.ref),
-  );
+  ]);
+  const hinted = await annotateHints(page, withAddresses(layout, links, images), redact);
   const { snapshot: read, blocking } = await annotateModals(
     page,
     markScrollable(hinted, scrolling),
