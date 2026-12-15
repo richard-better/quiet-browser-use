@@ -996,6 +996,8 @@ export class BrowserModule {
 
   private invalidate(tab: Tab, keepTag = false) {
     if (!keepTag) tab.tag = undefined;
+    // A chooser is answered only by the agent that saw it open, on the page it saw.
+    tab.fileChooser = undefined;
     tab.revision++;
     tab.visual = undefined;
     for (const target of tab.targets.values()) release(tab, target);
@@ -1124,6 +1126,8 @@ export class BrowserModule {
     page.setDefaultTimeout(this.timeout);
     page.setDefaultNavigationTimeout(this.timeout);
     const navigated = (frame: Frame) => {
+      // A chooser belongs to the document whose input opened it.
+      if (tab.fileChooser?.frame === frame) tab.fileChooser = undefined;
       // Ad and widget frames navigate on their own all the time. A ref in a frame that did is
       // caught when it is used, since the element it names is gone from the fresh snapshot.
       if (frame !== page.mainFrame()) return;
@@ -1131,7 +1135,6 @@ export class BrowserModule {
       tab.network.committed = performance.now();
       // A page loading anew is waited for in full until it shows it never goes quiet.
       tab.network.busy = false;
-      // A chooser belongs to the document whose input opened it.
       tab.fileChooser = undefined;
       this.unsettle(tab);
       if (tab.accountProof && new URL(frame.url()).origin !== tab.accountProof.origin)
@@ -1239,7 +1242,24 @@ export class BrowserModule {
       recordNetworkError(tab.network.failed, request, request.failure()?.errorText, this.scrubber);
     };
     const chooserOpened = (value: FileChooser) => {
-      tab.fileChooser = { id: randomUUID(), value };
+      if (task.closed || tab.control !== "agent") return;
+      const opening = async () => {
+        const frame = await value.element().ownerFrame();
+        if (!frame) return undefined;
+        chooser.frame = frame;
+        return {
+          frame,
+          origin: new URL(frame.url()).origin,
+          document: await documentOf(frame, this.timeout),
+        };
+      };
+      const chooser: NonNullable<Tab["fileChooser"]> = {
+        id: randomUUID(),
+        value,
+        opener: Promise.resolve(undefined),
+      };
+      chooser.opener = opening().catch(() => undefined);
+      tab.fileChooser = chooser;
     };
     const rendererCrashed = () => {
       tab.crashed = true;
@@ -1854,14 +1874,7 @@ export class BrowserModule {
         ? this.redactAddresses(task, failedRequestLines(tab.network.failed))
         : undefined,
       ...this.stillLoading(task, tab),
-      ...(tab.fileChooser
-        ? {
-            fileChooser: {
-              id: tab.fileChooser.id,
-              multiple: tab.fileChooser.value.isMultiple(),
-            },
-          }
-        : {}),
+      ...(await this.shownChooser(task, tab)),
       text: tagged(captured.text),
       ...(effect
         ? {
@@ -1881,6 +1894,53 @@ export class BrowserModule {
       },
       resyncRequired: options.baseline ? !baselineMatches : undefined,
     });
+  }
+
+  /** The file chooser the page waits on, with the origin of a frame other than the page's. */
+  private async shownChooser(
+    task: Task,
+    tab: Tab,
+  ): Promise<Pick<BrowserObservation, "fileChooser">> {
+    const chooser = tab.fileChooser;
+    if (!chooser) return {};
+    const opener = await chooser.opener;
+    const origin =
+      opener && opener.origin !== new URL(tab.page.url()).origin ? opener.origin : undefined;
+    return {
+      fileChooser: {
+        id: chooser.id,
+        multiple: chooser.value.isMultiple(),
+        ...(origin ? { origin: this.redact(task, origin) } : {}),
+      },
+    };
+  }
+
+  /**
+   * Whether a task file may go into the chooser the upload names: one the page's own document, or
+   * a frame of the page's own origin, opened and still shows. A frame of another site never
+   * receives one, whatever it asks for.
+   */
+  private async checkChooser(tab: Tab, id: string) {
+    const chooser = tab.fileChooser;
+    if (chooser?.id !== id)
+      throw new BrowserFailure("File chooser is stale or was answered. Observe again.");
+    const opener = await chooser.opener;
+    const page = tab.page;
+    if (
+      !opener ||
+      opener.frame.isDetached() ||
+      (opener.frame !== page.mainFrame() && opener.origin !== new URL(page.url()).origin)
+    )
+      throw new BrowserFailure(
+        "This file chooser was opened by another site's frame; task files go only to the page's own.",
+      );
+    if (
+      opener.document === undefined ||
+      (await documentOf(opener.frame, this.timeout)) !== opener.document
+    ) {
+      if (tab.fileChooser === chooser) tab.fileChooser = undefined;
+      throw new BrowserFailure("File chooser is stale: its page loaded anew. Observe again.");
+    }
   }
 
   /**
@@ -2064,8 +2124,7 @@ export class BrowserModule {
       throw new BrowserFailure("Resolve the observed dialog before further actions.");
     if (action.type === "dialog" && tab.dialog?.id !== action.dialog)
       throw new BrowserFailure("Dialog is stale. Observe again.");
-    if (action.type === "upload" && action.chooser && tab.fileChooser?.id !== action.chooser)
-      throw new BrowserFailure("File chooser is stale or was answered. Observe again.");
+    if (action.type === "upload" && action.chooser) await this.checkChooser(tab, action.chooser);
     if (action.type !== "dialog") await this.finishHeldDispatch(tab);
     let target: ElementHandle | undefined;
     // A verification widget has no element to resolve: its click is one real click on its box.

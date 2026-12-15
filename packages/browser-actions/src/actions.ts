@@ -79,7 +79,7 @@ export type Snapshot = {
   /** A native dialog the page opened and is waiting on; the page takes no input until answered. */
   dialog?: { type: string; message: string };
   /** A file chooser the page opened and waits on, which an upload without a ref fills. */
-  fileChooser?: { multiple: boolean };
+  fileChooser?: { multiple: boolean; origin?: string };
   /** What the action this snapshot is the result of did to the page. */
   effect?: BrowserEffect;
 };

@@ -133,7 +133,12 @@ export async function openCapabilitySession(options: {
         ? { dialog: { type: observation.dialog.type, message: observation.dialog.message } }
         : {}),
       ...(observation.fileChooser
-        ? { fileChooser: { multiple: observation.fileChooser.multiple } }
+        ? {
+            fileChooser: {
+              multiple: observation.fileChooser.multiple,
+              ...(observation.fileChooser.origin ? { origin: observation.fileChooser.origin } : {}),
+            },
+          }
         : {}),
     };
     return latest;

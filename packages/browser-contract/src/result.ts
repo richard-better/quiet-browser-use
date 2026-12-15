@@ -200,9 +200,10 @@ export type BrowserObservation = {
   dialog?: z.infer<typeof dialogSchema>;
   /**
    * A file chooser the page opened and waits on, as when a plain click on an upload button opens
-   * one. An upload action naming its id fills it from a task artifact.
+   * one. An upload action naming its id fills it from a task artifact. `origin` names the frame
+   * that opened it when that is not the page's origin; such a chooser gets no task file.
    */
-  fileChooser?: { id: string; multiple: boolean };
+  fileChooser?: { id: string; multiple: boolean; origin?: string };
 };
 /** The largest file a browser artifact may carry, in bytes. */
 export const BROWSER_ARTIFACT_MAX_BYTES = 25 * 1024 * 1024;
@@ -296,7 +297,9 @@ export const browserResultSchema: z.ZodType<BrowserResult> = z.object({
       resyncRequired: z.boolean().optional(),
       screenshot: screenshotSchema.optional(),
       dialog: dialogSchema.optional(),
-      fileChooser: z.object({ id: z.string(), multiple: z.boolean() }).optional(),
+      fileChooser: z
+        .object({ id: z.string(), multiple: z.boolean(), origin: z.string().optional() })
+        .optional(),
     })
     .optional(),
   tabs: z

@@ -142,11 +142,15 @@ export function renderActResult(
           `The page shows a ${result.snapshot.dialog.type} dialog and takes no other input until it is answered: ${JSON.stringify(result.snapshot.dialog.message)}`,
         ]
       : []),
-    ...(result.snapshot.fileChooser
+    ...(result.snapshot.fileChooser?.origin
       ? [
-          `The page opened a file chooser for ${result.snapshot.fileChooser.multiple ? "one or more files" : "one file"} and waits on it: fill it with page_upload and a task artifact, without a ref.`,
+          `A frame from ${result.snapshot.fileChooser.origin}, not the page's own site, opened a file chooser; task files are never uploaded into it.`,
         ]
-      : []),
+      : result.snapshot.fileChooser
+        ? [
+            `The page opened a file chooser for ${result.snapshot.fileChooser.multiple ? "one or more files" : "one file"} and waits on it: fill it with page_upload and a task artifact, without a ref.`,
+          ]
+        : []),
     ...(result.snapshot.pending
       ? [
           `The page was still loading when it was read${result.snapshot.pending.length ? ` (waiting on ${result.snapshot.pending.join(", ")})` : ""}, so what is missing may still come: wait for text it will show before deciding it is not there.`,

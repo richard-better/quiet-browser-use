@@ -1,18 +1,20 @@
-import type { ElementHandle, Locator, Page } from "patchright";
+import type { ElementHandle, Frame, Locator, Page } from "patchright";
 import { BrowserFailure } from "./task";
 
 /**
- * Which document a page holds: its main frame's time origin, which only a new document changes.
+ * Which document a page (or one frame of it) holds: its time origin, which only a new document
+ * changes.
  * Unknown when the page cannot answer within `timeoutMs`, or when a dialog holds its scripts. A
  * busy page answers late but still holds the same document, so the wait is the page's whole
  * operation timeout rather than a shorter one that would mistake slowness for a new document.
  */
-export async function documentOf(page: Page, timeoutMs: number) {
+export async function documentOf(target: Page | Frame, timeoutMs: number) {
+  const page = "page" in target ? target.page() : target;
   const unanswered = Promise.withResolvers<undefined>();
   const giveUp = () => unanswered.resolve(undefined);
   const timer = setTimeout(giveUp, timeoutMs);
   page.on("dialog", giveUp);
-  const origin = page.evaluate(() => performance.timeOrigin).catch(() => undefined);
+  const origin = target.evaluate(() => performance.timeOrigin).catch(() => undefined);
   return await Promise.race([origin, unanswered.promise]).finally(() => {
     clearTimeout(timer);
     page.off("dialog", giveUp);
