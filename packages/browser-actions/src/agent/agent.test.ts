@@ -1760,13 +1760,15 @@ for (const [target, rules, shown] of [
   // Empty pages show nothing of a site.
   ["about:blank", true, true],
   ["about:srcdoc", false, true],
+  // Chromium's page for a failed load says only that the site did not answer.
+  ["chrome-error://chromewebdata/", false, true],
   // A blob is judged by the origin that made it.
   ["blob:https://elsewhere.test/6f0c2a1e", true, false],
   ["blob:https://shop.test/6f0c2a1e", true, true],
   ["filesystem:https://elsewhere.test/temporary/report.html", true, false],
   // Any other scheme goes to the rules, and without rules to ask is refused.
   ["data:text/html,hello", true, true],
-  ["chrome-error://chromewebdata/", false, false],
+  ["chrome-extension://abcdefghijklmnop/options.html", false, false],
   ["blob:https://elsewhere.test/6f0c2a1e", false, true],
 ] as const)
   test(`a step that lands on ${target} ${rules ? "with" : "without"} the owner's rules is ${shown ? "shown" : "refused"}`, async () => {

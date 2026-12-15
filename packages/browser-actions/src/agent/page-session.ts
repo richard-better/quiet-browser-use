@@ -176,8 +176,11 @@ function webOrigin(url: string): string | undefined {
   return undefined;
 }
 
-/** An empty page, which shows nothing of any site. */
-const EMPTY_PAGES = new Set(["about:blank", "about:srcdoc"]);
+/**
+ * A page that shows nothing of any site: an empty page, or Chromium's own page for a load that
+ * failed, which the model needs to read to know the site did not answer.
+ */
+const EMPTY_PAGES = new Set(["about:blank", "about:srcdoc", "chrome-error://chromewebdata/"]);
 
 /**
  * A page the owner's rules refuse, as the model may see it: its address, never what it shows, in
