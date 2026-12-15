@@ -166,11 +166,18 @@ function openedUrl(
 }
 
 /** The origin of a web page's address; none for any other address, such as about:blank. */
-function webOrigin(url: string) {
+function webOrigin(url: string): string | undefined {
   if (!URL.canParse(url)) return undefined;
   const parsed = new URL(url);
-  return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.origin : undefined;
+  if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.origin;
+  // A blob or a file system entry belongs to the page that made it: its inner URL's origin.
+  if (parsed.protocol === "blob:" || parsed.protocol === "filesystem:")
+    return webOrigin(url.slice(parsed.protocol.length));
+  return undefined;
 }
+
+/** An empty page, which shows nothing of any site. */
+const EMPTY_PAGES = new Set(["about:blank", "about:srcdoc"]);
 
 /**
  * A page the owner's rules refuse, as the model may see it: its address, never what it shows, in
@@ -428,13 +435,34 @@ export class PageSession {
   }
 
   /**
-   * Whether the owner's rules allow the page at `url`, where a step landed: checked only when it
-   * is a web page on an origin they have not allowed, which a redirect, a form, a script or a
-   * pop-up can reach without opening it by URL. A refusal stays with the agent, as before.
+   * Whether the page at `url` is known to be allowed without asking: an empty page, or one on an
+   * origin the owner's rules allowed, unless they refused this very page.
+   */
+  private knownAllowed(url: string) {
+    if (this.refused.has(url)) return false;
+    if (EMPTY_PAGES.has(url)) return true;
+    const origin = webOrigin(url);
+    return origin !== undefined && this.allowedOrigins.has(origin);
+  }
+
+  /**
+   * Whether the owner's rules allow the page at `url`, where a step landed, which a redirect, a
+   * form, a script or a pop-up can reach without opening it by URL. A page they refused stays
+   * refused, on any origin; a page on an origin they have not allowed is checked. It fails
+   * closed: a page of any other scheme is checked too, and refused when there are no rules to ask.
    */
   private async allowedLanding(url: string, signal: AbortSignal) {
-    const origin = webOrigin(url);
-    if (!this.hooks.checkOpen || !origin || this.allowedOrigins.has(origin)) return true;
+    if (this.knownAllowed(url)) return true;
+    if (this.refused.has(url)) return false;
+    const web = webOrigin(url) !== undefined;
+    if (!this.hooks.checkOpen) {
+      if (web) return true;
+      this.refused.set(
+        url,
+        `A page at ${URL.canParse(url) ? new URL(url).protocol : "this address"} is not a web page, and there are no rules of the owner's to allow it.`,
+      );
+      return false;
+    }
     try {
       // The step that landed here has already run, so its approval is done with.
       (await this.checkOpen({ url, action: `stay on ${url}`, start: false }, signal))?.finish();
@@ -466,8 +494,7 @@ export class PageSession {
         ? session.closeTab(from)
         : session.act({ type: "back" }).then((back) => back.snapshot)
     ).catch(() => undefined);
-    const origin = left && webOrigin(left.url);
-    const back = left && (!origin || this.allowedOrigins.has(origin)) ? left : undefined;
+    const back = left && this.knownAllowed(left.url) ? left : undefined;
     this.steps.push(`landed on ${url}: refused by the owner's rules`.slice(0, 240));
     return {
       ok: false,

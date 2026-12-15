@@ -1693,6 +1693,111 @@ test("a pop-up that opens on a site the owner's rules refuse is closed, and the 
   assert.equal(result.tab, "k1");
 });
 
+test("a page the owner's rules refused stays refused where a step lands on it, on an origin they allowed", async () => {
+  const site = shop();
+  const asked: string[] = [];
+  const checkOpen = async (open: PageOpen) => {
+    asked.push(open.url);
+    if (open.url === "https://shop.test/detail")
+      throw new Error("The owner keeps the detail private.");
+  };
+  const { model, prompts } = scripted([
+    () => ({ calls: [open] }),
+    () => ({ calls: [call("page_navigate", { url: "https://shop.test/detail" })] }),
+    // The kettle's link leads to the same refused page, on the shop's allowed origin.
+    () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e1" }] })] }),
+    () => ({ calls: [report("Not shown", [], "blocked")] }),
+  ]);
+  const events: BrowserAgentEvent[] = [];
+  await agent({
+    model,
+    browser: site.capability,
+    checkOpen,
+    onEvent: (event) => events.push(event),
+  }).run().result;
+  const outputs = events.flatMap((event) => (event.type === "tool" ? [event.output] : []));
+  assert.match(
+    outputs[2]!,
+    /^Failed: Refused: the step landed on https:\/\/shop\.test\/detail, .*The owner keeps the detail private\./u,
+  );
+  for (const prompt of prompts) assert.doesNotMatch(prompt, /Price 24 EUR/u);
+  // The refusal stood without asking the rules again.
+  assert.equal(asked.filter((url) => url === "https://shop.test/detail").length, 1);
+});
+
+/** The shop, where the kettle's link lands on `target`, which shows a line only it shows. */
+function landingOn(target: string) {
+  const site = shop();
+  const execute = site.capability.execute.bind(site.capability);
+  const history: string[] = [];
+  let at = "";
+  const browser: BrowserCapability = {
+    async execute(name, input, signal) {
+      const given = input as Record<string, unknown>;
+      const action = given.action as { type?: string; target?: string } | undefined;
+      const go = (url: string) =>
+        execute(name, { tab: "k1", action: { type: "navigate", url } } as BrowserInput, signal);
+      let result: BrowserResult;
+      if (name === "browser_act" && action?.type === "click" && action.target === "k1:e1") {
+        history.push(at);
+        result = await go(target);
+      } else if (name === "browser_act" && action?.type === "back")
+        result = await go(history.pop() ?? at);
+      else result = await execute(name, input, signal);
+      if (result.observation) at = result.observation.url;
+      if (result.observation?.url === target)
+        result = {
+          ...result,
+          observation: { ...result.observation, text: "- paragraph [ref=k2:e1]: Landing line" },
+        };
+      return result;
+    },
+  };
+  return browser;
+}
+
+for (const [target, rules, shown] of [
+  // Empty pages show nothing of a site.
+  ["about:blank", true, true],
+  ["about:srcdoc", false, true],
+  // A blob is judged by the origin that made it.
+  ["blob:https://elsewhere.test/6f0c2a1e", true, false],
+  ["blob:https://shop.test/6f0c2a1e", true, true],
+  ["filesystem:https://elsewhere.test/temporary/report.html", true, false],
+  // Any other scheme goes to the rules, and without rules to ask is refused.
+  ["data:text/html,hello", true, true],
+  ["chrome-error://chromewebdata/", false, false],
+  ["blob:https://elsewhere.test/6f0c2a1e", false, true],
+] as const)
+  test(`a step that lands on ${target} ${rules ? "with" : "without"} the owner's rules is ${shown ? "shown" : "refused"}`, async () => {
+    const asked: string[] = [];
+    const checkOpen = async (open: PageOpen) => {
+      asked.push(open.url);
+      if (open.url.includes("elsewhere.test")) throw new Error("The owner blocks elsewhere.test.");
+    };
+    const { model, prompts } = scripted([
+      () => ({ calls: [open] }),
+      () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e1" }] })] }),
+      () => ({ calls: [report("Done", [], "blocked")] }),
+    ]);
+    await agent({
+      model,
+      browser: landingOn(target),
+      ...(rules ? { checkOpen } : {}),
+    }).run().result;
+    assert.equal(
+      prompts.some((prompt) => prompt.includes("Landing line")),
+      shown,
+    );
+    if (!shown) assert.match(prompts[2]!, /Refused: the step landed on/u);
+    // Only an address that is neither empty nor on an allowed origin goes to the rules.
+    if (rules)
+      assert.equal(
+        asked.includes(target),
+        !target.startsWith("about:") && !target.startsWith("blob:https://shop.test/"),
+      );
+  });
+
 test("a start page that lands on a site the owner's rules refuse is closed unread", async () => {
   const { site, browser, checkOpen } = redirecting();
   const { model, prompts } = scripted([() => ({ calls: [report("Blocked", [], "blocked")] })]);
