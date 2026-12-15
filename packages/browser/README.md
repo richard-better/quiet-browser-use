@@ -76,13 +76,14 @@ package's entry point.
   vault in here. Payment cards (Quiet's wallet) never pass through the service's state: the host
   reads the card and calls the client's `fillPaymentCredential(tab, expectedOrigin, card)`, a
   trusted step outside the model's tools.
-- **Variables**: other owner values a task needs typed, such as an address or a one-time code. The
-  host passes them to the client's `setVariables({ name: { value, origins? } })`, a trusted step
-  outside the model's tools; a fill whose text has `%name%` types the value in its place, at
-  dispatch. An unknown name fails the fill, and a value with `origins` is refused on any other
-  site. Each value is a task secret from then on: observations, field reads and messages show
-  `[redacted]`, and the task keeps no recording, as after credential entry. Disposing the task
-  forgets them.
+- **Variables**: other owner values a task needs typed, such as an address or a one-time code, of
+  at least 4 characters. The host passes them to the client's
+  `setVariables({ name: { value, origins? } })`, a trusted step outside the model's tools; a fill
+  whose whole text is `%name%` types the value in its place, at dispatch. A fill that puts anything
+  beside a name, or names an unknown one, fails. A value with `origins` is typed only into a frame
+  on one of them whose every parent frame is too. Each value is a task secret from then on, matched
+  anywhere in a string: observations, field reads and messages show `[redacted]`, and the task
+  keeps no recording, as after credential entry. Disposing the task forgets them.
 - **`Tracer`**: `start(name, attributes)` returns a span with `with`, `attributes` and `end`;
   `withRemoteParent(traceparent, operation)` joins a tool call to the trace its request's
   `traceparent` header names. The browser starts `browser.tool` spans (attribute `operation`) and

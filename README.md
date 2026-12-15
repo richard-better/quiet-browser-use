@@ -98,9 +98,10 @@ createBrowserAgent({
 });
 ```
 
-The model reads the names and descriptions and writes `%phone%` in a type action. The value goes
-to the browser through the capability's trusted `setVariables`, the browser types it at dispatch,
-and every result redacts it. `origins: ["https://example.com"]` limits where it may be typed.
+The model reads the names and descriptions and types `%phone%`, alone, into a field. The value
+goes to the browser through the capability's trusted `setVariables`, the browser types it at
+dispatch, and every result redacts it. `origins: ["https://example.com"]` limits where it may be
+typed; a public agent's variables need them.
 
 ## Benchmark
 
