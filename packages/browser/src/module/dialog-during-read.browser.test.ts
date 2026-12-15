@@ -10,12 +10,9 @@ test("a dialog that opens while the page is being read is the observation", asyn
     const opened = await open(s.a, "/help");
     const tab = tabOf(opened);
     const page = s.owner.pages()[0]!;
-    // Enough of a page that reading it takes longer than the timer.
-    await page.setContent(
-      Array.from({ length: 6000 }, (_, at) => `<button>Item ${at}</button>`).join(""),
-    );
-    await s.a.execute("browser_observe", { tab });
+    // Keep the snapshot waiting for a body regardless of how quickly Chromium reads a page.
     await page.evaluate(() => {
+      document.body.remove();
       setTimeout(() => confirm("Still there?"), 150);
     });
     const started = Date.now();
