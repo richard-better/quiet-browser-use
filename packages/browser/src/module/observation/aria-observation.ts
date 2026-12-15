@@ -15,14 +15,14 @@ import {
   type BrowserObserveOptions,
 } from "@quietlabs/browser-contract";
 import type { Page } from "patchright";
-import { annotateColumns } from "./aria-columns";
-import { compactAria, CONTROL_ROLES, markScrollable, scrollingRefs } from "./aria-compact";
-import { annotateHints } from "./aria-hints";
+import { readColumns } from "./aria-columns";
+import { compactAria, CONTROL_ROLES, scrollingRefs } from "./aria-compact";
+import { readHints } from "./aria-hints";
 import { withoutGlyphs } from "./aria-glyphs";
 import { contentImageSources } from "./aria-images";
 import { linkDestinations } from "./aria-links";
-import { annotateModals, modalFirst } from "./aria-modal";
-import { annotateOffscreen } from "./aria-offscreen";
+import { readModals, modalFirst } from "./aria-modal";
+import { readOffscreen } from "./aria-offscreen";
 import { searchSnapshot } from "./aria-search";
 import { transparentRefs, withoutTransparent } from "./aria-transparent";
 import { detectVerification, EMPTY_VERIFICATION, type VerificationElement } from "./verification";
@@ -87,21 +87,44 @@ export function ariaSubtree(snapshot: string, ref: string) {
   return lines.slice(at, end).join("\n");
 }
 
-/** Add address lines below their controls, preserving any existing value or children. */
-function withAddresses(
+/** Render the independent reads in a stable order, preserving YAML quoting and children. */
+export function annotateSnapshot(
   snapshot: string,
-  links: ReadonlyMap<string, string>,
-  images: ReadonlyMap<string, string>,
+  marks: {
+    columns?: ReadonlyMap<string, string>;
+    offscreen?: ReadonlySet<string>;
+    hints?: ReadonlyMap<string, string>;
+    scrolling?: ReadonlySet<string>;
+    modal?: ReadonlySet<string>;
+    links?: ReadonlyMap<string, string>;
+    images?: ReadonlyMap<string, string>;
+  },
 ) {
-  if (!links.size && !images.size) return snapshot;
+  if (!Object.values(marks).some((values) => values.size)) return snapshot;
   return snapshot
     .split("\n")
     .map((line) => {
       const parsed = parseAriaLine(line);
       const ref = parsed?.attrs.find((attr) => attr.startsWith("ref="))?.slice(4);
       if (!parsed || !ref) return line;
-      const href = links.get(ref);
-      const source = images.get(ref);
+      const column = marks.columns?.get(ref);
+      const hint = marks.hints?.get(ref);
+      let attrs = "";
+      if (marks.modal?.has(ref)) attrs += " [modal]";
+      if (marks.scrolling?.has(ref)) attrs += " [scrollable]";
+      if (hint !== undefined) attrs += ` [hint=${JSON.stringify(hint)}]`;
+      if (marks.offscreen?.has(ref)) attrs += " [offscreen]";
+      if (column !== undefined) attrs += ` [column=${column}]`;
+      if (attrs) {
+        if (/^\s*- '/u.test(line)) attrs = attrs.replaceAll("'", "''");
+        // Skip any ref-like text in the accessible name, even a copy of this exact ref.
+        const prefix = /^\s*- '?[a-z]+(?: "(?:[^"\\]|\\.)*")?/u.exec(line)![0];
+        const marker = `[ref=${ref}]`;
+        const end = line.indexOf(marker, prefix.length) + marker.length;
+        line = line.slice(0, end) + attrs + line.slice(end);
+      }
+      const href = marks.links?.get(ref);
+      const source = marks.images?.get(ref);
       if (href === undefined && source === undefined) return line;
       const indent = " ".repeat(parsed.indent + 2);
       let parent = line.endsWith(":") || parsed.value !== undefined ? line : `${line}:`;
@@ -126,36 +149,38 @@ export async function ariaObservation(
 ): Promise<AriaObservation> {
   const base = await pageSnapshot(page);
   const elements = ariaElements(base);
-  // These reads share the same snapshot refs. Only the order of the annotations matters.
-  const [layout, links, images, scrolling] = await Promise.all([
-    annotateColumns(page, base).then((columns) => annotateOffscreen(page, columns)),
+  const ids = elements.map((element) => element.ref);
+  const [columns, offscreen, links, images, hints, scrolling, modals, hidden] = await Promise.all([
+    readColumns(page, ids),
+    readOffscreen(page, ids),
     linkDestinations(page, elements),
     contentImageSources(page, elements),
-    scrollingRefs(
-      page,
-      elements.map((element) => element.ref),
-    ),
+    readHints(page, elements, redact),
+    scrollingRefs(page, ids),
+    readModals(page, ids),
+    transparentRefs(page, ids),
   ]);
-  const hinted = await annotateHints(page, withAddresses(layout, links, images), redact);
-  const { snapshot: read, blocking } = await annotateModals(
-    page,
-    markScrollable(hinted, scrolling),
-  );
+  const blocking = new Set(modals.filter((entry) => entry.blocking).map((entry) => entry.ref));
+  const read = annotateSnapshot(base, {
+    columns,
+    offscreen,
+    links,
+    images,
+    hints,
+    scrolling,
+    modal: new Set(modals.map((entry) => entry.ref)),
+  });
   // A subtree read is of one element; a verification widget belongs to the page.
   const verification = root === undefined ? await detectVerification(page) : EMPTY_VERIFICATION;
   const raw = [read, ...verification.lines].join("\n");
-  const rawRefs = ariaElements(raw);
+  const rawRefs = raw === base ? elements : ariaElements(raw);
   const snapshot = redactAria(raw, redact);
-  const all = ariaElements(snapshot);
+  const all = snapshot === raw ? rawRefs : ariaElements(snapshot);
   // The compact page is what the model reads and what an action's effect is read from; a read of
   // one element keeps that element's line.
   const keep = new Set(scrolling);
   if (root !== undefined) keep.add(root);
   const origin = new URL(page.url()).origin;
-  const hidden = await transparentRefs(
-    page,
-    rawRefs.map((element) => element.ref),
-  );
   const compact = modalFirst(
     compactAria(withoutTransparent(snapshot, hidden), {
       keep,

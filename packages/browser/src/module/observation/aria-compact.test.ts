@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { ariaElements } from "@quietlabs/browser-contract";
-import { compactAria, markScrollable } from "./aria-compact";
+import { annotateSnapshot } from "./aria-observation";
+import { compactAria } from "./aria-compact";
 
 const page = (...lines: string[]) => lines.join("\n");
 
@@ -102,7 +103,7 @@ describe("compactAria", () => {
       '    - listitem "Item 0" [ref=e3]',
       '    - listitem "Item 1" [ref=e22]',
     );
-    const marked = markScrollable(snapshot, new Set(["e2"]));
+    const marked = annotateSnapshot(snapshot, { scrolling: new Set(["e2"]) });
     assert.equal(
       marked,
       page(
@@ -113,6 +114,26 @@ describe("compactAria", () => {
       ),
     );
     assert.equal(ariaElements(marked)[1]!.name, "Messages");
+  });
+
+  test("annotations preserve a quoted name, a literal ref, and the order of marks", () => {
+    const line = `- 'button "Item: [ref=e2]" [ref=e2] [cursor=pointer]'`;
+    const marked = annotateSnapshot(line, {
+      columns: new Map([["e2", '2/3 "Fri"']]),
+      hints: new Map([["e2", "in:Pat's $&"]]),
+      modal: new Set(["e2"]),
+      scrolling: new Set(["e2"]),
+      offscreen: new Set(["e2"]),
+      links: new Map([["e2", "/item"]]),
+    });
+    assert.equal(
+      marked,
+      page(
+        `- 'button "Item: [ref=e2]" [ref=e2] [modal] [scrollable] [hint="in:Pat''s $&"] [offscreen] [column=2/3 "Fri"] [cursor=pointer]':`,
+        '  - /url: "/item"',
+      ),
+    );
+    assert.equal(ariaElements(marked)[0]!.name, "Item: [ref=e2]");
   });
 
   test("a pointer cursor goes from controls and stays where only it says an element is clickable", () => {

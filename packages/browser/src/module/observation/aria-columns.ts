@@ -11,40 +11,24 @@
  */
 import type { Page } from "patchright";
 import { z } from "zod";
+import { evaluateIsolated } from "./isolated";
 
 /** Elements scanned per page, so a huge document costs a bounded amount of layout reads. */
 const MAX_ELEMENTS = 30_000;
 const LABEL_CHARACTERS = 40;
-const REF = /\[ref=([^\]\s]+)\]/;
 const columnLabelsSchema = z.record(z.string(), z.string());
 
-/** The snapshot with column attributes added; unchanged when the page cannot be read. */
-export async function annotateColumns(page: Page, snapshot: string): Promise<string> {
-  const refs = [...snapshot.matchAll(new RegExp(REF, "g"))].map((match) => match[1]!);
-  if (!refs.length) return snapshot;
+export async function readColumns(page: Page, refs: string[]) {
+  if (!refs.length) return new Map<string, string>();
   const input = { refs, maxElements: MAX_ELEMENTS, labelCharacters: LABEL_CHARACTERS };
-  // Sent as source: esbuild's keepNames, which tsx uses, wraps named functions in `__name`,
-  // which the page does not define.
-  const program = `(() => { const __name = (f) => f; return (${columnLabels})(${JSON.stringify(input)}); })()`;
-  let labels: Record<string, string>;
   try {
-    // Playwright keeps each element's snapshot ref on the element in its isolated world, where
-    // patchright evaluates when asked to: the main world cannot see them.
-    labels = columnLabelsSchema.parse(await page.evaluate(program, undefined, undefined, true));
+    const found = columnLabelsSchema.parse(
+      await evaluateIsolated(page.mainFrame(), columnLabels, input),
+    );
+    return new Map(Object.entries(found));
   } catch {
-    return snapshot;
+    return new Map<string, string>();
   }
-  if (!Object.keys(labels).length) return snapshot;
-  return snapshot
-    .split("\n")
-    .map((line) => {
-      const ref = REF.exec(line)?.[1];
-      const label = ref === undefined ? undefined : labels[ref];
-      return label === undefined
-        ? line
-        : line.replace(`[ref=${ref}]`, `[ref=${ref}] [column=${label}]`);
-    })
-    .join("\n");
 }
 
 /** Runs in the page: the column label of each shown ref that reading in order would misplace. */

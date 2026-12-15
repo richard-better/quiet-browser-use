@@ -131,3 +131,17 @@ test("unnamed and same-named controls carry a hint that tells them apart", async
     await s.close();
   }
 });
+
+test("ref-like text in a control name does not hide its hint or destination", async () => {
+  const s = await observe(`
+    <a role="button" data-testid="first-item" href="/first">View [ref=example]</a>
+    <a role="button" data-testid="second-item" href="/second">View [ref=example]</a>`);
+  try {
+    assert.match(s.observation.text, /\[hint="testid:first-item"\]/);
+    assert.match(s.observation.text, /\[hint="testid:second-item"\]/);
+    const full = await s.capability.execute("browser_observe", { tab: s.tab, full: true });
+    assert.match(full.observation!.text, /\[hint="testid:second-item"\].*\n +- \/url: "\/second"/);
+  } finally {
+    await s.close();
+  }
+});

@@ -10,40 +10,23 @@
  */
 import type { Page } from "patchright";
 import { z } from "zod";
+import { evaluateIsolated } from "./isolated";
 
 /** Elements scanned per page, so a huge document costs a bounded amount of layout reads. */
 const MAX_ELEMENTS = 30_000;
-const REF = /\[ref=([^\]\s]+)\]/;
 const offscreenSchema = z.array(z.string());
 
-/** The snapshot with offscreen attributes added; unchanged when the page cannot be read. */
-export async function annotateOffscreen(page: Page, snapshot: string): Promise<string> {
-  const refs = [...snapshot.matchAll(new RegExp(REF, "g"))].map((match) => match[1]!);
-  if (!refs.length) return snapshot;
+export async function readOffscreen(page: Page, refs: string[]) {
+  if (!refs.length) return new Set<string>();
   const input = { refs, maxElements: MAX_ELEMENTS };
-  // Sent as source: esbuild's keepNames, which tsx uses, wraps named functions in `__name`,
-  // which the page does not define.
-  const program = `(() => { const __name = (f) => f; return (${offscreenRefs})(${JSON.stringify(input)}); })()`;
-  let offscreen: Set<string>;
   try {
-    // Playwright keeps each element's snapshot ref on the element in its isolated world, where
-    // patchright evaluates when asked to: the main world cannot see them.
-    offscreen = new Set(
-      offscreenSchema.parse(await page.evaluate(program, undefined, undefined, true)),
+    const found = offscreenSchema.parse(
+      await evaluateIsolated(page.mainFrame(), offscreenRefs, input),
     );
+    return new Set(found);
   } catch {
-    return snapshot;
+    return new Set<string>();
   }
-  if (!offscreen.size) return snapshot;
-  return snapshot
-    .split("\n")
-    .map((line) => {
-      const ref = REF.exec(line)?.[1];
-      return ref !== undefined && offscreen.has(ref)
-        ? line.replace(`[ref=${ref}]`, `[ref=${ref}] [offscreen]`)
-        : line;
-    })
-    .join("\n");
 }
 
 /** Runs in the page: the shown refs laid out entirely outside the area a reader can reach. */

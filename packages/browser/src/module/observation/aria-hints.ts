@@ -15,7 +15,7 @@
  * secret the redactor no longer recognises. A cut never falls inside a redacted span, and page text
  * too long to send whole is not used.
  */
-import { ariaElements } from "@quietlabs/browser-contract";
+import type { AriaElement } from "@quietlabs/browser-contract";
 import type { Page } from "patchright";
 import { z } from "zod";
 import { CONTROL_ROLES } from "./aria-compact";
@@ -32,8 +32,6 @@ const SAMPLE_CHARACTERS = 1_000;
 const REDACTED = "[redacted]";
 /** A select's options share names across selects ("1" to "31") and are chosen by value. */
 const UNHINTED = new Set(["option"]);
-const REF = /\[ref=([^\]\s]+)\]/;
-
 const partsSchema = z.object({
   icon: z.string(),
   img: z.string(),
@@ -45,14 +43,14 @@ type Parts = z.infer<typeof partsSchema>;
 
 const normal = (text: string) => text.toLowerCase().replace(/\s+/gu, " ").trim();
 
-/** The snapshot with hints on unnamed and same-named controls; unchanged when none can be read. */
-export async function annotateHints(
+/** Hints keyed by the snapshot refs of unnamed and same-named controls. */
+export async function readHints(
   page: Page,
-  snapshot: string,
+  elements: readonly AriaElement[],
   redact: (value: string) => string,
-): Promise<string> {
-  const targets = hintTargets(snapshot);
-  if (!targets.length) return snapshot;
+) {
+  const targets = hintTargets(elements);
+  if (!targets.length) return new Map<string, string>();
   const refs = targets.map((target) => target.ref);
   const frames = await Promise.all(
     page.frames().map(async (frame) => {
@@ -66,34 +64,21 @@ export async function annotateHints(
     }),
   );
   const parts = new Map(frames.flatMap((frame) => Object.entries(frame)));
-  const hints = composeHints(
+  return composeHints(
     targets.flatMap((target) => {
       const found = parts.get(target.ref);
       return found ? [{ ...target, parts: found }] : [];
     }),
     redact,
   );
-  if (!hints.size) return snapshot;
-  return snapshot
-    .split("\n")
-    .map((line) => {
-      const ref = REF.exec(line)?.[1];
-      const hint = ref === undefined ? undefined : hints.get(ref);
-      if (hint === undefined) return line;
-      // A line YAML quotes in single quotes writes a quote inside it twice.
-      const attr = `[hint=${JSON.stringify(hint)}]`;
-      const written = /^\s*- '/u.test(line) ? attr.replaceAll("'", "''") : attr;
-      return line.replace(`[ref=${ref}]`, `[ref=${ref}] ${written}`);
-    })
-    .join("\n");
 }
 
 /**
  * The controls a hint would tell apart, in page order and at most {@link MAX_HINTS}: those with
  * no name, and those whose role and name another control shares anywhere on the page.
  */
-export function hintTargets(snapshot: string) {
-  const controls = ariaElements(snapshot).filter(
+export function hintTargets(elements: readonly AriaElement[]) {
+  const controls = elements.filter(
     (element) => CONTROL_ROLES.has(element.role) && !UNHINTED.has(element.role),
   );
   const key = (element: { role: string; name: string }) =>

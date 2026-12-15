@@ -23,37 +23,14 @@ const REF = /\[ref=([^\]\s]+)\]/;
 const MODAL = " [modal]";
 const modalsSchema = z.array(z.object({ ref: z.string(), blocking: z.boolean() }));
 
-/**
- * The snapshot with the covering dialog or overlay marked, and the refs of the modal dialogs among
- * them; unchanged when the page cannot say.
- */
-export async function annotateModals(
-  page: Page,
-  snapshot: string,
-): Promise<{ snapshot: string; blocking: Set<string> }> {
-  const refs = [...snapshot.matchAll(new RegExp(REF, "g"))].map((match) => match[1]!);
-  const none = { snapshot, blocking: new Set<string>() };
-  if (!refs.length) return none;
-  let modals: z.infer<typeof modalsSchema>;
+/** The outermost overlays and dialogs, with whether each blocks the page behind it. */
+export async function readModals(page: Page, refs: string[]) {
+  if (!refs.length) return [];
   try {
-    modals = modalsSchema.parse(await evaluateIsolated(page.mainFrame(), modalRefs, refs));
+    return modalsSchema.parse(await evaluateIsolated(page.mainFrame(), modalRefs, refs));
   } catch {
-    return none;
+    return [];
   }
-  if (!modals.length) return none;
-  const modal = new Set(modals.map((found) => found.ref));
-  return {
-    snapshot: snapshot
-      .split("\n")
-      .map((line) => {
-        const ref = REF.exec(line)?.[1];
-        return ref !== undefined && modal.has(ref)
-          ? line.replace(`[ref=${ref}]`, `[ref=${ref}]${MODAL}`)
-          : line;
-      })
-      .join("\n"),
-    blocking: new Set(modals.filter((found) => found.blocking).map((found) => found.ref)),
-  };
 }
 
 /** What stands in for the page behind a modal dialog. */

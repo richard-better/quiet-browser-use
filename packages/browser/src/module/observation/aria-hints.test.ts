@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ariaElements } from "@quietlabs/browser-contract";
 import { CredentialRedaction } from "../credential-redaction";
 import { composeHints, hintTargets, outsideRedacted } from "./aria-hints";
 import { redactAria } from "./aria-redaction";
@@ -28,7 +29,7 @@ test("only unnamed controls and controls whose role and name repeat are hinted",
     '  - option "1" [ref=e10]',
   ].join("\n");
   assert.deepEqual(
-    hintTargets(snapshot).map((target) => target.ref),
+    hintTargets(ariaElements(snapshot)).map((target) => target.ref),
     ["e1", "e2", "e4"],
   );
 });
