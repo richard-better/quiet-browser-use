@@ -43,6 +43,7 @@ import {
   type EvidenceEncoder,
   type EvidenceWindow,
 } from "./evidence/recorder";
+import { redactAddress, secretForms } from "./evidence/network-log";
 import { OwnerControls } from "./live/owner-controls";
 import type { LiveFramePreview, OwnerInput } from "@quietlabs/browser-contract";
 import { targetFingerprint } from "./target";
@@ -1301,6 +1302,15 @@ export class BrowserModule {
     return task.secrets.redact(value);
   }
 
+  /**
+   * Lines that name request addresses, as a model reads them: a page can write a typed value into
+   * an address in any encoding, so each encoded form is redacted as the network log does.
+   */
+  private redactAddresses(task: Task, lines: string[]) {
+    const forms = secretForms(task.secrets.networkValues());
+    return lines.map((line) => this.redact(task, redactAddress(line, forms)));
+  }
+
   private registerSecret(task: Task, value: string, kind: CredentialKind = "text") {
     if (!task.secrets.add(value, kind)) return;
     for (const tab of task.tabs.values()) {
@@ -1800,7 +1810,7 @@ export class BrowserModule {
           : {}),
       },
       failedRequests: tab.network.failed.size
-        ? failedRequestLines(tab.network.failed).map((line) => this.redact(task, line))
+        ? this.redactAddresses(task, failedRequestLines(tab.network.failed))
         : undefined,
       ...this.stillLoading(task, tab),
       text: tagged(captured.text),
@@ -1836,9 +1846,7 @@ export class BrowserModule {
       performance.now(),
       STILL_NETWORK_MILLISECONDS,
     );
-    return pending.length
-      ? { settled: false, pending: pending.map((line) => this.redact(task, line)) }
-      : {};
+    return pending.length ? { settled: false, pending: this.redactAddresses(task, pending) } : {};
   }
 
   private destination(url: string) {

@@ -160,11 +160,15 @@ export function redactUrl(
     // A value that does not parse may still carry a code, so it is redacted whole.
     return REDACTED;
   }
-  const redacted = redactEncodedPieces(
-    redactKnownValues(scrubber.scrubUrl(absolute), forms),
-    forms,
-  );
-  return bounded(redacted, MAX_URL_LENGTH);
+  return bounded(redactAddress(scrubber.scrubUrl(absolute), forms), MAX_URL_LENGTH);
+}
+
+/**
+ * Text that names a request's address, such as a failed request's endpoint, with every known
+ * secret replaced in whatever encoding the page wrote it into the address.
+ */
+export function redactAddress(text: string, forms: readonly (string | RegExp)[]): string {
+  return redactEncodedPieces(redactKnownValues(text, forms), forms);
 }
 
 /**
