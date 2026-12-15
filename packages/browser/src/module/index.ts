@@ -147,6 +147,8 @@ const VARIABLE_ALONE = new RegExp(`^${BROWSER_VARIABLE_REFERENCE.source}$`, "u")
 
 /** Actions that load another document; they stay allowed when a page has stopped making progress. */
 const NAVIGATIONS = new Set(["navigate", "back", "forward", "reload"]);
+/** Accepted alerts kept for the next result; a page that alerts in a loop says so in a few. */
+const MOST_ACCEPTED_DIALOGS = 3;
 const PAGE_CRASHED = "The page crashed; reload or navigate.";
 /** The actions that bring a crashed tab back. */
 const crashRecovery = z.object({
@@ -1110,6 +1112,7 @@ export class BrowserModule {
       },
       regionScrolls: 0,
       interruptions: 0,
+      acceptedDialogs: [],
       opener,
       usedAt: Date.now(),
       running: 0,
@@ -1210,6 +1213,19 @@ export class BrowserModule {
       void save.finally(() => task.downloads.delete(save));
     };
     const dialogOpened = (value: Dialog) => {
+      // An alert only tells, and the document stays as it was; leaving a page the agent asked to
+      // leave is what its navigation meant. Both are accepted here and reported in the result.
+      // A confirm or prompt asks for a decision, which stays the agent's or the owner's.
+      if (
+        !task.closed &&
+        tab.control === "agent" &&
+        (value.type() === "alert" || (value.type() === "beforeunload" && tab.leaving))
+      ) {
+        tab.acceptedDialogs.push({ type: value.type(), message: value.message() });
+        if (tab.acceptedDialogs.length > MOST_ACCEPTED_DIALOGS) tab.acceptedDialogs.shift();
+        void value.accept().catch(() => {});
+        return;
+      }
       tab.interruptions++;
       this.invalidate(tab);
       tab.dialog = { id: randomUUID(), value };
@@ -1472,7 +1488,10 @@ export class BrowserModule {
    */
   private async untilDialog(tab: Tab, dispatch: () => Promise<void>) {
     const opened = Promise.withResolvers<"dialog">();
-    const dialogOpened = () => opened.resolve("dialog");
+    // Only a dialog that waits for an answer holds the input; one accepted at once does not.
+    const dialogOpened = () => {
+      if (tab.dialog) opened.resolve("dialog");
+    };
     tab.page.on("dialog", dialogOpened);
     const call = dispatch();
     try {
@@ -1497,7 +1516,9 @@ export class BrowserModule {
     const held = tab.heldDispatch;
     if (!held || tab.dialog) return;
     const opened = Promise.withResolvers<void>();
-    const dialogOpened = () => opened.resolve();
+    const dialogOpened = () => {
+      if (tab.dialog) opened.resolve();
+    };
     tab.page.on("dialog", dialogOpened);
     try {
       await Promise.race([held, opened.promise]);
@@ -2513,10 +2534,15 @@ export class BrowserModule {
               break;
           }
         };
-        await this.timings.measure(
-          ["navigate", "back", "forward", "reload"].includes(action.type) ? "navigation" : "action",
-          () => (action.type === "dialog" ? dispatch() : this.untilDialog(tab, dispatch)),
-        );
+        // The page may ask to confirm leaving it; leaving is what the agent asked for.
+        tab.leaving = NAVIGATIONS.has(action.type);
+        try {
+          await this.timings.measure(NAVIGATIONS.has(action.type) ? "navigation" : "action", () =>
+            action.type === "dialog" ? dispatch() : this.untilDialog(tab, dispatch),
+          );
+        } finally {
+          tab.leaving = false;
+        }
         this.checkControl(task, tab, signal);
         // A named next step already waits for its own visible target, including custom suggestions.
         if (action.type === "fill" && !nextNamed) await waitForSuggestions(target!);
@@ -2595,6 +2621,13 @@ export class BrowserModule {
                 ? `After two covered-click refusals, clicked the target's centre with the pointer. The click reached ${coveredClickRecipient}.`
                 : undefined,
               resultTab !== tab ? "Opened and followed the new tab." : undefined,
+              ...tab.acceptedDialogs
+                .splice(0)
+                .map(({ type, message }) =>
+                  type === "alert"
+                    ? `The page showed an alert, which the browser accepted: ${JSON.stringify(this.redact(task, message.slice(0, 300)))}.`
+                    : "The page asked to confirm leaving it; the browser confirmed, since you asked to navigate.",
+                ),
               navigatedToFile
                 ? `The address downloaded ${
                     [...task.artifacts.values()]

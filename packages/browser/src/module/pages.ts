@@ -1,4 +1,4 @@
-import type { ElementHandle, Frame, Locator, Page } from "patchright";
+import type { Dialog, ElementHandle, Frame, Locator, Page } from "patchright";
 import { BrowserFailure } from "./task";
 
 /**
@@ -13,11 +13,15 @@ export async function documentOf(target: Page | Frame, timeoutMs: number) {
   const unanswered = Promise.withResolvers<undefined>();
   const giveUp = () => unanswered.resolve(undefined);
   const timer = setTimeout(giveUp, timeoutMs);
-  page.on("dialog", giveUp);
+  // An alert is accepted at once for the agent, so it holds the scripts only for a moment.
+  const dialogOpened = (dialog: Dialog) => {
+    if (dialog.type() !== "alert") giveUp();
+  };
+  page.on("dialog", dialogOpened);
   const origin = target.evaluate(() => performance.timeOrigin).catch(() => undefined);
   return await Promise.race([origin, unanswered.promise]).finally(() => {
     clearTimeout(timer);
-    page.off("dialog", giveUp);
+    page.off("dialog", dialogOpened);
   });
 }
 

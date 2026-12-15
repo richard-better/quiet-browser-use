@@ -46,6 +46,10 @@ export type Tab = {
     opener: Promise<{ frame: Frame; origin: string; document: number | undefined } | undefined>;
     frame?: Frame;
   };
+  /** Dialogs the browser accepted itself (alerts, a leave prompt), for the next action's result. */
+  acceptedDialogs: { type: string; message: string }[];
+  /** An agent's navigation is running: a prompt to confirm leaving the page is accepted. */
+  leaving?: boolean;
   /** The page's renderer crashed: every operation fails until a reload or navigation replaces it. */
   crashed?: boolean;
   /**

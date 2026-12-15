@@ -423,7 +423,7 @@ export function agentTools(options: {
     ),
     act(
       "page_dialog",
-      "Answer the native dialog (alert, confirm or prompt) the page shows: accept or dismiss it; text answers a prompt.",
+      "Answer the native dialog (confirm or prompt) the page shows: accept or dismiss it; text answers a prompt.",
       z.object({ accept: z.boolean(), text: z.string().max(1000).optional() }),
       (input) => ({ type: "dialog", ...input }),
     ),
