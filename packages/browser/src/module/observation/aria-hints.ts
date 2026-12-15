@@ -10,6 +10,10 @@
  * it apart, the text of the row, list item or card around it (`in:Blue mug $12`). A hint is an
  * attribute, never part of the name, so matching a ref or a named target against the page and
  * judging whether a step commits still read the element's real accessible name.
+ *
+ * Each piece is redacted whole, before any of it is cut to fit: a cut first could leave part of a
+ * secret the redactor no longer recognises. A cut never falls inside a redacted span, and page text
+ * too long to send whole is not used.
  */
 import { ariaElements } from "@quietlabs/browser-contract";
 import type { Page } from "patchright";
@@ -22,8 +26,10 @@ const MAX_HINTS = 60;
 /** A hint's characters, and the row text's within it. */
 const HINT_CHARACTERS = 80;
 const ROW_CHARACTERS = 40;
-/** Row text read from the page, enough to find where two rows differ. */
-const ROW_SAMPLE = 200;
+/** The longest piece of page text used; a longer one is left out rather than cut unredacted. */
+const SAMPLE_CHARACTERS = 1_000;
+/** What the task's redactor writes in place of a secret, which no cut may split. */
+const REDACTED = "[redacted]";
 /** A select's options share names across selects ("1" to "31") and are chosen by value. */
 const UNHINTED = new Set(["option"]);
 const REF = /\[ref=([^\]\s]+)\]/;
@@ -40,7 +46,11 @@ type Parts = z.infer<typeof partsSchema>;
 const normal = (text: string) => text.toLowerCase().replace(/\s+/gu, " ").trim();
 
 /** The snapshot with hints on unnamed and same-named controls; unchanged when none can be read. */
-export async function annotateHints(page: Page, snapshot: string): Promise<string> {
+export async function annotateHints(
+  page: Page,
+  snapshot: string,
+  redact: (value: string) => string,
+): Promise<string> {
   const targets = hintTargets(snapshot);
   if (!targets.length) return snapshot;
   const refs = targets.map((target) => target.ref);
@@ -48,7 +58,7 @@ export async function annotateHints(page: Page, snapshot: string): Promise<strin
     page.frames().map(async (frame) => {
       try {
         return framesSchema.parse(
-          await evaluateIsolated(frame, hintParts, { refs, characters: ROW_SAMPLE }),
+          await evaluateIsolated(frame, hintParts, { refs, characters: SAMPLE_CHARACTERS }),
         );
       } catch {
         return {};
@@ -61,6 +71,7 @@ export async function annotateHints(page: Page, snapshot: string): Promise<strin
       const found = parts.get(target.ref);
       return found ? [{ ...target, parts: found }] : [];
     }),
+    redact,
   );
   if (!hints.size) return snapshot;
   return snapshot
@@ -98,9 +109,22 @@ export function hintTargets(snapshot: string) {
 /**
  * Each target's hint: what it carries of its own, and its row's text only where that is not
  * enough to tell it from another control of its role and name. Rows that begin alike show the
- * part of their text where they differ. A target with nothing to show gets no hint.
+ * part of their text where they differ. A target with nothing to show gets no hint. Every piece is
+ * redacted before it is windowed or clipped.
  */
-export function composeHints(targets: { ref: string; role: string; name: string; parts: Parts }[]) {
+export function composeHints(
+  found: { ref: string; role: string; name: string; parts: Parts }[],
+  redact: (value: string) => string,
+) {
+  const targets = found.map((target) => ({
+    ...target,
+    parts: {
+      icon: redact(target.parts.icon),
+      img: redact(target.parts.img),
+      key: redact(target.parts.key),
+      row: redact(target.parts.row),
+    },
+  }));
   const own = (parts: Parts) =>
     [parts.icon && `icon:${parts.icon}`, parts.img && `img:${parts.img}`, parts.key].filter(
       Boolean,
@@ -161,24 +185,47 @@ function window(text: string, start: number) {
     const space = text.indexOf(" ", from);
     if (space !== -1 && space - from < ROW_CHARACTERS / 2) from = space + 1;
   }
-  const slice = text.slice(from, from + ROW_CHARACTERS + 1);
-  const cut =
-    from + ROW_CHARACTERS >= text.length
-      ? slice
-      : slice.slice(0, Math.max(slice.lastIndexOf(" "), ROW_CHARACTERS / 2));
-  return `${from > 0 ? "…" : ""}${cut.trim()}${from + cut.length < text.length ? "…" : ""}`;
+  let end = text.length;
+  if (from + ROW_CHARACTERS < text.length) {
+    const slice = text.slice(from, from + ROW_CHARACTERS + 1);
+    end = from + Math.max(slice.lastIndexOf(" "), ROW_CHARACTERS / 2);
+  }
+  [from, end] = outsideRedacted(text, from, end);
+  const cut = text.slice(from, end).trim();
+  return `${from > 0 ? "…" : ""}${cut}${end < text.length ? "…" : ""}`;
 }
 
 function clip(text: string, characters: number) {
-  return text.length <= characters ? text : `${text.slice(0, characters - 1).trimEnd()}…`;
+  if (text.length <= characters) return text;
+  const [, end] = outsideRedacted(text, 0, characters - 1);
+  return `${text.slice(0, end).trimEnd()}…`;
+}
+
+/**
+ * The range `from` to `end` of `text` moved off any redacted span it would cut, so a span is kept
+ * whole or left out whole.
+ */
+export function outsideRedacted(text: string, from: number, end: number): [number, number] {
+  let at = text.indexOf(REDACTED);
+  while (at !== -1 && at < end) {
+    const after = at + REDACTED.length;
+    if (at < from && from < after) from = after;
+    if (end < after) end = at;
+    at = text.indexOf(REDACTED, after);
+  }
+  return [from, Math.max(from, end)];
 }
 
 /** Runs in the page: what tells each of the given refs' elements apart, across open shadow roots. */
 function hintParts(input: { refs: string[]; characters: number }) {
   const wanted = new Set(input.refs);
   const found: Record<string, { icon: string; img: string; key: string; row: string }> = {};
-  const clean = (text: string | null | undefined) =>
-    (text ?? "").replace(/\s+/g, " ").trim().slice(0, input.characters);
+  // Text too long to send whole is not sent: cut here, before redaction, it could hold part of
+  // a secret the redactor no longer recognises.
+  const clean = (text: string | null | undefined) => {
+    const whole = (text ?? "").replace(/\s+/g, " ").trim();
+    return whole.length > input.characters ? "" : whole;
+  };
   // Words a page or framework makes up, which say nothing of the element: React's `:r1:`,
   // Radix's `radix-:r2:`, a CSS-in-JS hash or a counter such as `mat-input-0`.
   const stable = (value: string | null) =>

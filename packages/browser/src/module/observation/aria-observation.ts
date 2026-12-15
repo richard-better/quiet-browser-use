@@ -107,6 +107,7 @@ export async function ariaObservation(
         await annotateOffscreen(page, await annotateColumns(page, await pageSnapshot(page))),
       ),
     ),
+    redact,
   );
   // An element that scrolls its own content is marked, as a scroll targets it by ref, and its
   // line stays in the compact page whatever it carries.
