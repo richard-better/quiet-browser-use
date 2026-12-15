@@ -191,8 +191,9 @@ export function createBrowserAgent(options: BrowserAgentOptions): BrowserAgent {
     ...(model.sessionId ? { sessionId: model.sessionId } : {}),
     transformContext: (messages) => toolkit.transformContext(messages),
     beforeToolCall: (context) => toolkit.beforeToolCall(context),
-    finishTurn: (turn) => {
+    finishTurn: (turn, signal) => {
       const decision = toolkit.finishTurn(turn);
+      if (signal?.aborted) return { action: "end" };
       const reminder = decision ? undefined : toolkit.reminder(turn);
       if (reminder) agent.followUp(user(reminder));
       return decision;

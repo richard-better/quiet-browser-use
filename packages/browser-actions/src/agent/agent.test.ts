@@ -1439,9 +1439,10 @@ test("a stopped agent resumes in the same tab with its history and the caller's 
   const stopped = await first.result;
   assert.equal(stopped.status, "stopped");
   assert.equal(stopped.tab, "k1");
+  assert.equal(prompts.length, 2);
   const resumed = await subject.run({ message: "The owner says: look at the detail page." }).result;
   assert.equal(resumed.status, "done");
-  assert.ok(site.calls.some((entry) => entry.name === "browser_act"));
+  assert.equal(resumed.url, "https://shop.test/detail");
   assert.equal(site.calls.filter((entry) => entry.name === "browser_open").length, 1);
 });
 
