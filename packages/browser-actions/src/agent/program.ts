@@ -14,7 +14,14 @@ const target = {
 };
 const condition = { ifShown: z.string().min(1).optional() };
 const step = z.discriminatedUnion("op", [
-  z.strictObject({ ...condition, op: z.enum(["click", "hover"]), ...target }),
+  z.strictObject({
+    ...condition,
+    op: z.literal("click"),
+    ...target,
+    holdMs: z.number().int().min(1).max(15_000).optional(),
+  }),
+  z.strictObject({ ...condition, op: z.literal("hover"), ...target }),
+  z.strictObject({ ...condition, op: z.literal("drag"), ...target, to: z.string().min(1) }),
   z.strictObject({
     ...condition,
     op: z.literal("fill"),
@@ -56,7 +63,13 @@ const step = z.discriminatedUnion("op", [
     seconds: z.number().optional(),
   }),
   z.strictObject({ ...condition, op: z.literal("screenshot"), labels: z.boolean().optional() }),
-  z.strictObject({ ...condition, op: z.literal("click_at"), x: z.number(), y: z.number() }),
+  z.strictObject({
+    ...condition,
+    op: z.literal("click_at"),
+    x: z.number(),
+    y: z.number(),
+    holdMs: z.number().int().min(1).max(15_000).optional(),
+  }),
   z.strictObject({ ...condition, op: z.literal("switch_tab"), index: z.number().int() }),
   z.strictObject({
     ...condition,
@@ -84,7 +97,9 @@ const facade = (mode: ToolMode) => `
    ${mode === "workflow" ? workflowMethods : ""}
    ${mode === "path" ? 'path:async (...targets)=>parse(await call("path",stringify(targets))),' : ""}
    click:(target,role)=>send({op:"click",target,role}),
+   hold:(target,holdMs,role)=>send({op:"click",target,holdMs,role}),
    hover:(target,role)=>send({op:"hover",target,role}),
+   drag:(target,to,role)=>send({op:"drag",target,to,role}),
    fill:(target,text,submit)=>send({op:"fill",target,text,submit}),
    press:key=>send({op:"press",key}),
    check:(target,checked)=>send({op:"check",target,checked}),
@@ -97,7 +112,7 @@ const facade = (mode: ToolMode) => `
    wait:options=>send({op:"wait",...(typeof options==="string"||Array.isArray(options)?{text:options}:options)}),
    scroll:(direction="down",pixels,ref)=>send({op:"scroll",direction,pixels,ref}),
    screenshot:labels=>send({op:"screenshot",labels}),
-   clickAt:(x,y)=>send({op:"click_at",x,y}),
+   clickAt:(x,y,holdMs)=>send({op:"click_at",x,y,holdMs}),
    switchTab:index=>send({op:"switch_tab",index}),
    dialog:(accept,text)=>send({op:"dialog",accept,text}),
    upload:(ref,artifact)=>send({op:"upload",ref,artifact}),

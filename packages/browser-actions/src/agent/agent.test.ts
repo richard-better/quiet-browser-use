@@ -2881,6 +2881,50 @@ for (const toolMode of ["json", "javascript"] as const) {
     assert.equal(site.acts().length, 2);
     assert.deepEqual(result.evidence, ["- paragraph: Price 24 EUR (https://shop.test/detail)"]);
   });
+  test(`${toolMode} drags by name and holds a click, each after the step check`, async () => {
+    const site = shop();
+    const verdicts = checks({ keeps: 0 });
+    const { model } = scripted([
+      () => ({
+        calls: [
+          run(
+            [{ op: "navigate", url: "https://shop.test/" }],
+            'await page.navigate("https://shop.test/")',
+          ),
+        ],
+      }),
+      () => ({
+        calls: [
+          run(
+            [
+              { op: "drag", target: "Show more", to: "Reference" },
+              { op: "click", target: "Submit order", holdMs: 2000 },
+            ],
+            'await page.drag("Show more","Reference"); await page.hold("Submit order",2000)',
+          ),
+        ],
+      }),
+      () => ({ calls: [report("Done.", [], "blocked")] }),
+    ]);
+    const result = await agent({
+      model,
+      toolMode,
+      browser: site.capability,
+      checks: verdicts.checks,
+    }).run().result;
+    assert.equal(result.failure, undefined, result.error);
+    assert.deepEqual(
+      site.acts().map((entry) => entry.input.action),
+      [
+        { type: "drag", target: "k1:e8", to: "k1:e2" },
+        { type: "click", target: "k1:e3", holdMs: 2000 },
+      ],
+    );
+    assert.deepEqual(verdicts.asked.commit, [
+      'drag button "Show more" onto textbox "Reference"',
+      'click button "Submit order"',
+    ]);
+  });
   test(`${toolMode} refuses a kept step and cannot continue past it`, async () => {
     const site = shop();
     const { model } = scripted([
