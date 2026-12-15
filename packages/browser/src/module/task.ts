@@ -35,6 +35,8 @@ export type Tab = {
   handoff?: BrowserHandoff;
   visual?: VisualGrounding;
   dialog?: { id: string; value: Dialog };
+  /** The page's renderer crashed: every operation fails until a reload or navigation replaces it. */
+  crashed?: boolean;
   /**
    * The input an open dialog holds: a native dialog keeps the driver call that opened it from
    * returning until it is resolved, so the action returns as soon as the dialog opens and leaves

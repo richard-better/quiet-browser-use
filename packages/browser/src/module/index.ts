@@ -145,6 +145,11 @@ const VARIABLE_ALONE = new RegExp(`^${BROWSER_VARIABLE_REFERENCE.source}$`, "u")
 
 /** Actions that load another document; they stay allowed when a page has stopped making progress. */
 const NAVIGATIONS = new Set(["navigate", "back", "forward", "reload"]);
+const PAGE_CRASHED = "The page crashed; reload or navigate.";
+/** The actions that bring a crashed tab back. */
+const crashRecovery = z.object({
+  action: z.object({ type: z.enum(["navigate", "reload"]) }).loose(),
+});
 /** Failure evidence is saved within this time; a save that takes longer leaves its result alone. */
 const EVIDENCE_TIMEOUT_MS = 60_000;
 
@@ -1021,6 +1026,7 @@ export class BrowserModule {
       throw new BrowserFailure("Browser operation was cancelled before dispatch.");
     if (tab.control !== "agent") throw new BrowserFailure(ownerHeld(tab));
     if (tab.page.isClosed()) throw new BrowserFailure("Tab was closed.");
+    if (tab.crashed) throw new BrowserFailure(PAGE_CRASHED);
   }
 
   private async exclusive<T>(tab: Tab, operation: () => Promise<T>): Promise<T> {
@@ -1106,6 +1112,13 @@ export class BrowserModule {
     };
     task.tabs.set(tab.id, tab);
     task.activeTab = tab.id;
+    this.attach(task, tab);
+    return tab;
+  }
+
+  /** Follows what the tab's page does: its documents, requests, pop-ups, downloads and dialogs. */
+  private attach(task: Task, tab: Tab) {
+    const { page, identity, accountScope } = tab;
     page.setDefaultTimeout(this.timeout);
     page.setDefaultNavigationTimeout(this.timeout);
     const navigated = (frame: Frame) => {
@@ -1221,6 +1234,11 @@ export class BrowserModule {
       answered(request);
       recordNetworkError(tab.network.failed, request, request.failure()?.errorText, this.scrubber);
     };
+    const rendererCrashed = () => {
+      tab.crashed = true;
+      tab.interruptions++;
+      this.invalidate(tab);
+    };
     // One table for attaching and detaching, so every listener added is the one removed.
     const listeners = [
       ["framenavigated", navigated],
@@ -1232,13 +1250,51 @@ export class BrowserModule {
       ["popup", popupOpened],
       ["download", downloaded],
       ["dialog", dialogOpened],
+      ["crash", rendererCrashed],
     ] as const;
     for (const [event, listener] of listeners) page.on(event as "close", listener as () => void);
     tab.detachListeners = () => {
       for (const [event, listener] of listeners) page.off(event as "close", listener as () => void);
     };
     this.recorder.track(task, tab);
-    return tab;
+  }
+
+  /**
+   * Puts a fresh page in the same context under a tab whose page crashed. A crashed page fails
+   * every navigation, so a reload or navigation the agent asks for starts over in the new one.
+   */
+  private async revive(task: Task, tab: Tab) {
+    const crashed = tab.page;
+    const page = await crashed.context().newPage();
+    await this.shields.ready(page);
+    tab.detachListeners?.();
+    this.pageOwners.delete(crashed);
+    this.ownerControls.forget(crashed);
+    // A crashed page answers no protocol call, so what still streams from it is let go, not awaited.
+    void this.recorder.forget(crashed);
+    void this.live.forget(crashed);
+    void crashed.close().catch(() => {});
+    this.pageOwners.set(page, task.id);
+    Object.assign(tab, {
+      page,
+      crashed: false,
+      dialog: undefined,
+      heldDispatch: undefined,
+      previousText: undefined,
+      previousWhole: undefined,
+      shownPage: undefined,
+      document: undefined,
+      httpStatus: undefined,
+      network: {
+        pending: new Map(),
+        activity: 0,
+        responded: new Map(),
+        committed: 0,
+        failed: new Map(),
+      },
+    });
+    this.invalidate(tab);
+    this.attach(task, tab);
   }
 
   private redact(task: Task, value: string) {
@@ -1334,7 +1390,7 @@ export class BrowserModule {
         tab.network.busy = false;
         return true;
       }
-      if (tab.dialog || tab.page.isClosed() || signal?.aborted) return false;
+      if (tab.dialog || tab.page.isClosed() || tab.crashed || signal?.aborted) return false;
       // After a timeout, a polling page may never give us a full quiet window.
       // Return the observation between requests without declaring the page quiet.
       const pollingGap =
@@ -2414,6 +2470,7 @@ export class BrowserModule {
         };
       } catch (error) {
         this.invalidate(tab);
+        if (tab.crashed) throw new BrowserFailure(PAGE_CRASHED);
         if (error instanceof ActionRefused) throw error;
         if (error instanceof Error && refusedInput(error))
           throw new BrowserFailure(refusedInput(error)!);
@@ -3587,6 +3644,14 @@ export class BrowserModule {
       const { tab: id } = z.object({ tab: z.string() }).parse(input);
       const tab = this.requireTab(task, id);
       const result = await this.exclusive<BrowserResult>(tab, async () => {
+        // A reload or navigation is how a crashed page comes back; a reload loads its address anew.
+        const recovery = tab.crashed && name === "browser_act" && crashRecovery.safeParse(input);
+        if (recovery && recovery.success && tab.control === "agent") {
+          const address = tab.page.url();
+          await this.revive(task, tab);
+          if (recovery.data.action.type === "reload")
+            input = { tab: id, action: { type: "navigate", url: address } };
+        }
         this.checkControl(task, tab, signal);
         switch (name) {
           case "browser_observe": {
