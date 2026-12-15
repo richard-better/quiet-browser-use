@@ -11,6 +11,7 @@ import {
   type AriaElement,
   type BrowserCapability,
 } from "@quietlabs/browser-contract";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import type {
   ActResult,
@@ -319,6 +320,10 @@ export class PageSession {
     private readonly hooks: PageSessionHooks,
   ) {}
 
+  // A tab survives stop/resume. Each tool's browser calls belong to that tool alone,
+  // including any reads still settling after its deadline.
+  readonly toolSignal = new AsyncLocalStorage<AbortSignal>();
+
   resetRecovery() {
     this.pendingPoint = undefined;
     this.recovery =
@@ -385,10 +390,15 @@ export class PageSession {
             );
         try {
           const session = await openCapabilitySession({
-            capability: this.browser,
+            capability: {
+              execute: (name, input) => {
+                const current = this.toolSignal.getStore() ?? signal;
+                current.throwIfAborted();
+                return this.browser.execute(name, input, current);
+              },
+            },
             start: tab ? { tab } : { url: startUrl! },
             identity: "temporary",
-            signal,
           });
           const page = session.latest();
           if (page && tab) this.allow(page.url);
@@ -925,6 +935,7 @@ export class PageSession {
             signal,
           }),
         ).catch(() => 1);
+      signal.throwIfAborted();
       if (likely >= CONSEQUENTIAL) {
         if (this.public || !this.hooks.approveStep)
           throw new Error(

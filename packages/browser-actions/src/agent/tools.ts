@@ -240,7 +240,8 @@ export function agentTools(options: {
         if (guard.stopped) outcome = { text: REFUSED_AFTER_CHANGE, ok: false };
         else
           try {
-            outcome = await handle(raw, toolCallId, signal ?? new AbortController().signal);
+            const current = signal ?? new AbortController().signal;
+            outcome = await page.toolSignal.run(current, handle, raw, toolCallId, current);
           } catch (error) {
             if (signal?.aborted) throw error;
             outcome = { text: `Failed: ${message(error)}`, ok: false };

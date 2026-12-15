@@ -1381,6 +1381,29 @@ test("a run that stops without reporting is reminded once, then ends blocked", a
   assert.equal(result.findings, "Still 24 EUR.");
 });
 
+test("stopping during approval releases the approval without submitting", async () => {
+  const site = shop();
+  const controller = new AbortController();
+  const { model } = scripted([
+    () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e3" }] })] }),
+  ]);
+  let finished = 0;
+  const subject = agent({
+    model,
+    browser: site.capability,
+    access: "owner",
+    start: { url: "https://shop.test/" },
+    async approveStep() {
+      controller.abort();
+      return { finish: () => finished++ };
+    },
+  });
+  const result = await subject.run({ signal: controller.signal }).result;
+  assert.equal(result.status, "stopped");
+  assert.equal(finished, 1);
+  assert.deepEqual(site.submissions, []);
+});
+
 test("a stopped agent resumes in the same tab with its history and the caller's message", async () => {
   const site = shop();
   let release: () => void = () => {};
@@ -1398,6 +1421,7 @@ test("a stopped agent resumes in the same tab with its history and the caller's 
   ]);
   const browser: BrowserCapability = {
     async execute(name, input, signal) {
+      signal?.throwIfAborted();
       // The second turn's read waits until the run is stopped.
       if (name === "browser_observe" && prompts.length === 2) {
         release();
@@ -1417,6 +1441,7 @@ test("a stopped agent resumes in the same tab with its history and the caller's 
   assert.equal(stopped.tab, "k1");
   const resumed = await subject.run({ message: "The owner says: look at the detail page." }).result;
   assert.equal(resumed.status, "done");
+  assert.ok(site.calls.some((entry) => entry.name === "browser_act"));
   assert.equal(site.calls.filter((entry) => entry.name === "browser_open").length, 1);
 });
 
