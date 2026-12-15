@@ -127,3 +127,16 @@ test("short numeric credentials do not mask fragments of public amounts", () => 
     "CVC: [redacted]. Total 123.45 or 1,123.45; order123, year1234",
   );
 });
+
+test("an owner's variable is redacted even where the page runs it together with other text", () => {
+  for (const value of ["1234", "+36 30 555 0142"]) {
+    const variable = new CredentialRedaction();
+    variable.add(value, "value");
+    assert.equal(variable.redact(`code A${value}9 sent`), "code A[redacted]9 sent");
+    assert.equal(variable.redact(`${value}${value}`), "[redacted][redacted]");
+  }
+  // A plain short secret stands alone, which would let a joined variable through.
+  const text = new CredentialRedaction();
+  text.add("1234");
+  assert.equal(text.redact("A12349"), "A12349");
+});

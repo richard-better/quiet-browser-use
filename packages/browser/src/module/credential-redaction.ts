@@ -1,4 +1,8 @@
-export type CredentialKind = "text" | "pan" | "expiry";
+/**
+ * How a value is matched: `text` stands alone when short, `pan` and `expiry` in any card
+ * formatting, `value` (an owner's variable) anywhere, even run together with other characters.
+ */
+export type CredentialKind = "text" | "pan" | "expiry" | "value";
 
 /** Credential values stay task-local. Match PAN formatting without trusting page presentation. */
 export class CredentialRedaction {
@@ -35,6 +39,7 @@ export class CredentialRedaction {
         const [month, year] = value.split("/");
         return new RegExp(`(?<!\\d)${month}[\\s/\\p{Pd}]*${year}(?!\\d)`, "u");
       }
+      if (kind === "value") return new RegExp(escaped, "u");
       if (/^\d{1,4}$/.test(value))
         return new RegExp(
           `(?<![\\p{L}\\p{N}_])(?<!\\d[.,])${escaped}(?![\\p{L}\\p{N}_]|[.,]\\d)`,

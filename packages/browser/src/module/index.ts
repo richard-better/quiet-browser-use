@@ -138,6 +138,10 @@ import {
   browserVariablesSchema,
 } from "@quietlabs/browser-contract";
 
+/** A fill's text that names a variable, and one that is nothing but a variable's name. */
+const VARIABLE_MENTION = BROWSER_VARIABLE_REFERENCE;
+const VARIABLE_ALONE = new RegExp(`^${BROWSER_VARIABLE_REFERENCE.source}$`, "u");
+
 /** Actions that load another document; they stay allowed when a page has stopped making progress. */
 const NAVIGATIONS = new Set(["navigate", "back", "forward", "reload"]);
 /** Failure evidence is saved within this time; a save that takes longer leaves its result alone. */
@@ -384,33 +388,30 @@ export class BrowserModule {
     const task = this.requireTask(taskId);
     if (task.closed) throw new BrowserFailure("Task browser is closed.");
     const parsed = browserVariablesSchema.parse(variables);
-    for (const { value } of Object.values(parsed)) this.registerSecret(task, value);
+    for (const { value } of Object.values(parsed)) this.registerSecret(task, value, "value");
     task.variables = new Map(Object.entries(parsed));
   }
 
   /**
-   * A fill's text with each `%name%` replaced by the task's value, and the origin lists of the
-   * values it used, which the page must stay on while it types. A task without variables types its
-   * text as written.
+   * The text a fill types: the task's value when the text is exactly one `%name%`, else the text as
+   * written. A value fills its field alone: text the model wrote beside it could join it to other
+   * characters, which is how a partial value would leak, so a fill mixing a name with anything
+   * else is refused. A task without variables types its text as written.
    */
-  private substitute(task: Task, tab: Tab, text: string) {
-    const bound: (readonly string[])[] = [];
-    if (task.variables.size === 0) return { text, bound };
-    const origin = new URL(tab.page.url()).origin;
-    const substituted = text.replace(BROWSER_VARIABLE_REFERENCE, (_, name: string) => {
-      const variable = task.variables.get(name);
-      if (!variable)
-        throw new BrowserFailure(
-          `No variable is named %${name}%; nothing was typed. The variables are ${[...task.variables.keys()].map((known) => `%${known}%`).join(", ")}.`,
-        );
-      if (variable.origins) {
-        if (!variable.origins.includes(origin))
-          throw new BrowserFailure(`%${name}% may not be typed on ${origin}; nothing was typed.`);
-        bound.push(variable.origins);
-      }
-      return variable.value;
-    });
-    return { text: substituted, bound };
+  private substitute(task: Task, text: string) {
+    if (task.variables.size === 0 || !VARIABLE_MENTION.test(text)) return { text };
+    const names = () => [...task.variables.keys()].map((known) => `%${known}%`).join(", ");
+    const name = VARIABLE_ALONE.exec(text)?.[1];
+    if (!name)
+      throw new BrowserFailure(
+        `A variable fills its field alone: write exactly one of ${names()} as the whole text, with nothing before or after it. Nothing was typed.`,
+      );
+    const variable = task.variables.get(name);
+    if (!variable)
+      throw new BrowserFailure(
+        `No variable is named %${name}%; nothing was typed. The variables are ${names()}.`,
+      );
+    return { text: variable.value, variable: { name, origins: variable.origins } };
   }
 
   private publish(task: Task, result: BrowserResult): BrowserResult {
@@ -1888,17 +1889,28 @@ export class BrowserModule {
     const documentBefore = tab.document;
     const tabsBefore = new Set(task.tabs.keys());
     // The model writes `%name%`; only here, at dispatch, does the owner's value take its place.
-    let bound: (readonly string[])[] = [];
+    let variable: { name: string; origins?: readonly string[] } | undefined;
     if (action.type === "fill") {
-      const substituted = this.substitute(task, tab, action.text);
+      const substituted = this.substitute(task, action.text);
       action = { ...action, text: substituted.text };
-      bound = substituted.bound;
+      variable = substituted.variable;
     }
-    /** A value bound to origins is typed only while the page is on one of them. */
-    const checkBound = () => {
-      const origin = new URL(page.url()).origin;
-      if (bound.some((origins) => !origins.includes(origin)))
-        throw new BrowserFailure("The page left the site this value is for; typing stopped.");
+    /** The target's frame and each frame above it, which a bound value's origins must all cover. */
+    let frames: Frame[] = [];
+    /**
+     * A value bound to origins is typed only into a frame on one of them, inside frames that are
+     * too: an allowed page can embed another site's frame, and a frame's site can change mid-typing.
+     */
+    const checkBound = (typing: boolean) => {
+      const origins = variable?.origins;
+      if (!origins) return;
+      const outside = (frames.length ? frames.map((frame) => frame.url()) : [page.url()])
+        .map((url) => new URL(url).origin)
+        .find((origin) => !origins.includes(origin));
+      if (outside !== undefined)
+        throw new BrowserFailure(
+          `%${variable!.name}% may not be typed into a page or frame on ${outside}; ${typing ? "typing stopped" : "nothing was typed"}.`,
+        );
     };
     if ("screenshot" in action) {
       try {
@@ -2065,10 +2077,16 @@ export class BrowserModule {
       if ("target" in action && action.target && !verification)
         await this.target(tab, action.target, action.type === "wait");
       this.checkControl(task, tab, signal);
-      checkBound();
+      if (variable?.origins) {
+        let frame = await (keyboardTarget.element ?? target)?.ownerFrame();
+        if (!frame)
+          throw new BrowserFailure("Target is no longer on the page. Observe the tab again.");
+        for (; frame; frame = frame.parentFrame()) frames.push(frame);
+      }
+      checkBound(false);
       const guard = () => {
         this.checkControl(task, tab, signal);
-        checkBound();
+        checkBound(true);
       };
       try {
         const inPage = !["navigate", "back", "forward", "reload", "wait", "dialog"].includes(
