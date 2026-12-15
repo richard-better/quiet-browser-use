@@ -1,4 +1,3 @@
-import { z } from "zod";
 /**
  * Reading Playwright's AI aria snapshot (`ariaSnapshot({ mode: "ai" })`), the page text every
  * browser tool shows: a YAML-like tree such as
@@ -54,7 +53,8 @@ export function parseAriaLine(raw: string): AriaLine | undefined {
 function quotedString(value: string) {
   if (!value.startsWith('"') || !value.endsWith('"')) return value;
   try {
-    return z.string().parse(JSON.parse(value));
+    const parsed: unknown = JSON.parse(value);
+    return typeof parsed === "string" ? parsed : value;
   } catch {
     return value;
   }
@@ -81,7 +81,8 @@ export function ariaElements(snapshot: string): AriaElement[] {
     const ref = line?.attrs.find((attr) => attr.startsWith("ref="))?.slice(4);
     if (!line || !ref) return;
     const children: AriaLine[] = [];
-    for (const next of lines.slice(at + 1)) {
+    for (let index = at + 1; index < lines.length; index++) {
+      const next = lines[index];
       if (!next) continue;
       if (next.indent <= line.indent) break;
       children.push(next);
