@@ -649,7 +649,7 @@ test("a variable reaches the browser by its trusted path; the model, checks and 
       calls: [
         call("page_act", {
           actions: [
-            { type: "type", ref: "k1:e2", text: "Call %phone%" },
+            { type: "type", ref: "k1:e2", text: "%phone%" },
             { type: "click", ref: "k1:e3" },
           ],
         }),
@@ -669,29 +669,47 @@ test("a variable reaches the browser by its trusted path; the model, checks and 
   assert.deepEqual(registered, [{ phone: { value: phone } }]);
   // The system prompt travels in each request's messages.
   assert.match(prompts[0]!, /- %phone%: Owner's mobile number/u);
-  assert.deepEqual(site.submissions, ["Call %phone%"]);
+  assert.deepEqual(site.submissions, ["%phone%"]);
   assert.ok([...verdicts.asked.commit, ...approvals].some((seen) => seen.includes("%phone%")));
   for (const seen of [...prompts, ...verdicts.asked.commit, ...approvals])
     assert.equal(seen.includes(phone), false);
 });
 
-test("variables need a browser that takes them, and names a fill can write", () => {
+test("variables need a browser that takes them, valid names and values, and origins for a public agent", () => {
   const { model } = scripted([]);
   const site = shop();
-  const variables = { phone: { value: "+36 30 555 0142", description: "Owner's mobile number" } };
+  const browser = { ...site.capability, setVariables: async () => {} };
+  const phone = {
+    value: "+36 30 555 0142",
+    description: "Owner's mobile number",
+    origins: ["https://shop.test"],
+  };
   assert.throws(
-    () => agent({ model, browser: site.capability, variables }),
+    () => agent({ model, browser: site.capability, variables: { phone } }),
     /capability with setVariables/u,
   );
   assert.throws(
-    () =>
-      agent({
-        model,
-        browser: { ...site.capability, setVariables: async () => {} },
-        variables: { "my phone": variables.phone },
-      }),
+    () => agent({ model, browser, variables: { "my phone": phone } }),
     /must be a letter/u,
   );
+  assert.throws(
+    () => agent({ model, browser, variables: { pin: { ...phone, value: "123" } } }),
+    /at least 4 characters/u,
+  );
+  // A public agent's value goes only to the sites it names.
+  for (const origins of [undefined, []])
+    assert.throws(
+      () => agent({ model, browser, variables: { phone: { ...phone, origins } } }),
+      /public agent's variable phone needs the origins/u,
+    );
+  agent({ model, browser, variables: { phone } });
+  agent({
+    model,
+    browser,
+    access: "owner",
+    approveStep: async () => {},
+    variables: { phone: { ...phone, origins: undefined } },
+  });
 });
 
 test("an owner agent needs an approval hook, and a public one takes none", () => {

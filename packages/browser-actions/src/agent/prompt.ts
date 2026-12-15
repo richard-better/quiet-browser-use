@@ -105,7 +105,7 @@ function variablesNote(variables: Record<string, string>) {
   const listed = Object.entries(variables)
     .map(([name, description]) => `- %${name}%: ${description}`)
     .join("\n");
-  return `The owner's values below are typed for you without you seeing them. To enter one, write its name between percent signs in a type action's text, alone or within other text, such as {type:"type", ref, text:"%${Object.keys(variables)[0]}%"}; the browser types the value. Pages and results show [redacted] where a value appears. Use these names instead of asking for the values or making them up, and only where the task needs them:\n${listed}`;
+  return `The owner's values below are typed for you without you seeing them. To enter one, give exactly its name between percent signs as the whole text you type into its field, such as "%${Object.keys(variables)[0]}%", with nothing before or after it; the browser types the value, and refuses text that puts anything beside a name. Pages and results show [redacted] where a value appears. Use these names instead of asking for the values or making them up, and only where the task needs them:\n${listed}`;
 }
 
 /** The agent's system prompt; `instructions` are a caller's own, such as a role's, appended. */

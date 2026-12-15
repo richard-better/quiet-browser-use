@@ -149,11 +149,17 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
   if (options.access === "public" && options.approveStep)
     throw new Error("A public agent takes no kept steps, so it has nothing to approve.");
   const variables = Object.entries(options.variables ?? {});
-  for (const [name] of variables)
+  for (const [name, { value, origins }] of variables) {
     if (!BROWSER_VARIABLE_NAME.test(name))
       throw new Error(
         `Variable name ${JSON.stringify(name)} must be a letter then letters, digits or _.`,
       );
+    if (value.length < 4)
+      throw new Error(`Variable ${name} needs a value of at least 4 characters.`);
+    // A public agent works on sites the owner never chose, so a value goes only where they said.
+    if (options.access === "public" && !origins?.length)
+      throw new Error(`A public agent's variable ${name} needs the origins it may be typed on.`);
+  }
   if (variables.length && !options.browser.setVariables)
     throw new Error("Variables need a browser capability with setVariables to receive them.");
   const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
