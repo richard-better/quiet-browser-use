@@ -3540,8 +3540,9 @@ test("workflow menu lookup stops if a delayed option appears on another origin",
   assert.equal(site.acts().length, 1);
 });
 
-for (const complete of [true, false]) {
-  test(`a public flight search retries the failed panel and respects the finish verdict (complete=${complete})`, async () => {
+for (const outcome of ["accepted", "rejected", "persistent error"]) {
+  const complete = outcome === "accepted";
+  test(`a public flight search retries at most three times and respects the finish verdict (${outcome})`, async () => {
     const home = "https://www.google.com/travel/flights";
     const batches: unknown[] = [];
     const site = shop();
@@ -3550,7 +3551,7 @@ for (const complete of [true, false]) {
         if (name !== "browser_batch") return site.capability.execute(name, input);
         batches.push((input as { actions: unknown[] }).actions);
         const text =
-          batches.length < 3
+          outcome === "persistent error" || batches.length < 4
             ? `- generic [ref=k1:e1]: No results returned.
 - paragraph [ref=k1:e2]: Oops, something went wrong.
 - button "Reload" [ref=k1:e${batches.length + 8}]`
@@ -3593,10 +3594,11 @@ for (const complete of [true, false]) {
       checks: verdict.checks,
     }).run().result;
     assert.equal(result.status, complete ? "done" : "blocked");
-    assert.equal(verdict.asked.finish.length, 1);
+    assert.equal(verdict.asked.finish.length, outcome === "persistent error" ? 0 : 1);
     assert.deepEqual(batches.slice(1), [
       [{ type: "click", target: "k1:e9" }],
       [{ type: "click", target: "k1:e10" }],
+      [{ type: "click", target: "k1:e11" }],
     ]);
     assert.equal(result.steps, complete ? 1 : 2);
   });

@@ -813,7 +813,7 @@ export class PageSession {
     const destination = result.snapshot.url;
     // The first refresh can itself return the same error. Recheck the new page and
     // the public action policy before each click, without replaying the search.
-    for (let attempt = 1; attempt <= 2 && result.snapshot.url === destination; attempt++) {
+    for (let attempt = 1; attempt <= 3 && result.snapshot.url === destination; attempt++) {
       const ref = flightResultsRetry(source, steps.at(-1), result);
       if (!ref) break;
       const retry: BatchStep[] = [{ action: { type: "click", ref } }];
