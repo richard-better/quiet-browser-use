@@ -103,6 +103,23 @@ goes to the browser through the capability's trusted `setVariables`, the browser
 dispatch, and every result redacts it. `origins: ["https://example.com"]` limits where it may be
 typed; a public agent's variables need them.
 
+### Streaming browser commands
+
+On an open page, `createBrowserAgent` can start the first tool call while the model is still
+responding. A complete `page_read`, `page_find` or `page_screenshot` starts the observation.
+A complete `report` can start the finish check. For `page_act`, the agent can start the step
+check as soon as the first action with a known ref is complete, while the model writes the
+rest of the batch. Later steps use the page left by the preceding step.
+
+The agent waits for normal tool dispatch before using an observation, requesting approval,
+changing the page or delivering a report. It discards early work if the call changes, the
+response is truncated or the run stops. A discarded check can still cost a model request.
+Providers without tool call events use the usual sequential path.
+
+The `stream` trace event records `leadMs` from starting early work to dispatch. This measures
+the opportunity for overlap. Compare run durations separately, since model and tool timings
+can now overlap.
+
 ## Benchmark
 
 `evals/` runs the same browser tasks through this package and competing browser agents on one

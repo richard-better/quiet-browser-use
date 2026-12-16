@@ -9,7 +9,9 @@
  * sees the new one first. The benchmark's tool loop measured this guard; Quiet's engine ran a
  * turn's calls together.
  */
+import { isDeepStrictEqual } from "node:util";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
+import { validateToolCall, type AssistantMessage, type ToolCall } from "@earendil-works/pi-ai";
 import { z } from "zod";
 import { browserWaitFields, SNAPSHOT_REF, type BrowserDetails } from "@quietlabs/browser-contract";
 import { browserAction, type ActResult, type BatchStep, type BrowserAction } from "../actions";
@@ -18,6 +20,7 @@ import type { PageSession, Report } from "./page-session";
 import { program, queries, runPage } from "./page-run";
 import { executeProgram, jsProgram, jsonProgram, type ToolMode } from "./program";
 import { REPORT_TOOL } from "./prompt";
+import { FirstAction, StreamedCall } from "./streamed-call";
 
 /**
  * Something the agent did, as a caller's trace records it. `ms` is wall time: a tool's from its
@@ -34,6 +37,7 @@ export type BrowserAgentEvent =
       url?: string;
       ms: number;
     }
+  | { type: "stream"; tool: string; leadMs: number }
   | { type: "report"; input: Report; outcome: "delivered" | "sent-back"; message?: string }
   | {
       type: "model";
@@ -208,7 +212,91 @@ export function agentTools(options: {
   /** The last report the agent tried to send, delivered as blocked if the run ends without one. */
   attempted(report: Report): void;
   onEvent?(event: BrowserAgentEvent): void;
-}): AgentTool<object, PageToolDetails>[] {
+}) {
+  let pending: StreamedCall<Outcome> | undefined;
+  let prefix: FirstAction | undefined;
+  let preview:
+    | {
+        id: string;
+        first: BatchAction;
+        controller: AbortController;
+        started: number;
+        check: NonNullable<ReturnType<PageSession["startActionCheck"]>>;
+      }
+    | undefined;
+
+  function checkFirst(first: BatchAction, signal: AbortSignal) {
+    if (!("ref" in first) || !first.ref) return;
+    const action = browserAction.safeParse({ ...first, type: first.type.replace(/^page_/, "") });
+    if (action.success) return page.startActionCheck(action.data, signal);
+  }
+  function clearPrefix() {
+    prefix = undefined;
+    preview?.controller.abort();
+    preview = undefined;
+  }
+  function cancel() {
+    clearPrefix();
+    pending?.cancel();
+    pending = undefined;
+  }
+  function streaming(available: AgentTool<object, PageToolDetails>[]) {
+    return {
+      tools: available,
+      cancel,
+      end(message: AssistantMessage) {
+        if (!pending || !pending.matches(message)) cancel();
+      },
+      delta(call: ToolCall, chunk: string, signal: AbortSignal) {
+        if (
+          pending ||
+          preview ||
+          guard.stopped ||
+          signal.aborted ||
+          call.name !== "page_act" ||
+          !available.some((tool) => tool.name === call.name)
+        )
+          return;
+        prefix ??= new FirstAction();
+        const raw = prefix.append(chunk);
+        if (!raw) return;
+        const first = batchAction.safeParse(raw);
+        if (!first.success) return;
+        const controller = new AbortController();
+        const started = performance.now();
+        const check = checkFirst(first.data, AbortSignal.any([signal, controller.signal]));
+        if (check) preview = { id: call.id, first: first.data, controller, started, check };
+      },
+      start(call: ToolCall, signal: AbortSignal) {
+        if (call.name !== "page_act" || preview?.id !== call.id) clearPrefix();
+        if (pending || guard.stopped || signal.aborted || !page.latestSnapshot()) return;
+        if (
+          !["page_read", "page_find", "page_screenshot", "page_act", REPORT_TOOL].includes(
+            call.name,
+          )
+        )
+          return;
+        const handle = handlers.get(call.name);
+        if (!handle) return;
+        try {
+          const args = validateToolCall(available, call);
+          if (preview) {
+            const actions = (args as { actions?: unknown[] }).actions;
+            const first = batchAction.safeParse(actions?.[0]);
+            if (!first.success || !isDeepStrictEqual(first.data, preview.first)) clearPrefix();
+          }
+          pending = new StreamedCall(structuredClone(call), args, signal, (current, confirmed) =>
+            page.tool.run({ signal: current, confirmed, firstCheck: preview?.check }, async () =>
+              handle(args, call.id, current),
+            ),
+          );
+        } catch {
+          clearPrefix();
+          // Pi will return its usual validation error on dispatch.
+        }
+      },
+    };
+  }
   const { page, guard } = options;
 
   /**
@@ -235,13 +323,22 @@ export function agentTools(options: {
       parameters: parameters(schema),
       executionMode: "sequential",
       async execute(toolCallId, raw, signal) {
-        const started = performance.now();
+        const early = pending;
+        pending = undefined;
+        if (guard.stopped) early?.cancel();
+        const result = guard.stopped ? undefined : early?.take(name, toolCallId, raw);
+        const started = result && early ? (preview?.started ?? early.started) : performance.now();
+        if (result) preview = undefined;
+        else clearPrefix();
+        if (result)
+          options.onEvent?.({ type: "stream", tool: name, leadMs: performance.now() - started });
         let outcome: Outcome;
         if (guard.stopped) outcome = { text: REFUSED_AFTER_CHANGE, ok: false };
         else
           try {
             const current = signal ?? new AbortController().signal;
-            outcome = await page.toolSignal.run(current, handle, raw, toolCallId, current);
+            outcome = await (result ??
+              page.tool.run({ signal: current }, handle, raw, toolCallId, current));
           } catch (error) {
             if (signal?.aborted) throw error;
             outcome = { text: `Failed: ${message(error)}`, ok: false };
@@ -318,8 +415,15 @@ export function agentTools(options: {
       answer: input.answer,
       evidence: [...input.evidenceRefs.map((ref) => `[ref=${ref}]`), ...(input.evidence ?? [])],
     };
-    options.attempted(report);
-    const checked = await page.checkReport(report, signal, options.finalTurn());
+    const confirmed = page.tool.getStore()?.confirmed;
+    const attempted = async () => {
+      if (confirmed) await confirmed();
+      options.attempted(report);
+    };
+    const [, checked] = await Promise.all([
+      attempted(),
+      page.checkReport(report, signal, options.finalTurn()),
+    ]);
     if ("retry" in checked) {
       options.onEvent?.({
         type: "report",
@@ -478,6 +582,12 @@ export function agentTools(options: {
         finish: finishInput,
       }),
       async (input, toolCallId, signal) => {
+        const confirmed = page.tool.getStore()?.confirmed;
+        if (confirmed) {
+          const scope = page.tool.getStore()!;
+          scope.firstCheck ??= checkFirst(input.actions[0]!, signal);
+          await confirmed();
+        }
         const complete = async (result: ActResult): Promise<Outcome> => {
           const outcome = acted(result, before);
           if (!result.ok || result.ended || result.snapshot.dialog) return outcome;
@@ -611,7 +721,7 @@ export function agentTools(options: {
     ),
   ];
 
-  if (!options.toolMode || options.toolMode === "mixed") return tools;
+  if (!options.toolMode || options.toolMode === "mixed") return streaming(tools);
   const mode = options.toolMode;
   const js = mode !== "json";
   const run = tool(
@@ -648,5 +758,5 @@ export function agentTools(options: {
       return finishAction(outcome, input.finish, signal);
     },
   );
-  return [run, tools.find((t) => t.name === REPORT_TOOL)!];
+  return streaming([run, tools.find((t) => t.name === REPORT_TOOL)!]);
 }

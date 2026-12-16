@@ -203,11 +203,29 @@ export function createBrowserAgent(options: BrowserAgentOptions): BrowserAgent {
   let requested = performance.now();
   agent.subscribe((event) => {
     if (event.type === "turn_start") requested = performance.now();
+    if (event.type === "message_update") {
+      const update = event.assistantMessageEvent;
+      if (update.type !== "toolcall_end" && update.type !== "toolcall_delta") return;
+      const { contentIndex, partial } = update;
+      const first = partial.content.findIndex((part) => part.type === "toolCall");
+      const call = update.type === "toolcall_end" ? update.toolCall : partial.content[first];
+      const signal = agent.signal;
+      if (
+        !signal ||
+        first !== contentIndex ||
+        call?.type !== "toolCall" ||
+        extra?.some((tool) => tool.name === call.name)
+      )
+        return;
+      if (update.type === "toolcall_end") toolkit.stream.start(call, signal);
+      else if (call.name === "page_act") toolkit.stream.delta(call, update.delta, signal);
+    }
     if (event.type !== "message_end") return;
     if (event.message.role !== "assistant") {
       requested = performance.now();
       return;
     }
+    toolkit.stream.end(event.message);
     const { usage: spent } = event.message;
     usage.input += spent.input + spent.cacheRead;
     usage.cached += spent.cacheRead;
@@ -301,6 +319,7 @@ export function createBrowserAgent(options: BrowserAgentOptions): BrowserAgent {
       );
     } finally {
       signal.removeEventListener("abort", abort);
+      toolkit.stream.cancel();
       agent.clearFollowUpQueue();
     }
     const report = toolkit.delivered;

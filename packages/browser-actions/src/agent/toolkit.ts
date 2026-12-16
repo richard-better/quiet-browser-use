@@ -25,6 +25,7 @@ import {
   type BrowserCapability,
   type BrowserVariables,
 } from "@quietlabs/browser-contract";
+import type { AssistantMessage, ToolCall } from "@earendil-works/pi-ai";
 import type { PageChecks } from "../page-checks";
 import { newestPageHistory, requestHistory } from "./history";
 import {
@@ -90,6 +91,13 @@ export type BrowserToolkitOptions = {
 };
 
 export type BrowserToolkit = {
+  /** A host may start the first complete call while the response is still streaming. */
+  stream: {
+    delta(call: ToolCall, chunk: string, signal: AbortSignal): void;
+    start(call: ToolCall, signal: AbortSignal): void;
+    end(message: AssistantMessage): void;
+    cancel(): void;
+  };
   /** The page tools and `report`. */
   tools: AgentTool<object, PageToolDetails>[];
   /** The agent's instructions, the caller's own after them. */
@@ -204,7 +212,7 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
   /** Whether the request being made is the final turn, as its notice said. */
   let final = false;
 
-  const tools = agentTools({
+  const streamed = agentTools({
     toolMode: options.toolMode,
     batchForms: options.batchForms,
     page,
@@ -221,8 +229,33 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
     ...(options.onEvent ? { onEvent: options.onEvent } : {}),
   });
 
+  function blocked(toolCall: ToolCall): BeforeToolCallResult | undefined {
+    if (toolCall.name === REPORT_TOOL) return undefined;
+    // Recovery can run out during a turn; the clock decides only at the turn's request.
+    if (final || finalByTurns()) return { block: true, reason: `Not run: ${FINAL_TURN}` };
+    if (
+      toolCall.name === cooling?.tool &&
+      (!cooling.key || cooling.key === JSON.stringify([toolCall.name, toolCall.arguments]))
+    )
+      return {
+        block: true,
+        reason: `Not run: ${toolCall.name} was refused twice in a row for the same input. Try another way.`,
+      };
+    return undefined;
+  }
+
   return {
-    tools,
+    tools: streamed.tools,
+    stream: {
+      delta(call, chunk, signal) {
+        if (!blocked(call)) streamed.delta(call, chunk, signal);
+      },
+      start(call, signal) {
+        if (!blocked(call)) streamed.start(call, signal);
+      },
+      end: streamed.end,
+      cancel: streamed.cancel,
+    },
     systemPrompt: systemPrompt({
       toolMode: options.toolMode,
       access: options.access,
@@ -248,7 +281,10 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
       const opening = await page.opening(signal);
       return opening ? `${options.task}\n\n${opening}` : options.task;
     },
-    extracted: (url, content) => page.extracted(url, content),
+    extracted(url, content) {
+      streamed.cancel();
+      page.extracted(url, content);
+    },
     binding: () => page.binding(),
     startRun(options = {}) {
       steps = 0;
@@ -270,6 +306,7 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
     },
     async transformContext(messages) {
       // A request begins a turn: its calls are chosen against the page the last turn left.
+      streamed.cancel();
       guard.begin();
       cooling = coolingNext;
       coolingNext = undefined;
@@ -288,20 +325,12 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
         : history;
     },
     async beforeToolCall({ toolCall }) {
-      if (toolCall.name === REPORT_TOOL) return undefined;
-      // Recovery can run out during a turn; the clock decides only at the turn's request.
-      if (final || finalByTurns()) return { block: true, reason: `Not run: ${FINAL_TURN}` };
-      if (
-        toolCall.name === cooling?.tool &&
-        (!cooling.key || cooling.key === JSON.stringify([toolCall.name, toolCall.arguments]))
-      )
-        return {
-          block: true,
-          reason: `Not run: ${toolCall.name} was refused twice in a row for the same input. Try another way.`,
-        };
-      return undefined;
+      const refusal = blocked(toolCall);
+      if (refusal) streamed.cancel();
+      return refusal;
     },
     finishTurn(turn) {
+      streamed.cancel();
       if (turn.message.stopReason === "error" || turn.message.stopReason === "aborted")
         return undefined;
       const calls = new Map(

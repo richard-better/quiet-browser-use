@@ -165,7 +165,12 @@ function shop() {
 }
 
 type Call = { name: string; input: Record<string, unknown> };
-type Turn = { calls?: Call[]; text?: string };
+type Turn = {
+  calls?: Call[];
+  text?: string;
+  chunks?: [string, () => void][];
+  streaming?: (message: AssistantMessage) => void;
+};
 type View = {
   results: string[];
   prompt: string;
@@ -215,9 +220,35 @@ function scripted(turns: ((view: View) => Turn)[]) {
       stopReason: turn.calls?.length ? "toolUse" : "stop",
       timestamp: Date.now(),
     };
-    queueMicrotask(() =>
-      stream.push({ type: "done", reason: message.stopReason as "stop" | "toolUse", message }),
-    );
+    const done = () =>
+      stream.push({
+        type: "done",
+        reason: message.stopReason as "stop" | "toolUse" | "length",
+        message,
+      });
+    if (turn.streaming) {
+      stream.push({ type: "start", partial: message });
+      const complete = () => {
+        message.content.forEach((part, contentIndex) => {
+          if (part.type === "toolCall")
+            stream.push({ type: "toolcall_end", partial: message, contentIndex, toolCall: part });
+        });
+        setImmediate(() => {
+          turn.streaming?.(message);
+          done();
+        });
+      };
+      const next = (index: number) => {
+        const chunk = turn.chunks?.[index];
+        if (!chunk) return complete();
+        stream.push({ type: "toolcall_delta", partial: message, contentIndex: 0, delta: chunk[0] });
+        setImmediate(() => {
+          chunk[1]();
+          next(index + 1);
+        });
+      };
+      next(0);
+    } else queueMicrotask(done);
     return stream;
   };
   const model: BrowserAgentModel = {
@@ -285,6 +316,205 @@ function agent(
     ...options,
   });
 }
+
+test("streaming starts one read and overlaps inference without early approval or delivery", async () => {
+  const site = shop();
+  const judge = checks();
+  const events: BrowserAgentEvent[] = [];
+  let approvals = 0;
+  const seen: number[][] = [];
+  const observe = () => site.calls.filter((c) => c.name === "browser_observe").length;
+  const streaming = () => {
+    seen.push([
+      observe(),
+      judge.asked.commit.length,
+      approvals,
+      site.submissions.length,
+      judge.asked.finish.length,
+      events.filter((e) => e.type === "report").length,
+    ]);
+  };
+  const { model } = scripted([
+    () => ({ calls: [call("page_read"), call("page_read")], streaming }),
+    () => ({
+      calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e3" }] })],
+      streaming,
+    }),
+    () => ({ calls: [report("Order placed", ["k1:e5"])], streaming }),
+  ]);
+  const result = await agent({
+    model,
+    browser: site.capability,
+    start: { url: "https://shop.test/" },
+    access: "owner",
+    checks: judge.checks,
+    approveStep: async () => {
+      approvals++;
+    },
+    onEvent: (e) => events.push(e),
+  }).run().result;
+  assert.deepEqual(seen, [
+    [1, 0, 0, 0, 0, 0],
+    [2, 1, 0, 0, 0, 0],
+    [2, 1, 1, 1, 1, 0],
+  ]);
+  assert.equal(result.status, "done");
+  assert.equal(judge.asked.finish.length, 1);
+  assert.deepEqual(
+    events.filter((e) => e.type === "stream").map((e) => e.tool),
+    ["page_read", "page_act", "report"],
+  );
+});
+
+test("the first complete action starts a check while later actions are still arriving", async () => {
+  const site = shop();
+  const judge = checks({ keeps: 0 });
+  const seen: number[][] = [];
+  const sample = () => {
+    seen.push([judge.asked.commit.length, site.acts().length]);
+  };
+  const first = { type: "type", ref: "k1:e2", text: 'a } " b' };
+  const second = { type: "click", ref: "k1:e3" };
+  const json = JSON.stringify({ actions: [first, second] });
+  const split = json.indexOf("}") + 1;
+  const boundary = json.indexOf("},{") + 1;
+  const { model } = scripted([
+    () => ({
+      calls: [call("page_act", { actions: [first, second] })],
+      chunks: [
+        [json.slice(0, split), sample],
+        [json.slice(split, boundary), sample],
+        [json.slice(boundary), sample],
+      ],
+      streaming: sample,
+    }),
+    () => ({ calls: [report("Stopped", [], "blocked")] }),
+  ]);
+  await agent({
+    model,
+    browser: site.capability,
+    start: { url: "https://shop.test/" },
+    access: "owner",
+    approveStep: async () => assert.fail(),
+    checks: judge.checks,
+  }).run().result;
+  assert.deepEqual(seen, [
+    [0, 0],
+    [1, 0],
+    [1, 0],
+    [1, 0],
+  ]);
+  assert.equal(judge.asked.commit.length, 2);
+  assert.deepEqual(site.submissions, [first.text]);
+});
+
+test("truncated output cannot approve or execute a streamed action", async () => {
+  const site = shop();
+  const judge = checks();
+  let approvals = 0;
+  let check: AbortSignal | undefined;
+  const { model } = scripted([
+    () => ({
+      calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e3" }] })],
+      streaming(message) {
+        message.stopReason = "length";
+      },
+    }),
+    () => ({ calls: [report("Stopped", [], "blocked")] }),
+  ]);
+  await agent({
+    model,
+    browser: site.capability,
+    start: { url: "https://shop.test/" },
+    access: "owner",
+    approveStep: async () => {
+      approvals++;
+    },
+    checks: {
+      ...judge.checks,
+      async commit(input) {
+        check = input.signal;
+        return 1;
+      },
+    },
+  }).run().result;
+  assert.equal(check?.aborted, true);
+  assert.equal(approvals, 0);
+  assert.deepEqual(site.acts(), []);
+});
+
+test("discarded reports cannot deliver, scroll evidence or consume a finish retry", async () => {
+  const site = shop();
+  const judge = checks();
+  const delivered: string[] = [];
+  const { model } = scripted([
+    () => ({
+      calls: [report("Early", ["k1:e3"])],
+      streaming(message) {
+        const first = message.content[0]!;
+        if (first.type === "toolCall")
+          first.arguments = { status: "done", answer: "Corrected", evidenceRefs: [] };
+      },
+    }),
+    () => ({ calls: [report("Verified")] }),
+  ]);
+  const result = await agent({
+    model,
+    browser: site.capability,
+    start: { url: "https://shop.test/" },
+    checks: {
+      ...judge.checks,
+      async finish(input) {
+        await judge.checks.finish(input);
+        return { supported: input.answer !== "Corrected", complete: true };
+      },
+    },
+    onEvent(event) {
+      if (event.type === "report" && event.outcome === "delivered")
+        delivered.push(event.input.answer);
+    },
+  }).run().result;
+  assert.equal(result.answer, "Verified");
+  assert.deepEqual(judge.asked.finish, ["Early", "Corrected", "Verified"]);
+  assert.deepEqual(delivered, ["Verified"]);
+  assert.equal(site.calls.filter((c) => c.name === "browser_act").length, 0);
+});
+
+test("a changed final call discards the streamed action check", async () => {
+  const site = shop();
+  const judge = checks();
+  let discarded: AbortSignal | undefined;
+  const { model } = scripted([
+    () => ({
+      calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e3" }] })],
+      streaming(message) {
+        const first = message.content[0]!;
+        if (first.type === "toolCall")
+          first.arguments = { actions: [{ type: "click", ref: "k1:e8" }] };
+      },
+    }),
+    () => ({ calls: [report("Stopped", [], "blocked")] }),
+  ]);
+  await agent({
+    model,
+    browser: site.capability,
+    start: { url: "https://shop.test/" },
+    access: "owner",
+    approveStep: async () => assert.fail(),
+    checks: {
+      ...judge.checks,
+      async commit(input) {
+        discarded ??= input.signal;
+        await judge.checks.commit(input);
+        return 0;
+      },
+    },
+  }).run().result;
+  assert.equal(discarded?.aborted, true);
+  assert.equal(judge.asked.commit.length, 2);
+  assert.deepEqual(site.submissions, []);
+  assert.equal(site.acts().length, 1);
+});
 
 test("a done report reaches the caller with its refs as quoted evidence from the page", async () => {
   const site = shop();
@@ -1381,11 +1611,17 @@ test("a run that stops without reporting is reminded once, then ends blocked", a
   assert.equal(result.findings, "Still 24 EUR.");
 });
 
-test("stopping during approval releases the approval without submitting", async () => {
+test("stopping during approval releases the approval and permits one submission on resume", async () => {
   const site = shop();
   const controller = new AbortController();
+  const submit = () => ({
+    calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e3" }] })],
+    streaming: () => {},
+  });
   const { model } = scripted([
-    () => ({ calls: [call("page_act", { actions: [{ type: "click", ref: "k1:e3" }] })] }),
+    submit,
+    submit,
+    () => ({ calls: [report("Order placed", ["k1:e5"])] }),
   ]);
   let finished = 0;
   const subject = agent({
@@ -1402,6 +1638,10 @@ test("stopping during approval releases the approval without submitting", async 
   assert.equal(result.status, "stopped");
   assert.equal(finished, 1);
   assert.deepEqual(site.submissions, []);
+  const resumed = await subject.run({ message: "Resume and submit." }).result;
+  assert.equal(resumed.tab, result.tab);
+  assert.equal(finished, 2);
+  assert.equal(site.submissions.length, 1);
 });
 
 test("a stopped agent resumes in the same tab with its history and the caller's message", async () => {

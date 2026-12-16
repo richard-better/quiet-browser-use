@@ -322,7 +322,11 @@ export class PageSession {
 
   // A tab survives stop/resume. Each tool's browser calls belong to that tool alone,
   // including any reads still settling after its deadline.
-  readonly toolSignal = new AsyncLocalStorage<AbortSignal>();
+  readonly tool = new AsyncLocalStorage<{
+    signal: AbortSignal;
+    confirmed?: () => Promise<void>;
+    firstCheck?: { page: Snapshot; label: string; likelihood: Promise<number> };
+  }>();
 
   resetRecovery() {
     this.pendingPoint = undefined;
@@ -391,10 +395,16 @@ export class PageSession {
         try {
           const session = await openCapabilitySession({
             capability: {
-              execute: (name, input) => {
-                const current = this.toolSignal.getStore() ?? signal;
+              execute: async (name, input) => {
+                const scope = this.tool.getStore();
+                const current = scope?.signal ?? signal;
+                // Let observations run early, but keep their refs and evidence out of the
+                // session until dispatch. Nothing else may reach the browser early.
+                if (scope?.confirmed && name !== "browser_observe") await scope.confirmed();
                 current.throwIfAborted();
-                return this.browser.execute(name, input, current);
+                const value = await this.browser.execute(name, input, current);
+                if (scope?.confirmed) await scope.confirmed();
+                return value;
               },
             },
             start: tab ? { tab } : { url: startUrl! },
@@ -886,6 +896,30 @@ export class PageSession {
     return result;
   }
 
+  private likelihood(page: Snapshot, label: string, signal: AbortSignal) {
+    const checks = this.hooks.checks();
+    return this.check("action", checks, signal, () =>
+      checks.commit({
+        goal: this.context.task,
+        action: label,
+        page,
+        access: this.ownSession ? "public" : "owner",
+        signal,
+      }),
+    ).catch(() => 1);
+  }
+
+  /** A later step must be judged on the page the previous one actually left. */
+  startActionCheck(action: BrowserAction, signal: AbortSignal) {
+    const page = this.latest;
+    if (!page || !mayCommit(action) || !("ref" in action) || !action.ref || action.type === "drag")
+      return;
+    const target = this.elementOf(page, action.ref);
+    if (!target || (this.public && keepsNothing(action, target))) return;
+    const label = besideUnnamed(describeBrowserAction(action, target, page.dialog), target, page);
+    return { page, label, likelihood: this.likelihood(page, label, signal) };
+  }
+
   private async performAction(
     stepId: string,
     action: BrowserAction,
@@ -920,21 +954,15 @@ export class PageSession {
         target,
         page,
       );
-      const checks = this.hooks.checks();
-      // A public agent holds nothing of the owner's, so a step that plainly keeps nothing needs
-      // no check there.
-      let likely = 1;
-      if (this.public && keepsNothing(action, target)) likely = 0;
-      else
-        likely = await this.check("action", checks, signal, () =>
-          checks.commit({
-            goal: this.context.task,
-            action: label,
-            page,
-            access: this.ownSession ? "public" : "owner",
-            signal,
-          }),
-        ).catch(() => 1);
+      const scope = this.tool.getStore();
+      const early = scope?.firstCheck;
+      if (scope) scope.firstCheck = undefined;
+      const likely =
+        this.public && keepsNothing(action, target)
+          ? 0
+          : await (early?.page === page && early.label === label
+              ? early.likelihood
+              : this.likelihood(page, label, signal));
       signal.throwIfAborted();
       if (likely >= CONSEQUENTIAL) {
         if (this.public || !this.hooks.approveStep)
@@ -960,8 +988,9 @@ export class PageSession {
       }
     }
     if (opening && !pending) pending = await this.checkOpen({ ...opening, start: false }, signal);
-    if (page && !this.applied) this.applied = appliesState(action, target?.role);
     try {
+      signal.throwIfAborted();
+      if (page && !this.applied) this.applied = appliesState(action, target?.role);
       const opened = opens ? session.latest() : undefined;
       const from = session.tab();
       let result: ActResult = opened ? { ok: true, snapshot: opened } : await session.act(action);
@@ -1217,7 +1246,12 @@ export class PageSession {
     const reads = new Promise<void>((resolve) => (readsDone = resolve));
     const revealing =
       report.status === "done"
-        ? reads.then(() => this.revealEvidence(report.evidence ?? [])).catch(() => undefined)
+        ? reads
+            .then(async () => {
+              await this.tool.getStore()?.confirmed?.();
+              return this.revealEvidence(report.evidence ?? []);
+            })
+            .catch(() => undefined)
         : Promise.resolve(undefined);
     try {
       return await this.checkFindings(report, signal, final, readsDone);
@@ -1267,7 +1301,6 @@ export class PageSession {
           .end("ok");
         met = true;
       } else if (page && this.finishChecks < 2) {
-        this.finishChecks++;
         const shown = `${squeeze(page.full)}\n${quoted.map(({ quote }) => quote).join("\n")}`;
         const unshownValues = answerValues(report.answer).filter(
           (value) => !shown.toLowerCase().includes(value.toLowerCase()),
@@ -1322,6 +1355,8 @@ export class PageSession {
           },
         ).catch(() => undefined);
         signal.throwIfAborted();
+        await this.tool.getStore()?.confirmed?.();
+        this.finishChecks++;
         met = verdict ? verdict.supported && verdict.complete : undefined;
         missing = verdict?.missing;
       }
