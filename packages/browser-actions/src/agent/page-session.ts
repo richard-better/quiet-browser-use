@@ -4,6 +4,7 @@
  * `features/browser/page-tools.ts`) with its rules unchanged; what the runtime supplied (approval,
  * the owner's rules, the checks' model, tracing) comes in as `PageSessionHooks`.
  */
+import { observedEvidence } from "./observed-evidence";
 import {
   ariaElements,
   parseAriaLine,
@@ -269,7 +270,13 @@ function replacement(
 export class PageSession {
   private session?: Promise<Session>;
   /** Every page this agent read, newest last, to check quoted evidence against. */
-  private readonly read: { url: string; text: string; raw: string; shown?: string }[] = [];
+  private readonly read: {
+    url: string;
+    text: string;
+    raw: string;
+    snapshot?: boolean;
+    shown?: string;
+  }[] = [];
   /**
    * Every control the browser has shown this agent in the page's current document, in snapshots
    * and searches, by ref: an action's result may show only what changed, and a search reaches
@@ -575,7 +582,7 @@ export class PageSession {
     }
     this.latest = page;
     this.current = page;
-    this.read.push({ url: page.url, text: squeeze(page.full), raw: page.full });
+    this.read.push({ url: page.url, text: squeeze(page.full), raw: page.full, snapshot: true });
   }
 
   private remember(text: string) {
@@ -1365,6 +1372,9 @@ export class PageSession {
         const unshownValues = answerValues(report.answer).filter(
           (value) => !shown.toLowerCase().includes(value.toLowerCase()),
         );
+        const observed = observedEvidence(this.read, report.answer).filter(
+          (item) => !quoted.some((q) => q.url === item.url && q.quote === item.quote),
+        );
         const read = this.readLines(unshownValues);
         const readText = read.map(({ quote }) => quote.toLowerCase()).join("\n");
         // Only the browser page can be searched further; an extracted one was read whole.
@@ -1399,7 +1409,7 @@ export class PageSession {
               answer: report.answer,
               page,
               matches,
-              evidence: [...quoted, ...read],
+              evidence: [...quoted, ...read, ...observed],
               history: this.steps,
               ...(screenshot ? { screenshot } : {}),
               signal,
