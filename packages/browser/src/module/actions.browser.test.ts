@@ -573,3 +573,23 @@ test("missing refs suggest current targets without changing the failure code", a
     await s.close();
   }
 });
+
+test("visible text ends a wait without another network quiet window", async () => {
+  const s = await setup(
+    "<output></output><script>fetch('/slow-receipt');setTimeout(()=>document.querySelector('output').textContent='Ready now',50)</script>",
+  );
+  try {
+    const result = await s.capability.execute("browser_act", {
+      tab: s.tab,
+      action: { type: "wait", text: "Ready now" },
+    });
+    assert.equal(result.status, "succeeded", result.message);
+    assert.match(result.observation!.text, /Ready now/);
+    assert.equal(
+      result.timing!.spans.some((span) => span.stage === "settle"),
+      false,
+    );
+  } finally {
+    await s.close();
+  }
+});

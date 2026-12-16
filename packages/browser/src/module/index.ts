@@ -1600,6 +1600,7 @@ export class BrowserModule {
     after: { target?: string } | undefined,
     /** The last action: only input the page answers, not a scroll or a wait, is watched. */
     action: BrowserAction | undefined,
+    targetReady = false,
   ) {
     // A native dialog holds the page's scripts, and is itself what the action did.
     const before =
@@ -1607,7 +1608,7 @@ export class BrowserModule {
         ? undefined
         : await textSignature(tab.page);
     const observing = performance.now();
-    const observation = await this.observe(task, tab, undefined, after);
+    const observation = await this.observe(task, tab, undefined, after, targetReady);
     if (observation.effect?.kind !== "unchanged" || before === undefined || tab.dialog)
       return observation;
     const changed =
@@ -1623,6 +1624,7 @@ export class BrowserModule {
     options = browserTools.browser_observe.schema.parse({ tab: tab.id }),
     /** Set when the observation is an action's result: the aria ref of the element it acted on. */
     after?: { target?: string },
+    targetReady = false,
   ): Promise<BrowserObservation> {
     this.checkControl(task, tab);
     // A target narrows the snapshot to one element's subtree; it must be a current ref.
@@ -1641,7 +1643,7 @@ export class BrowserModule {
           const parsed = performance.now() - parsing < PARSED_ALREADY_MILLISECONDS;
           // A search reads the page as it is for text in it, as the finish check does for an
           // answer's values on a page the agent has just read; it waits for no network.
-          if (!(options.search && parsed))
+          if (!targetReady && !(options.search && parsed))
             await this.timings.measure("settle", () =>
               this.settle(tab, undefined, { again: parsed ? "recent" : true }),
             );
@@ -2633,7 +2635,15 @@ export class BrowserModule {
           }
         }
         await this.drainDownloads(task, tab, signal);
-        if (observeAfter)
+        // A successful positive wait already saw the requested content. Keep the network
+        // state intact so later observations still wait for any outstanding work.
+        const targetReady =
+          action.type === "wait" &&
+          ((!!action.text && !action.gone) ||
+            action.state === "visible" ||
+            action.state === "checked" ||
+            action.state === "enabled");
+        if (observeAfter && !targetReady)
           stillScrolling = await this.timings.measure("settle", () =>
             this.settleInput(tab, signal, localSince),
           );
@@ -2680,6 +2690,7 @@ export class BrowserModule {
               resultTab,
               resultTab === tab ? { target: acted } : undefined,
               action,
+              targetReady && resultTab === tab && !consentDeclined,
             )
           : undefined;
         await this.drainDownloads(task, tab, signal);
