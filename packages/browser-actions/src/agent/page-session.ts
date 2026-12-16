@@ -23,7 +23,7 @@ import type {
   Snapshot,
 } from "../actions";
 import { openCapabilitySession } from "../capability-session";
-import { flightResultsRetry, flightResultsReport } from "./flight-results";
+import { searchRetry, searchReport, searchSubmission } from "./search-results";
 import { VisualRecovery } from "./progress";
 import { compactObservation, leanObservation } from "./compact";
 import { resolveNamed, type NamedTarget } from "./named-target";
@@ -293,6 +293,8 @@ export class PageSession {
   /** The page it read last, in the browser or extracted, which the finish check reads. */
   private current?: Snapshot;
   private selections?: string;
+  private form?: { page: Snapshot; names: string[] };
+  private submitted?: { result: ActResult; names: string[] };
   private sentSelections?: string;
   /**
    * The page snapshot the model holds as its latest: its address, part and document, and how
@@ -803,27 +805,52 @@ export class PageSession {
       this.context.assigned
     )
       return;
-    return flightResultsReport(this.context.task, result);
+    if (this.submitted?.result === result)
+      return searchReport(this.context.task, result, this.submitted.names);
   }
 
   /** Runs `batchable` steps as one batch: no step of them needs a check or an approval. */
   async performBatch(steps: BatchStep[], signal: AbortSignal): Promise<ActResult> {
     const source = this.latest?.url;
+    // Resolve refs before dispatch. A picker may split filling and submitting
+    // across two calls. Carry field names only from the immediately preceding page.
+    const names = steps.flatMap((step) => {
+      if (step.action.type !== "type" || step.named?.optional) return [];
+      const name = this.stepElement(step)?.name;
+      return name ? [name] : [];
+    });
+    if (this.form && this.form.page === this.latest) names.push(...this.form.names);
+    this.form = undefined;
+    this.submitted = undefined;
     let result = await this.runBatch(steps, signal);
+    if (
+      !result.ok ||
+      result.ended ||
+      this.context.assigned ||
+      !source ||
+      URL.parse(source)?.origin !== URL.parse(result.snapshot.url)?.origin
+    )
+      return result;
+    if (!searchSubmission(steps, names)) {
+      if (names.length && steps.some((step) => step.action.type === "type"))
+        this.form = { page: result.snapshot, names: [...new Set(names)].slice(0, 12) };
+      return result;
+    }
     const destination = result.snapshot.url;
     // The first refresh can itself return the same error. Recheck the new page and
     // the public action policy before each click, without replaying the search.
     for (let attempt = 1; attempt <= 3 && result.snapshot.url === destination; attempt++) {
-      const ref = flightResultsRetry(source, steps.at(-1), result);
+      const ref = searchRetry(source, result);
       if (!ref) break;
       const retry: BatchStep[] = [{ action: { type: "click", ref } }];
       if (!this.batchable(retry)) break;
       signal.throwIfAborted();
       result = await this.runBatch(retry, signal);
-      result.message = [`Flight results reload attempt ${attempt}.`, result.message]
+      result.message = [`Search results reload attempt ${attempt}.`, result.message]
         .filter(Boolean)
         .join(" ");
     }
+    if (result.snapshot.url === destination) this.submitted = { result, names };
     return result;
   }
 

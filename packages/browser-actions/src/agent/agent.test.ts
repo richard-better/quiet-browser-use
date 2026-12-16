@@ -1148,7 +1148,7 @@ test("path mode leads with a checked route and saves one request for the same de
     const path = toolMode === "path";
     const prompt = systemPrompt({ toolMode, access: "public", maxSteps: 10 });
     assert.equal(prompt.includes("page.path("), path);
-    assert.equal(prompt.includes('await page.click("k3:e12"); await page.click("One way")'), !path);
+    assert.equal(prompt.includes('await page.click("k3:e12"); await page.click("Newest")'), !path);
     const site = shop();
     const codes = path
       ? ['await page.path("k1:e8","Blue kettle")']
@@ -3540,44 +3540,70 @@ test("workflow menu lookup stops if a delayed option appears on another origin",
   assert.equal(site.acts().length, 1);
 });
 
-for (const outcome of ["accepted", "rejected", "persistent error"]) {
-  const complete = outcome === "accepted";
-  test(`a public flight search retries at most three times and respects the finish verdict (${outcome})`, async () => {
-    const home = "https://www.google.com/travel/flights";
+for (const outcome of ["accepted", "rejected", "persistent error", "split form"]) {
+  const split = outcome === "split form";
+  const complete = outcome === "accepted" || split;
+  test(`a public catalog search retries at most three times and respects the finish verdict (${outcome})`, async () => {
+    const home = "https://shop.test";
     const batches: unknown[] = [];
     const site = shop();
     const browser: BrowserCapability = {
       async execute(name, input) {
         if (name !== "browser_batch") return site.capability.execute(name, input);
         batches.push((input as { actions: unknown[] }).actions);
+        if (split && batches.length === 1)
+          return {
+            status: "succeeded",
+            tab: "k1",
+            observation: {
+              url: home,
+              title: "Catalog",
+              id: "picker",
+              elements: [],
+              text: '- button "Close" [ref=k1:e2]',
+            },
+          };
+        const attempt = batches.length - Number(split);
         const text =
-          outcome === "persistent error" || batches.length < 4
-            ? `- generic [ref=k1:e1]: No results returned.
-- paragraph [ref=k1:e2]: Oops, something went wrong.
-- button "Reload" [ref=k1:e${batches.length + 8}]`
-            : `- combobox "Where from?" [ref=k1:e4]: Madrid
-- combobox "Where to?" [ref=k1:e5]: Lisbon
-- textbox "Departure" [ref=k1:e6]: Mon, May 10
-- button "Flight details. Leaves Madrid at noon" [ref=k1:e7]`;
+          outcome === "persistent error" || attempt < 4
+            ? `- generic [ref=k1:e1]: No matches
+- paragraph [ref=k1:e2]: Failed to load the catalog
+- button "Reload" [ref=k1:e${attempt + 8}]`
+            : `- combobox "Brand" [ref=k1:e4]: Acme
+- combobox "Category" [ref=k1:e5]: Books
+- status [ref=k1:e6]: 12 matches
+- link "Book" [ref=k1:e7]`;
         return {
           status: "succeeded",
           tab: "k1",
           observation: {
-            url: home + "/search?tfs=abc",
+            url: home + "/search?q=books",
             text,
             elements: [],
-            title: "Flights",
+            title: "Catalog",
             id: "results" + batches.length,
           },
         };
       },
     };
+    const type = { type: "type", name: "Category", text: "Books" };
     const { model } = scripted([
+      ...(split
+        ? [
+            () => ({
+              calls: [
+                call("page_act", {
+                  actions: [type, { type: "click", name: "Books", role: "option" }],
+                }),
+              ],
+            }),
+          ]
+        : []),
       () => ({
         calls: [
           call("page_act", {
             actions: [
-              { type: "type", name: "Where to?", text: "Lisbon" },
+              split ? { type: "click", ref: "k1:e2" } : type,
               { type: "click", role: "button", name: "Search" },
             ],
           }),
@@ -3589,17 +3615,17 @@ for (const outcome of ["accepted", "rejected", "persistent error"]) {
     const result = await agent({
       model,
       browser,
-      task: "Find flights to Lisbon. Stop when results are visible.",
+      task: "Find books. Stop when results are visible.",
       start: { url: home },
       checks: verdict.checks,
     }).run().result;
     assert.equal(result.status, complete ? "done" : "blocked");
     assert.equal(verdict.asked.finish.length, outcome === "persistent error" ? 0 : 1);
-    assert.deepEqual(batches.slice(1), [
+    assert.deepEqual(batches.slice(split ? 2 : 1), [
       [{ type: "click", target: "k1:e9" }],
       [{ type: "click", target: "k1:e10" }],
       [{ type: "click", target: "k1:e11" }],
     ]);
-    assert.equal(result.steps, complete ? 1 : 2);
+    assert.equal(result.steps, complete && !split ? 1 : 2);
   });
 }
