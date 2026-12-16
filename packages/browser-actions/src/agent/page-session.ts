@@ -23,6 +23,7 @@ import type {
   Snapshot,
 } from "../actions";
 import { openCapabilitySession } from "../capability-session";
+import { flightResultsRetry, flightResultsReport } from "./flight-results";
 import { VisualRecovery } from "./progress";
 import { compactObservation, leanObservation } from "./compact";
 import { resolveNamed, type NamedTarget } from "./named-target";
@@ -793,8 +794,40 @@ export class PageSession {
     });
   }
 
+  suggestedFinish(result: ActResult) {
+    if (
+      !this.applied ||
+      !this.public ||
+      this.handedOff ||
+      this.finishChecks ||
+      this.context.assigned
+    )
+      return;
+    return flightResultsReport(this.context.task, result);
+  }
+
   /** Runs `batchable` steps as one batch: no step of them needs a check or an approval. */
   async performBatch(steps: BatchStep[], signal: AbortSignal): Promise<ActResult> {
+    const source = this.latest?.url;
+    let result = await this.runBatch(steps, signal);
+    const destination = result.snapshot.url;
+    // The first refresh can itself return the same error. Recheck the new page and
+    // the public action policy before each click, without replaying the search.
+    for (let attempt = 1; attempt <= 2 && result.snapshot.url === destination; attempt++) {
+      const ref = flightResultsRetry(source, steps.at(-1), result);
+      if (!ref) break;
+      const retry: BatchStep[] = [{ action: { type: "click", ref } }];
+      if (!this.batchable(retry)) break;
+      signal.throwIfAborted();
+      result = await this.runBatch(retry, signal);
+      result.message = [`Flight results reload attempt ${attempt}.`, result.message]
+        .filter(Boolean)
+        .join(" ");
+    }
+    return result;
+  }
+
+  private async runBatch(steps: BatchStep[], signal: AbortSignal): Promise<ActResult> {
     const session = await this.open(signal);
     const key = JSON.stringify(steps);
     const before = this.state();

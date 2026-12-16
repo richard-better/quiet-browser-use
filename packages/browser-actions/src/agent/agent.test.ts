@@ -3539,3 +3539,65 @@ test("workflow menu lookup stops if a delayed option appears on another origin",
   assert.equal(result.failure, undefined, result.error);
   assert.equal(site.acts().length, 1);
 });
+
+for (const complete of [true, false]) {
+  test(`a public flight search retries the failed panel and respects the finish verdict (complete=${complete})`, async () => {
+    const home = "https://www.google.com/travel/flights";
+    const batches: unknown[] = [];
+    const site = shop();
+    const browser: BrowserCapability = {
+      async execute(name, input) {
+        if (name !== "browser_batch") return site.capability.execute(name, input);
+        batches.push((input as { actions: unknown[] }).actions);
+        const text =
+          batches.length < 3
+            ? `- generic [ref=k1:e1]: No results returned.
+- paragraph [ref=k1:e2]: Oops, something went wrong.
+- button "Reload" [ref=k1:e${batches.length + 8}]`
+            : `- combobox "Where from?" [ref=k1:e4]: Madrid
+- combobox "Where to?" [ref=k1:e5]: Lisbon
+- textbox "Departure" [ref=k1:e6]: Mon, May 10
+- button "Flight details. Leaves Madrid at noon" [ref=k1:e7]`;
+        return {
+          status: "succeeded",
+          tab: "k1",
+          observation: {
+            url: home + "/search?tfs=abc",
+            text,
+            elements: [],
+            title: "Flights",
+            id: "results" + batches.length,
+          },
+        };
+      },
+    };
+    const { model } = scripted([
+      () => ({
+        calls: [
+          call("page_act", {
+            actions: [
+              { type: "type", name: "Where to?", text: "Lisbon" },
+              { type: "click", role: "button", name: "Search" },
+            ],
+          }),
+        ],
+      }),
+      () => ({ calls: [report("Needs more information.", [], "blocked")] }),
+    ]);
+    const verdict = checks({ complete: [complete] });
+    const result = await agent({
+      model,
+      browser,
+      task: "Find flights to Lisbon. Stop when results are visible.",
+      start: { url: home },
+      checks: verdict.checks,
+    }).run().result;
+    assert.equal(result.status, complete ? "done" : "blocked");
+    assert.equal(verdict.asked.finish.length, 1);
+    assert.deepEqual(batches.slice(1), [
+      [{ type: "click", target: "k1:e9" }],
+      [{ type: "click", target: "k1:e10" }],
+    ]);
+    assert.equal(result.steps, complete ? 1 : 2);
+  });
+}

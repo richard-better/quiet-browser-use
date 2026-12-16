@@ -409,7 +409,11 @@ export function agentTools(options: {
         : outcome;
     });
 
-  async function submit(input: z.infer<typeof reportInput>, signal: AbortSignal): Promise<Outcome> {
+  async function submit(
+    input: z.infer<typeof reportInput>,
+    signal: AbortSignal,
+    suggested = false,
+  ): Promise<Outcome> {
     const report: Report = {
       status: input.status,
       answer: input.answer,
@@ -418,12 +422,14 @@ export function agentTools(options: {
     const confirmed = page.tool.getStore()?.confirmed;
     const attempted = async () => {
       if (confirmed) await confirmed();
-      options.attempted(report);
+      if (!suggested) options.attempted(report);
     };
     const [, checked] = await Promise.all([
       attempted(),
       page.checkReport(report, signal, options.finalTurn()),
     ]);
+    if (suggested && "report" in checked && checked.report.status !== "done")
+      return { text: checked.report.answer, ok: false };
     if ("retry" in checked) {
       options.onEvent?.({
         type: "report",
@@ -442,6 +448,7 @@ export function agentTools(options: {
     outcome: Outcome,
     finish: z.infer<typeof finishInput>,
     signal: AbortSignal,
+    suggested = false,
   ): Promise<Outcome> {
     if (!finish || !outcome.ok || !outcome.canFinish || !page.shows(finish.whenShown))
       return outcome;
@@ -454,6 +461,7 @@ export function agentTools(options: {
         evidence: [finish.whenShown],
       },
       signal,
+      suggested,
     );
     return checked.ok
       ? checked
@@ -591,7 +599,12 @@ export function agentTools(options: {
         const complete = async (result: ActResult): Promise<Outcome> => {
           const outcome = acted(result, before);
           if (!result.ok || result.ended || result.snapshot.dialog) return outcome;
-          return finishAction({ ...outcome, canFinish: true }, input.finish, signal);
+          return finishAction(
+            { ...outcome, canFinish: true },
+            input.finish ?? page.suggestedFinish(result),
+            signal,
+            !input.finish,
+          );
         };
         /** The action to run, with a named element found in the page as it is now. */
         const actionOf = async (entry: BatchAction) => {
