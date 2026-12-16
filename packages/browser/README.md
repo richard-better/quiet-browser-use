@@ -52,7 +52,7 @@ temporary directory that `stop` removes, no ad blocker, no tracing, and the defa
 | `credentials`    | none                                     | Saved logins the trusted sign-in step may fill (`CredentialAccess`).                                               |
 | `stateDirectory` | a temporary directory, removed by `stop` | Account profiles, site procedures and artifacts.                                                                   |
 | `adBlocker`      | none                                     | A Ghostery `PlaywrightBlocker` for every page of the service's own contexts; `loadAdBlocker(directory)` makes one. |
-| `humanInput`     | on                                       | Curved pointer paths, paced typing and eased scrolling instead of Playwright's direct input.                       |
+| `humanInput`     | on except batch clicks and typing        | Set true to pace batches too. False uses direct input including Playwright fill.                                   |
 | `tracer`         | no spans                                 | Receives a span per tool call and per stage (`Tracer`).                                                            |
 | `scrubber`       | `defaultScrubber`                        | Scrubs credentials from the request URLs and headers the browser reports (`Scrubber`).                             |
 

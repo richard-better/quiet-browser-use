@@ -158,9 +158,15 @@ export async function clickElement(
   target: ElementHandle,
   guard: Guard,
   signal?: AbortSignal,
-  options: { noWaitAfter?: boolean } = {},
+  options: { noWaitAfter?: boolean; paced?: boolean } = {},
 ): Promise<void> {
   const noWaitAfter = options.noWaitAfter ?? true;
+  if (options.paced === false) {
+    guard();
+    pointers.delete(page);
+    await target.click({ noWaitAfter });
+    return;
+  }
   const box = await aimableBox(target);
   const landing =
     box &&
@@ -300,7 +306,8 @@ async function isPlainText(target: ElementHandle): Promise<boolean> {
 
 /**
  * Replaces a plain text control's value by clicking into it, clearing it and typing one key at a time, 25 to
- * 90 ms apart. Returns false without sending anything for other controls (dates, pickers), long text and text
+ * 90 ms apart by default. Unpaced input retains focus and control checks for every key.
+ * Returns false without sending anything for other controls (dates, pickers), long text and text
  * with line breaks or tabs, which the caller fills in one step instead.
  *
  * Every key goes to whatever has focus, not to the field: a page may move focus after one character, and the
@@ -317,15 +324,16 @@ export async function typeText(
   text: string,
   guard: Guard,
   signal?: AbortSignal,
-  options: { followOverlay?: boolean } = {},
+  options: { followOverlay?: boolean; paced?: boolean } = {},
 ): Promise<boolean> {
   if (text.length > MAX_TYPED_LENGTH || /[\t\n\r\v\f]/.test(text)) return false;
   if (!(await isPlainText(target))) return false;
-  await clickElement(page, target, guard, signal);
+  const paced = options.paced ?? true;
+  await clickElement(page, target, guard, signal, { paced });
   const overlay = options.followOverlay ? await overlayField(target) : null;
   const field = overlay ?? target;
   try {
-    return await typeInto(page, field, text, guard, signal);
+    return await typeInto(page, field, text, guard, paced, signal);
   } finally {
     await overlay?.dispose().catch(() => {});
   }
@@ -356,6 +364,7 @@ async function typeInto(
   target: ElementHandle,
   text: string,
   guard: Guard,
+  paced: boolean,
   signal?: AbortSignal,
 ): Promise<boolean> {
   const guardFocus = async () => {
@@ -373,7 +382,7 @@ async function typeInto(
   await guardFocus();
   await page.keyboard.press("Backspace");
   for (const [index, character] of [...text].entries()) {
-    if (index > 0) await sleep(randomBetween(25, 90), undefined, { signal });
+    if (paced && index > 0) await sleep(randomBetween(25, 90), undefined, { signal });
     await guardFocus();
     // Playwright names only keys of its US layout; anything else goes in as text.
     if (/^[a-zA-Z0-9]$/.test(character)) await page.keyboard.press(character);

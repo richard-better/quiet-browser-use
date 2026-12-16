@@ -288,7 +288,8 @@ export type BrowserModuleOptions = {
   adBlocker?: PlaywrightBlocker;
   /**
    * Moves the pointer and types the way a person does (curved paths, paced keys, eased scrolls).
-   * Off, actions use Playwright's direct input, which is faster but easier for sites to flag.
+   * By default batches use direct clicks and unpaced keys. True paces batches too.
+   * False uses Playwright's direct input, including fill instead of individual keys.
    */
   humanInput?: boolean;
   /** Encodes failure recordings. Tests substitute it to read the frames a recording was made from. */
@@ -2120,8 +2121,9 @@ export class BrowserModule {
     action: BrowserAction,
     signal?: AbortSignal,
     observeAfter = true,
-    nextNamed?: BrowserNamedBatchAction["named"],
+    batch?: { nextNamed: boolean },
   ): Promise<BrowserResult> {
+    const fastBatch = batch !== undefined && this.options.humanInput === undefined;
     const page = tab.page;
     const revision = tab.revision;
     const interruptions = tab.interruptions;
@@ -2409,7 +2411,8 @@ export class BrowserModule {
               else if (retryCoveredClick)
                 coveredClickRecipient = await clickCoveredCentre(page, target!, guard);
               else if (coveredPoint) await page.mouse.click(coveredPoint.x, coveredPoint.y);
-              else if (this.humanInput) await clickElement(page, target!, guard, signal);
+              else if (this.humanInput)
+                await clickElement(page, target!, guard, signal, { paced: !fastBatch });
               else await target!.click({ noWaitAfter: true });
               break;
             case "check":
@@ -2463,6 +2466,7 @@ export class BrowserModule {
                   (await pointerReachesField(target!)) &&
                   (await typeText(page, target!, action.text, guard, signal, {
                     followOverlay: true,
+                    paced: !fastBatch,
                   }))
                 )
               )
@@ -2619,7 +2623,7 @@ export class BrowserModule {
         }
         this.checkControl(task, tab, signal);
         // A named next step already waits for its own visible target, including custom suggestions.
-        if (action.type === "fill" && !nextNamed) await waitForSuggestions(target!);
+        if (action.type === "fill" && !batch?.nextNamed) await waitForSuggestions(target!);
         if (observeAfter) this.unsettle(tab);
         else {
           tab.visual = undefined;
@@ -2911,14 +2915,9 @@ export class BrowserModule {
           }
           completed = this.options.procedures?.prepare(tab.id, action, this.artifacts(task));
           last = action;
-          return this.perform(
-            task,
-            tab,
-            action,
-            batchSignal,
-            false,
-            next && "named" in next ? next.named : undefined,
-          );
+          return this.perform(task, tab, action, batchSignal, false, {
+            nextNamed: !!next && "named" in next,
+          });
         };
         const action = "named" in step ? await onNamed(step.named) : step;
         if ("skip" in action) {

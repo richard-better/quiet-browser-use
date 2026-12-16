@@ -36,7 +36,7 @@ export type StartBrowserOptions = {
   stateDirectory?: string;
   /** Filters every page the service's own contexts load (see `loadAdBlocker`). Absent, none. */
   adBlocker?: PlaywrightBlocker;
-  /** Human-like pointer and typing; absent, on. See `BrowserModuleOptions.humanInput`. */
+  /** Pace clicks and typing even in batches. See `BrowserModuleOptions.humanInput`. */
   humanInput?: boolean;
   /** Receives the browser's spans and joins them to a request's `traceparent`. Absent, none. */
   tracer?: Tracer;

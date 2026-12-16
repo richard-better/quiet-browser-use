@@ -26,7 +26,7 @@ after(async () => {
   await fixture?.close();
   if (directory) await rm(directory, { recursive: true, force: true });
 });
-async function setup(html: string, humanInput = true) {
+async function setup(html: string, humanInput?: boolean) {
   const context = await browser.newContext();
   const module = new BrowserModule({
     sessions: testSessions({
@@ -67,6 +67,54 @@ async function setup(html: string, humanInput = true) {
     },
   };
 }
+
+for (const humanInput of [undefined, true]) {
+  test(`batch clicks use ${humanInput ? "explicitly paced" : "direct"} pointer input`, async () => {
+    const s = await setup(
+      `<button onclick="this.textContent='Ready'">Start</button>
+       <button style="margin-left:400px" onclick="this.textContent='Done'">Finish</button>
+       <script>document.onmousemove = event => {
+         if (event.clientX > 100 && event.clientX < 400) document.body.dataset.crossed = "yes"
+       }</script>`,
+      humanInput,
+    );
+    try {
+      const result = await s.capability.execute("browser_batch", {
+        tab: s.tab,
+        actions: [
+          { type: "click", target: s.ref("Start") },
+          { type: "click", target: s.ref("Finish") },
+        ],
+      });
+      assert.equal(result.status, "succeeded", result.message);
+      // Both the actionability trial and click can move to the target. Only a paced path
+      // sends mouse events in the gap between the buttons.
+      const crossed = await s.page.locator("body").getAttribute("data-crossed");
+      assert.equal(crossed, humanInput ? "yes" : null);
+    } finally {
+      await s.close();
+    }
+  });
+}
+
+test("default batch enters keys in the overlay and stops when focus leaves it", async () => {
+  const s = await setup(
+    `<input aria-label="City" onclick="document.querySelector('#overlay').focus()">
+     <input id="overlay" oninput="if(this.value === 'Zu') document.querySelector('#other').focus()">
+     <input id="other">`,
+  );
+  try {
+    const result = await s.capability.execute("browser_batch", {
+      tab: s.tab,
+      actions: [{ type: "fill", target: s.ref("City"), text: "Zurich" }],
+    });
+    assert.notEqual(result.status, "succeeded");
+    assert.equal(await s.page.locator("#overlay").inputValue(), "Zu");
+    assert.equal(await s.page.locator("#other").inputValue(), "");
+  } finally {
+    await s.close();
+  }
+});
 
 test("batch fills independent grounded fields and submits with one final observation", async () => {
   const s = await setup(
