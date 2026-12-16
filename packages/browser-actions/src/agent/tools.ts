@@ -574,7 +574,7 @@ export function agentTools(options: {
     ),
     tool(
       "page_run",
-      'Run a short program on one site using a ref or name in the first step and live names thereafter, including across same-origin navigation. Steps: {click:"Products",role?}, {drag:"Card",to:"Done",role?}, {fill:"Search",text:"tea",submit:true}, {waitFor:"Results"}, {scrollUntil:"Reviews"}. Add ifShown:"literal text" to skip a step unless present in the current snapshot. Stops on failure or after 12 actions. extract:["Price","Rating"] returns matching evidence from the whole final page instead of the snapshot.',
+      'Run a short program on one site using a ref or name in the first step and live names thereafter, including across same-origin navigation. Steps: {click:"Products",role?}, {drag:"Card",to:"Done",role?}, {fill:"Search",text:"tea",submit:true}, {check:"In stock",checked:true}, {select:"Sort",values:["Newest"]} for a native select, {waitFor:"Results"} or {waitFor:["Results","No matches"]} for the first visible alternative, {scrollUntil:"Reviews"}. Add ifShown:"literal text" to skip a step unless present in the current snapshot. Stops on failure or after 12 actions. extract:["Price","Rating"] returns matching evidence from the whole final page instead of the snapshot.',
       program,
       async (input, id, signal) => {
         guard.stop();

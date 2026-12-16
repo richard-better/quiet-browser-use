@@ -26,7 +26,7 @@ import type { BrowserAgentEvent } from "./tools";
  * field and a submit button, and the detail page. Submitting records the reference and shows a
  * receipt; the confirm button opens a native dialog first.
  */
-function shop() {
+function shop(extraControls: string[] = []) {
   const calls: { name: BrowserToolName; input: Record<string, unknown> }[] = [];
   const submissions: string[] = [];
   let url = "https://shop.test/";
@@ -47,6 +47,7 @@ function shop() {
           '- button "Submit order" [ref=k1:e3]',
           '- button "Confirm order" [ref=k1:e4]',
           '- button "Show more" [ref=k1:e8]',
+          ...extraControls,
           ...(receipt ? [`- status [ref=k1:e5]: Receipt: ${receipt}`] : []),
         ].join("\n"),
     elements: [],
@@ -3629,3 +3630,38 @@ for (const outcome of ["accepted", "rejected", "persistent error", "split form"]
     assert.equal(result.steps, complete && !split ? 1 : 2);
   });
 }
+
+test("page_run branches on alternatives and applies live checkbox and select targets in one turn", async () => {
+  const site = shop(['- checkbox "In stock" [ref=k1:e10]', '- combobox "Sort" [ref=k1:e11]']);
+  const { model } = scripted([
+    () => ({ calls: [open] }),
+    () => ({
+      calls: [
+        call("page_run", {
+          steps: [
+            { waitFor: ["In stock", "Sold out"] },
+            { click: "Submit order", ifShown: "Sold out" },
+            { check: "In stock", checked: true, ifShown: "In stock" },
+            { select: "Sort", values: ["Newest"] },
+          ],
+        }),
+      ],
+    }),
+    ({ results }) => {
+      assert.match(results.at(-1)!, /Skipped step 2/);
+      return { calls: [report("Filtered")] };
+    },
+  ]);
+  await agent({ model, browser: site.capability }).run().result;
+  assert.deepEqual(
+    site
+      .acts()
+      .map((c) => c.input.action)
+      .filter((a) => (a as { type: string }).type !== "navigate"),
+    [
+      { type: "check", target: "k1:e10", checked: true },
+      { type: "select", target: "k1:e11", values: ["Newest"] },
+    ],
+  );
+  assert.deepEqual(site.submissions, []);
+});

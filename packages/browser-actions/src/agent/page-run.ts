@@ -20,7 +20,17 @@ export const program = z.object({
           submit: z.boolean().optional(),
           ...conditional,
         }),
-        z.strictObject({ waitFor: literal, ...conditional }),
+        z.strictObject({
+          check: literal,
+          checked: z.boolean(),
+          role: literal.optional(),
+          ...conditional,
+        }),
+        z.strictObject({ select: literal, values: z.array(literal).min(1), ...conditional }),
+        z.strictObject({
+          waitFor: z.union([literal, z.array(literal).min(1).max(5)]),
+          ...conditional,
+        }),
         z.strictObject({ scrollUntil: literal, ...conditional }),
       ]),
     )
@@ -107,7 +117,7 @@ export async function runPage(
     checkPage();
   };
 
-  /** The ref of a drag's end: given as a ref, or found now by its name and role. */
+  /** A current control's ref: given as a ref, or found now by its name and role. */
   const locate = async (target: string, role?: string) => {
     if (SNAPSHOT_REF.test(target)) return target;
     const found = await page.named({ name: target, role }, false, signal);
@@ -131,8 +141,25 @@ export async function runPage(
           await perform({ type: "scroll", direction: "down" });
         }
       } else if ("waitFor" in step) {
-        if (!page.shows(step.waitFor))
+        const alternatives = typeof step.waitFor === "string" ? [step.waitFor] : step.waitFor;
+        if (!alternatives.some((text) => page.shows(text)))
           await perform({ type: "wait", text: step.waitFor, timeoutMs: 5000 });
+      } else if ("check" in step || "select" in step) {
+        const target = "check" in step ? step.check : step.select;
+        if (i !== 0 && SNAPSHOT_REF.test(target))
+          throw new Error("After the first step, use a live name instead of a ref.");
+        if ("check" in step)
+          await perform({
+            type: "check",
+            ref: await locate(step.check, step.role),
+            checked: step.checked,
+          });
+        else
+          await perform({
+            type: "select",
+            ref: await locate(step.select, "combobox"),
+            values: step.values,
+          });
       } else if ("drag" in step) {
         if (i !== 0 && [step.drag, step.to].some((end) => SNAPSHOT_REF.test(end)))
           throw new Error("After the first step, use a live name instead of a ref.");
