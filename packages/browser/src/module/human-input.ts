@@ -330,7 +330,7 @@ export async function typeText(
   if (!(await isPlainText(target))) return false;
   const paced = options.paced ?? true;
   await clickElement(page, target, guard, signal, { paced });
-  const overlay = options.followOverlay ? await overlayField(target) : null;
+  const overlay = options.followOverlay ? await overlayField(target, !paced) : null;
   const field = overlay ?? target;
   try {
     return await typeInto(page, field, text, guard, paced, signal);
@@ -340,11 +340,29 @@ export async function typeText(
 }
 
 /** The text field the page moved focus to, away from `target`; null when focus stayed or `target` is a password. */
-async function overlayField(target: ElementHandle): Promise<ElementHandle | null> {
-  const handle = await target.evaluateHandle((node) => {
+async function overlayField(
+  target: ElementHandle,
+  waitForEditor: boolean,
+): Promise<ElementHandle | null> {
+  const handle = await target.evaluateHandle(async (node, wait) => {
     if (node instanceof HTMLInputElement && node.type === "password") return null;
     let active = node.ownerDocument?.activeElement ?? null;
     while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+    // A picker can replace its input on the next paint. Never follow a delayed transfer
+    // to an unrelated field, or follow focus after typing has started.
+    const label = node instanceof Element && node.getAttribute("aria-label");
+    if (wait && label && active === node) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 50);
+        requestAnimationFrame(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+      active = node.ownerDocument?.activeElement ?? null;
+      while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+      if (active?.getAttribute("aria-label") !== label) return null;
+    }
     if (!active || active === node || node.contains(active)) return null;
     const text =
       active instanceof HTMLTextAreaElement ||
@@ -352,7 +370,7 @@ async function overlayField(target: ElementHandle): Promise<ElementHandle | null
         ["text", "search", "email", "url", "tel", "number"].includes(active.type)) ||
       (active instanceof HTMLElement && active.isContentEditable);
     return text ? active : null;
-  });
+  }, waitForEditor);
   const element = handle.asElement();
   if (!element) await handle.dispose();
   return element;

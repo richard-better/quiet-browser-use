@@ -97,6 +97,23 @@ for (const humanInput of [undefined, true]) {
   });
 }
 
+test("batch typing waits for a picker to focus its same-label editor on the next frame", async () => {
+  const s = await setup(
+    `<input aria-label="Departure" onclick="requestAnimationFrame(() => { this.hidden = true; const editor = document.querySelector('#editor'); editor.hidden = false; editor.focus() })">
+     <input id="editor" aria-label="Departure" hidden>`,
+  );
+  try {
+    const result = await s.capability.execute("browser_batch", {
+      tab: s.tab,
+      actions: [{ type: "fill", target: s.ref("Departure"), text: "January 15, 2027" }],
+    });
+    assert.equal(result.status, "succeeded", result.message);
+    assert.equal(await s.page.locator("#editor").inputValue(), "January 15, 2027");
+  } finally {
+    await s.close();
+  }
+});
+
 test("default batch enters keys in the overlay and stops when focus leaves it", async () => {
   const s = await setup(
     `<input aria-label="City" onclick="document.querySelector('#overlay').focus()">
