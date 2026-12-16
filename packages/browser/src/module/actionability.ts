@@ -10,6 +10,10 @@ import type { ElementHandle, Page } from "patchright";
  * or loaded anew, or the handle was let go.
  */
 export function elementGone(error: Error) {
+  // Patchright can lose the handle while checking a field on a live page.
+  // Only a named step in the same document can resolve it again before input.
+  if (/waitForElementState: Target page, context or browser has been closed/i.test(error.message))
+    return true;
   return /JSHandle is disposed|Execution context was destroyed|Element is not attached to the DOM|Frame was detached|Could not find object with given id/i.test(
     error.message,
   );

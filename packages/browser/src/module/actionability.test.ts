@@ -25,3 +25,9 @@ test("an element whose object the browser no longer has is gone", () => {
     true,
   );
 });
+
+test("a lost handle during a state check is distinct from an interrupted click", () => {
+  const message = "Target page, context or browser has been closed";
+  assert.equal(elementGone(new Error("waitForElementState: " + message)), true);
+  assert.equal(elementGone(new Error("click: " + message)), false);
+});
