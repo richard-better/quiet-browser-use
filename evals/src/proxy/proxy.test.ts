@@ -496,3 +496,31 @@ test("an agent's own check is metered but is neither evidence nor an action", as
   });
   expect(scope.close()).toMatchObject({ calls: 1, environment: [], actions: [] });
 });
+
+test("only acting calls use a run's socket and the ledger times visible output", async () => {
+  const codex = await upstream();
+  let sends = 0;
+  const { scope, ledger } = await proxyFor(codex.url, 5, {
+    async agentSocket(body) {
+      sends++;
+      return fetch(codex.url + "/responses", { method: "POST", body });
+    },
+  });
+  for (const check of [false, true]) {
+    const response = await fetch(scope.responsesUrl + "/responses", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + scope.token,
+        "content-type": "application/json",
+        ...(check ? { "x-bench-purpose": "check" } : {}),
+      },
+      body: JSON.stringify({ model: "gpt-6.1-sol", input: "Reply OK" }),
+    });
+    expect(response.status).toBe(200);
+    await response.text();
+  }
+  expect(sends).toBe(1);
+  const rows = await ledger();
+  expect(rows.map((r) => r.transport)).toEqual(["websocket", "http"]);
+  expect(rows.every((r) => r.usageReported && r.firstDeltaMs !== undefined)).toBe(true);
+});

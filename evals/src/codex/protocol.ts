@@ -152,7 +152,7 @@ export class ResponseStream {
   #failure: ResponseEvent | undefined;
 
   /** Takes one event's data; returns the data to forward to a Responses client, if any. */
-  accept(data: string): string | undefined {
+  accept(data: string, onDelta?: (type: string, delta: string) => void): string | undefined {
     let value: unknown;
     try {
       value = JSON.parse(data);
@@ -162,6 +162,7 @@ export class ResponseStream {
     const parsed = responseEvent.safeParse(value);
     if (!parsed.success) return data;
     const event = parsed.data;
+    if (typeof event.delta === "string") onDelta?.(event.type, event.delta);
     if (event.type === "response.output_item.done")
       this.#items.push({ index: event.output_index ?? this.#items.length, item: event.item });
     if (event.type === "response.failed" || event.type === "error") this.#failure = event;

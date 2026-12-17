@@ -218,9 +218,6 @@ if (process.argv.includes("--live")) {
   const socket =
     fast || compareTransport ? await connectRealtime(credential, promptCacheKey) : undefined;
   const proxy = await startProxy({
-    responsesTransport(body, signal) {
-      return useSocket ? socket!.request(body, signal) : undefined;
-    },
     upstream: CODEX_BASE_URL,
     onResponseStage(stage) {
       if (stage === "sent") delete stages.headers;
@@ -234,7 +231,12 @@ if (process.argv.includes("--live")) {
   const scope = proxy.open(
     { run: "reaction", arm: "quiet-agent", scenario: "reaction", repetition: 1 },
     directory,
-    { serviceTier: "priority" },
+    {
+      serviceTier: "priority",
+      async agentSocket(body, signal) {
+        return useSocket ? socket!.request(body, signal) : undefined;
+      },
+    },
   );
   try {
     const access = quietAgentModel({

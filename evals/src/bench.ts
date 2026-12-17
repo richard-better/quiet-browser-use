@@ -39,6 +39,7 @@ import { browseArm } from "./arms/browse";
 import { quietArm } from "./arms/quiet";
 import { baseAgentArm, commitOf } from "./arms/base";
 import { quietAgentArm, agentArm } from "./arms/quiet-agent";
+import { connectRealtime } from "./codex/realtime-socket";
 import { CODEX_BASE_URL, type CodexCredential } from "./codex/protocol";
 import { CHAT_EFFORTS, dialectOf, OPENCODE_GO_BASE_URL, RESPONSES_EFFORTS } from "./chat/protocol";
 import { readOpenCodeKey } from "./opencode-key";
@@ -126,6 +127,7 @@ const { values } = parseArgs({
     effort: { type: "string" },
     "service-tier": { type: "string", default: "default" },
     "max-steps": { type: "string" },
+    "agent-socket": { type: "boolean", default: false },
     headed: { type: "boolean", default: false },
     upstream: { type: "string", default: "live" },
     dataset: { type: "string", default: DEFAULT_DATASET_PATH },
@@ -212,6 +214,7 @@ const options = z
       .min(2)
       .max(100)
       .default(suite === "online-mind2web" ? ONLINE_MAX_STEPS : 25),
+    "agent-socket": z.boolean(),
     headed: z.boolean(),
     upstream: z.enum(["live", "fake"]),
     "judge-model": z.string().min(1),
@@ -237,6 +240,11 @@ if (selection)
 
 /** How the agents' model is reached: Chat Completions on OpenCode Go, or Responses on Codex. */
 const dialect = dialectOf(options.model);
+if (
+  options["agent-socket"] &&
+  (dialect !== "responses" || options.upstream !== "live" || !options.arms.includes("quiet-agent"))
+)
+  throw Error("--agent-socket requires quiet-agent on the live Responses backend");
 if (dialect === "chat") {
   const unsupported = options.arms.filter((arm) => !CHAT_CAPABLE.includes(arm));
   if (unsupported.length)
@@ -489,6 +497,7 @@ await writeFile(
     {
       startedAt,
       revision: git("rev-parse", "HEAD"),
+      ...(options["agent-socket"] ? { agentSocket: "quiet-agent" } : {}),
       dirty: Boolean(git("status", "--porcelain", "--", ".")),
       suite,
       upstream: fake ? "fake" : agentUpstream,
@@ -644,10 +653,20 @@ async function runOne(planned: PlannedRun) {
     ? new BrowserObserver(wrapper.launchLog, traceDirectory)
     : undefined;
   await observer?.start();
+  const useSocket = options["agent-socket"] && planned.arm === "quiet-agent";
+  let socket: ReturnType<typeof connectRealtime> | undefined;
   const scope = proxy.open(
     { run, arm: planned.arm, scenario: planned.scenario, repetition: planned.repetition },
     traceDirectory,
     {
+      ...(useSocket
+        ? {
+            agentSocket: async (body: string, signal: AbortSignal) => {
+              const connection = await socket;
+              return connection?.request(body, signal);
+            },
+          }
+        : {}),
       ...(observer ? { beforeForward: (request: number) => observer.look(request) } : {}),
       ...serviceTier,
     },
@@ -657,6 +676,10 @@ async function runOne(planned: PlannedRun) {
   const started = Date.now();
   let result: ArmResult;
   try {
+    if (useSocket && credential) {
+      socket = connectRealtime(credential, crypto.randomUUID());
+      void socket.catch(() => {});
+    }
     result = await arms[planned.arm].run({
       task: prepared.text,
       model: options.model,
@@ -685,6 +708,10 @@ async function runOne(planned: PlannedRun) {
     };
   }
   const milliseconds = Date.now() - started;
+  await socket?.then(
+    (s) => s.close(),
+    () => {},
+  );
   const summary = scope.close();
   const looks = (await observer?.stop()) ?? [];
   const leftovers = stopLeftovers(directory);

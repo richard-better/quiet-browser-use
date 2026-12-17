@@ -53,39 +53,46 @@ const QUOTA_SPENT = /usage limit|quota|billing/iu;
 export type RunIdentity = { run: string; arm: string; scenario: string; repetition: number };
 
 /** One line of the ledger: a request the proxy received and what came of it. */
-export type LedgerEntry = RunIdentity & {
-  at: string;
-  sequence: number;
-  route: Route;
-  model: string;
-  effort: string | null;
-  /** The paid service tier a call asked for, such as `priority` (Codex's fast mode), metered at its price. */
-  serviceTier?: string;
-  outcome: "ok" | "refused-cap" | "upstream-error" | "stream-error" | "bad-request";
-  status: number;
-  inputTokens: number;
-  cachedInputTokens: number;
-  outputTokens: number;
-  /**
-   * False when the reply never said what it billed: the tokens and `usd` are then 0, and the
-   * spend cap counts the call at `unmeteredUsd` instead.
-   */
-  usageReported: boolean;
-  /** What the call cost by the usage its reply reported; 0 when it reported none. */
-  usd: number;
-  /**
-   * For a call whose reply reported no usage, what the spend cap counts it at: its bound, the
-   * most it could have billed. It is in `totalUsd`, never in an arm's cost.
-   */
-  unmeteredUsd?: number;
-  /** What the proxy held against the cap for this call before it was sent. */
-  reservedUsd: number;
-  /** The run's spend after this call as the spend cap counts it, all arms together. */
-  totalUsd: number;
-  milliseconds: number;
-  requestBytes: number;
-  error?: string;
+type ResponseTiming = {
+  transport?: "websocket" | "http";
+  firstDeltaMs?: number;
+  check?: boolean;
 };
+
+export type LedgerEntry = RunIdentity &
+  ResponseTiming & {
+    at: string;
+    sequence: number;
+    route: Route;
+    model: string;
+    effort: string | null;
+    /** The paid service tier a call asked for, such as `priority` (Codex's fast mode), metered at its price. */
+    serviceTier?: string;
+    outcome: "ok" | "refused-cap" | "upstream-error" | "stream-error" | "bad-request";
+    status: number;
+    inputTokens: number;
+    cachedInputTokens: number;
+    outputTokens: number;
+    /**
+     * False when the reply never said what it billed: the tokens and `usd` are then 0, and the
+     * spend cap counts the call at `unmeteredUsd` instead.
+     */
+    usageReported: boolean;
+    /** What the call cost by the usage its reply reported; 0 when it reported none. */
+    usd: number;
+    /**
+     * For a call whose reply reported no usage, what the spend cap counts it at: its bound, the
+     * most it could have billed. It is in `totalUsd`, never in an arm's cost.
+     */
+    unmeteredUsd?: number;
+    /** What the proxy held against the cap for this call before it was sent. */
+    reservedUsd: number;
+    /** The run's spend after this call as the spend cap counts it, all arms together. */
+    totalUsd: number;
+    milliseconds: number;
+    requestBytes: number;
+    error?: string;
+  };
 
 export type ScopeSummary = {
   calls: number;
@@ -121,6 +128,8 @@ export type ProxyScope = {
 
 /** What a scope may change about how its requests are handled. */
 export type ScopeOptions = {
+  /** Exclusive to this run's acting model. Checks and grading keep their own transport. */
+  agentSocket?: (body: string, signal: AbortSignal) => Promise<Response | undefined>;
   /** The one model this scope may ask for; the proxy's own by default. */
   model?: string;
   /**
@@ -137,6 +146,7 @@ export type ScopeOptions = {
 };
 
 type Scope = {
+  agentSocket?: ScopeOptions["agentSocket"];
   identity: RunIdentity;
   traceDirectory: string;
   model: string;
@@ -222,8 +232,6 @@ export async function startProxy(options: {
   model: string;
   meter: SpendMeter;
   ledgerPath: string;
-  /** Optional serialized Responses transport for the local reaction benchmark. */
-  responsesTransport?: (body: string, signal: AbortSignal) => Response | undefined;
   onResponseStage?: (stage: "sent" | "headers") => void;
   /** Called once, when the first request is refused for the cap. */
   onCapReached?: (error: SpendCapReached) => void;
@@ -272,6 +280,7 @@ export async function startProxy(options: {
 
   /** One received request, once its scope is known: what both dialects' handling shares. */
   type Call = {
+    timing?: ResponseTiming;
     scope: Scope;
     route: Route;
     number: number;
@@ -396,6 +405,7 @@ export async function startProxy(options: {
         usd: usage ? costOf(price, usage) : 0,
         ...(usage ? {} : { unmeteredUsd: costOf(price, worst) }),
         reservedUsd: held.usd,
+        ...call.timing,
         milliseconds: Date.now() - started,
         requestBytes,
         ...(error ? { error } : {}),
@@ -599,10 +609,16 @@ export async function startProxy(options: {
     const number = call.number;
 
     let upstream: Response;
+    const dispatched = performance.now();
+    options.onResponseStage?.("sent");
     try {
-      options.onResponseStage?.("sent");
+      const socketResponse =
+        !check && scope.agentSocket
+          ? await scope.agentSocket(upstreamText, abort.signal)
+          : undefined;
+      call.timing = { transport: socketResponse ? "websocket" : "http", check };
       upstream =
-        options.responsesTransport?.(upstreamText, abort.signal) ??
+        socketResponse ??
         (await fetch(`${options.upstream}/responses`, {
           method: "POST",
           headers: {
@@ -653,7 +669,16 @@ export async function startProxy(options: {
       });
     const forward = (payloads: string[]) => {
       for (const data of payloads) {
-        const event = stream.accept(data);
+        const event = stream.accept(data, (type, delta) => {
+          if (
+            call.timing &&
+            call.timing.firstDeltaMs === undefined &&
+            delta &&
+            (type === "response.output_text.delta" ||
+              type === "response.function_call_arguments.delta")
+          )
+            call.timing.firstDeltaMs = performance.now() - dispatched;
+        });
         if (route === "responses" && clientStreams && event !== undefined)
           response.write(sseFrame(event));
       }
@@ -738,6 +763,7 @@ export async function startProxy(options: {
         traceDirectory,
         model,
         price: model === options.model ? defaultPrice : listedPrice(model),
+        agentSocket: scopeOptions.agentSocket,
         ...(scopeOptions.beforeForward ? { beforeForward: scopeOptions.beforeForward } : {}),
         ...(scopeOptions.serviceTier ? { serviceTier: scopeOptions.serviceTier } : {}),
         summary: {
