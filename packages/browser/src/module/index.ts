@@ -1406,7 +1406,8 @@ export class BrowserModule {
       timeout,
       again,
       localSince,
-    }: { timeout?: number; again?: true | "recent"; localSince?: number } = {},
+      reveal,
+    }: { timeout?: number; again?: true | "recent"; localSince?: number; reveal?: boolean } = {},
   ) {
     const started = performance.now();
     const { quietAt, settledAt } = tab.network;
@@ -1439,7 +1440,11 @@ export class BrowserModule {
     for (;;) {
       const now = performance.now();
       const local = localSince !== undefined && tab.network.committed < localSince;
-      const windowMs = local && tab.network.activity < localSince ? 40 : SETTLE_QUIET_MILLISECONDS;
+      // Only reveals get a shorter idle window by default. A click may start a delayed request.
+      const windowMs =
+        local && (reveal || this.options.adaptiveSettle) && tab.network.activity < localSince
+          ? 40
+          : SETTLE_QUIET_MILLISECONDS;
       const quiet =
         tab.network.pending.size === 0 && now - Math.max(started, tab.network.activity) >= windowMs;
       if (quiet) {
@@ -1454,7 +1459,7 @@ export class BrowserModule {
       const pollingGap =
         timeout === undefined &&
         tab.network.busy &&
-        now - started >= (local ? 100 : 2 * SETTLE_QUIET_MILLISECONDS) &&
+        now - started >= (local ? 1 : 2) * SETTLE_QUIET_MILLISECONDS &&
         tab.network.pending.size === 0 &&
         now - tab.network.activity >= 20;
       if (pollingGap || now - started >= limit) {
@@ -1472,12 +1477,21 @@ export class BrowserModule {
    * drawing waits only for the time the network left of its cap, so a page never waits longer
    * than before for both. A warning for the result when the page was still scrolling.
    */
-  private async settleInput(tab: Tab, signal?: AbortSignal, localSince?: number) {
+  private async settleInput(tab: Tab, signal?: AbortSignal, localSince?: number, reveal = false) {
     const started = performance.now();
     const cap = tab.network.busy ? BUSY_SETTLE_MAX_MILLISECONDS : SETTLE_MAX_MILLISECONDS;
-    await this.settle(tab, signal, { localSince });
+    const remaining = () => cap - (performance.now() - started);
+    const quiet = await this.settle(tab, signal, { localSince, reveal });
+    const activity = tab.network.activity;
     if (tab.dialog || tab.page.isClosed() || signal?.aborted) return undefined;
-    const { scrolling } = await pageQuiet(tab.page, cap - (performance.now() - started));
+    let { scrolling } = await pageQuiet(tab.page, remaining());
+    // A timer or scroll handler can start a request while the DOM is settling.
+    // Spend only the original budget and never restart a timed-out polling wait.
+    if (quiet && !scrolling && tab.network.activity > activity && remaining() > 0) {
+      await this.settle(tab, signal, { timeout: remaining() });
+      if (tab.dialog || tab.page.isClosed() || signal?.aborted) return undefined;
+      ({ scrolling } = await pageQuiet(tab.page, remaining()));
+    }
     if (!tab.dialog) await animationsEnd(tab.page);
     return scrolling
       ? `The page was still scrolling ${SCROLL_MAX_MILLISECONDS / 1000} s after the action, so positions and screenshots may still change. Observe again before acting on where things are.`
@@ -2356,7 +2370,7 @@ export class BrowserModule {
         );
         // Nodes the input changes at once count towards the quiet window that follows it.
         if (inPage && !tab.dialog) await watchPage(page);
-        const localSince = this.options.adaptiveSettle && inPage ? performance.now() : undefined;
+        const localSince = inPage ? performance.now() : undefined;
         let stillScrolling: string | undefined;
         /** Which of several texts a wait found. */
         let waited: string | undefined;
@@ -2645,7 +2659,7 @@ export class BrowserModule {
             action.state === "enabled");
         if (observeAfter && !targetReady)
           stillScrolling = await this.timings.measure("settle", () =>
-            this.settleInput(tab, signal, localSince),
+            this.settleInput(tab, signal, localSince, action.type === "reveal"),
           );
         if (action.type === "scroll") {
           // Wheel dispatch returns before Chromium applies the scroll on its next frame.

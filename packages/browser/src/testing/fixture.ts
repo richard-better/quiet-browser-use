@@ -132,6 +132,12 @@ export async function createBrowserFixture() {
       response.end('<!doctype html><iframe src="/controls"></iframe>');
       return;
     }
+    if (path.pathname === "/delayed-request") {
+      response.end(`<!doctype html><title>Delayed request</title>
+        <button onclick="const o=document.querySelector('output');o.textContent='Saving';setTimeout(()=>fetch('/receipt').then(r=>r.text()).then(t=>o.textContent=t),60)">Save</button>
+        <output></output>`);
+      return;
+    }
     if (path.pathname === "/late-receipt") {
       // The receipt arrives after the click returns, as it does when a save goes over the network;
       // `/hold` is a request that never answers, like a long poll opened before the click.
