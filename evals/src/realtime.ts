@@ -14,11 +14,21 @@ import { startProxy } from "./proxy/proxy";
 import { parseCodexOAuth, readOwnerCodexOAuth } from "./owner-codex";
 import { CODEX_BASE_URL } from "./codex/protocol";
 import { quietAgentModel } from "./arms/agent-model";
-
+import { connectRealtime } from "./codex/realtime-socket";
+const fast = process.argv.includes("--text-socket");
+const combined = process.argv.includes("--compare-combined");
+const compareTransport = combined || process.argv.includes("--compare-transport");
+const compare = compareTransport || process.argv.includes("--compare-input");
+const pairs = combined ? 20 : 12;
+if (fast && compare) throw Error("Choose either --text-socket or a comparison");
+if ((fast || compare) && !process.argv.includes("--live"))
+  throw Error("Model experiments require --live");
+let useSocket = false;
+const stages: Partial<Record<"sent" | "headers", number>> = {};
 const model = "gpt-6.1-terra";
 const directory = join(".quiet", "realtime", crypto.randomUUID());
 const names = ["Maple", "Cedar", "Ash", "Oak", "Birch", "Pine"];
-async function trial(browser: Browser, index: number, access?: BrowserAgentModel) {
+async function trial(browser: Browser, index: number, image: boolean, access?: BrowserAgentModel) {
   const reveal = index % 2 === 1;
   const target = names[index % names.length]!;
   const task = "Click " + target;
@@ -128,7 +138,13 @@ async function trial(browser: Browser, index: number, access?: BrowserAgentModel
           yield ref ? "click " + ref + ";" : "wait;";
           return;
         }
-        for await (const delta of realtimeDecision(access, task, refs, jpeg, signal)) {
+        for await (const delta of realtimeDecision(
+          access,
+          task,
+          refs,
+          image ? jpeg : undefined,
+          signal,
+        )) {
           if (delta && !firstDeltaMs) firstDeltaMs = performance.now() - requested;
           yield delta;
         }
@@ -140,6 +156,11 @@ async function trial(browser: Browser, index: number, access?: BrowserAgentModel
     console.log(
       JSON.stringify({
         index,
+        image,
+        transport: useSocket ? "ws" : "http",
+        ...Object.fromEntries(
+          Object.entries(stages).map(([stage, time]) => [stage + "Ms", time - requested]),
+        ),
         mode: access ? "terra" : "scripted",
         trigger: reveal ? "reveal" : "instruction",
         calls,
@@ -164,7 +185,13 @@ async function run(access?: BrowserAgentModel) {
     ],
   });
   try {
-    for (let i = 0; i < 6; i++) await trial(browser, i, access);
+    for (let i = 0; i < (compare ? pairs : 6); i++) {
+      const baselineFirst = i % 4 < 2;
+      for (const baseline of compare ? [baselineFirst, !baselineFirst] : [true]) {
+        useSocket = fast || (compareTransport && !baseline);
+        await trial(browser, i, !fast && (baseline || (compareTransport && !combined)), access);
+      }
+    }
   } finally {
     await browser.close();
   }
@@ -175,15 +202,31 @@ if (process.argv.includes("--live")) {
   const paid = startPaidRun({
     name: "Local click reaction",
     plan: [
-      { model: meteredModel(model, "priority"), calls: 24, inputTokens: 1300, outputTokens: 20 },
+      {
+        model: meteredModel(model, "priority"),
+        calls: compare ? pairs * 8 : 24,
+        inputTokens: 1300,
+        outputTokens: 20,
+      },
     ],
     managed: { install: () => () => {}, summary: () => summary() },
   });
   const meter = new SpendMeter(paid.cap);
   summary = () => meter.summary();
+  const credential = parseCodexOAuth(process.env.CODEX_OAUTH || (await readOwnerCodexOAuth()));
+  const promptCacheKey = crypto.randomUUID();
+  const socket =
+    fast || compareTransport ? await connectRealtime(credential, promptCacheKey) : undefined;
   const proxy = await startProxy({
+    responsesTransport(body, signal) {
+      return useSocket ? socket!.request(body, signal) : undefined;
+    },
     upstream: CODEX_BASE_URL,
-    credential: parseCodexOAuth(process.env.CODEX_OAUTH || (await readOwnerCodexOAuth())),
+    onResponseStage(stage) {
+      if (stage === "sent") delete stages.headers;
+      if (!useSocket || stage === "sent") stages[stage] = performance.now();
+    },
+    credential,
     model,
     meter,
     ledgerPath: join(directory, "ledger.jsonl"),
@@ -200,7 +243,7 @@ if (process.argv.includes("--live")) {
       model,
       reasoningEffort: "off",
       serviceTier: "priority",
-      promptCacheKey: crypto.randomUUID(),
+      promptCacheKey,
     });
     await run({
       ...access,
@@ -211,6 +254,7 @@ if (process.argv.includes("--live")) {
         }),
     });
   } finally {
+    socket?.close();
     scope.close();
     await proxy.stop();
     paid.close();

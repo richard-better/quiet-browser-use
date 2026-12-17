@@ -619,3 +619,32 @@ All twelve clicks were correct. The 18 requests cost an estimated $0.01863 with 
 reported cache hits. In the second batch the median time to first text was 767 ms,
 with another 4 ms median to a complete command. These are small local diagnostics
 with no paired baseline. They do not measure multi-step task speed or success.
+
+#### First visible text
+
+With `--live` and an approved cap, add `--text-socket` for six trials over a single
+preconnected Codex WebSocket with the accessibility read alone. The screencast still
+signals changes. Use this for controls identifiable by accessible names. Keep the
+default JPEG for visual cues such as color and position. Hosts using a socket-capable
+provider can pass `transport: "websocket"` and a stable session ID on the model
+access object to `realtimeDecision`, with `undefined` for the JPEG.
+
+The following flags pair each fixture with its HTTP + JPEG + accessibility baseline.
+Order reverses every two pairs to balance both trigger types. The proxy reserves
+and settles each request on both transports. Socket setup happens before timing.
+Time to first text starts at model invocation after the page read and ends at the
+first nonempty text delta for the click. It includes network and provider time.
+
+| Flag | Change | Pairs | Baseline median | Variant median | Faster pairs |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `--compare-input` | Omit JPEG | 12 | 882 ms | 812 ms | 7 |
+| `--compare-transport` | WebSocket | 12 | 936 ms | 885 ms | 8 |
+| `--compare-combined` | Both | 20 | 897 ms | 570 ms | 19 |
+
+On 2026-12-17 the combined comparison had a 327 ms median paired reduction
+(two-sided sign test p = 0.000040, treating pairs as independent). Median DOM
+click time fell from 972 to 652 ms. All 40 clicks were correct. A separate six-trial
+socket session had a 668 ms first-text median. Each batch shares a session and
+repeats six labels, so provider routing and correlation can affect the estimates.
+Neither individual comparison established a reliable gain. The 141 requests across
+all four batches reported zero cached tokens and cost an estimated $0.1131.
