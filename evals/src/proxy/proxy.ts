@@ -222,6 +222,9 @@ export async function startProxy(options: {
   model: string;
   meter: SpendMeter;
   ledgerPath: string;
+  /** Optional serialized Responses transport for the local reaction benchmark. */
+  responsesTransport?: (body: string, signal: AbortSignal) => Response | undefined;
+  onResponseStage?: (stage: "sent" | "headers") => void;
   /** Called once, when the first request is refused for the cap. */
   onCapReached?: (error: SpendCapReached) => void;
 }) {
@@ -597,22 +600,25 @@ export async function startProxy(options: {
 
     let upstream: Response;
     try {
-      upstream = await fetch(`${options.upstream}/responses`, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${credential.access}`,
-          "chatgpt-account-id": credential.accountId,
-          originator: "quiet-benchmark",
-          "OpenAI-Beta": "responses=experimental",
-          accept: "text/event-stream",
-          "content-type": "application/json",
-          ...(typeof request.headers["session-id"] === "string"
-            ? { "session-id": request.headers["session-id"] }
-            : {}),
-        },
-        body: upstreamText,
-        signal: abort.signal,
-      });
+      options.onResponseStage?.("sent");
+      upstream =
+        options.responsesTransport?.(upstreamText, abort.signal) ??
+        (await fetch(`${options.upstream}/responses`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${credential.access}`,
+            "chatgpt-account-id": credential.accountId,
+            originator: "quiet-benchmark",
+            "OpenAI-Beta": "responses=experimental",
+            accept: "text/event-stream",
+            "content-type": "application/json",
+            ...(typeof request.headers["session-id"] === "string"
+              ? { "session-id": request.headers["session-id"] }
+              : {}),
+          },
+          body: upstreamText,
+          signal: abort.signal,
+        }));
     } catch (error) {
       settle("stream-error", 502, undefined, String(error));
       if (!response.headersSent) {
@@ -635,6 +641,7 @@ export async function startProxy(options: {
       return;
     }
 
+    options.onResponseStage?.("headers");
     const stream = new ResponseStream();
     const splitter = new SseSplitter();
     const raw: Buffer[] = [];
