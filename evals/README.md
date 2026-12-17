@@ -648,3 +648,30 @@ socket session had a 668 ms first-text median. Each batch shares a session and
 repeats six labels, so provider routing and correlation can affect the estimates.
 Neither individual comparison established a reliable gain. The 141 requests across
 all four batches reported zero cached tokens and cost an estimated $0.1131.
+
+### Online-Mind2Web transport comparison
+
+For an approved live comparison, add `--agent-socket` to a paired
+`--arms=quiet-agent,quiet-agent-base` run. The current agent opens a dedicated Codex
+Responses WebSocket per run during browser startup. Its step and finish checks, the
+base arm and WebJudge keep HTTP. Both arms read accessibility text and can request
+screenshots. The proxy ledger records the transport, check flag and milliseconds
+from upstream dispatch to the first nonempty text or tool argument delta. This
+excludes the observer and budget queue. Wall time includes agent startup.
+
+The 2026-12-17 batch `2026-12-17T22-47-50.930Z` compared `f427302` with `23ef2ba`
+on 15 reviewed tasks, two interleaved repetitions, concurrency 3, Terra 6.1
+priority at low effort. All 579 acting requests returned a timed delta.
+Both arms succeeded 25 times. HTTP had 3 failures and 2 blocked runs, the socket
+had 4 failures and 1 blocked run. Total metered spend including WebJudge was $5.88.
+
+| Metric | Pairs | Sites | Socket time relative to HTTP | 95% bootstrap interval | Two-sided p |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First output of first acting call | 30 | 15 | -25.1% | -34.4% to -13.5% | .0018 |
+| Median first-output latency per run | 30 | 15 | -30.8% | -35.5% to -25.5% | .000061 |
+| Wall time when both succeeded | 24 | 12 | -6.6% | -15.4% to +1.3% | .182 |
+
+Each site contributes its median paired log time ratio. Exponentiate the mean
+across sites, bootstrap sites for the interval and flip signs by site for the
+exact test. The socket won 16 of 24 jointly successful pairs. There is clear
+evidence of earlier output on this sample, with uncertain end-to-end savings.
