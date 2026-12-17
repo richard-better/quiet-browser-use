@@ -655,7 +655,9 @@ export class PageSession {
 
   /** Keep selected inputs available when old page snapshots leave the model's context. */
   render(result: ActResult, failure?: string, before?: string) {
-    if (
+    // A stale target can refer to an intermediate page the model never saw.
+    if (result.recovery === "observe" && !result.ended) this.resetView();
+    else if (
       this.unchangedFailures.has(result) &&
       (before === undefined || before === pageState(result.snapshot))
     )

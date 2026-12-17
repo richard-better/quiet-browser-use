@@ -3776,3 +3776,54 @@ test("realtime decisions can use refs alone on a shared socket or include visual
   assert.doesNotMatch(prompts[0]!, /image/);
   assert.match(prompts[1]!, /test-frame/);
 });
+
+for (const stale of [false, true])
+  test(
+    "structured programs return the page with " + (stale ? "a stale target" : "an empty search"),
+    async () => {
+      const site = shop();
+      let actions = 0;
+      const browser: BrowserCapability = {
+        ...site.capability,
+        async execute(name, input, signal) {
+          if (name === "browser_act") {
+            actions++;
+            return { status: "failed", failureCode: "stale_target", message: "Target is stale." };
+          }
+          const result = await site.capability.execute(name, input, signal);
+          if (
+            name === "browser_observe" &&
+            input &&
+            typeof input === "object" &&
+            "search" in input &&
+            input.search &&
+            result.observation
+          )
+            result.observation.text = 'No line matches "missing".';
+          return result;
+        },
+      };
+      const { model } = scripted([
+        () => ({
+          calls: [
+            call("page_run", {
+              steps: [stale ? { op: "click", target: "k1:e1" } : { op: "find", text: "missing" }],
+            }),
+          ],
+        }),
+        ({ results }) => {
+          assert.match(results.at(-1)!, stale ? /Target is stale/ : /No line matches/);
+          assert.match(results.at(-1)!, /Blue kettle/);
+          return { calls: [report("Stopped", [], "blocked")] };
+        },
+      ]);
+      const result = await agent({
+        model,
+        toolMode: "json",
+        browser,
+        start: { url: "https://shop.test/" },
+      }).run().result;
+      assert.equal(result.failure, undefined, result.error);
+      assert.equal(actions, stale ? 1 : 0);
+    },
+  );

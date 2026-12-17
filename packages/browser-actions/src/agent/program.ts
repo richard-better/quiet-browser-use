@@ -235,6 +235,23 @@ export async function executeProgram(
       steps.some((step) => "optional" in step && step.optional)
     )
       last.canFinish = false;
+    // A terminal search discards the preceding step's page, leaving nothing to act on if it misses.
+    if (
+      !boundary &&
+      op === "find" &&
+      "steps" in input &&
+      count === input.steps.length &&
+      last.text.startsWith("No line matches ")
+    ) {
+      page.resetView();
+      const read = await invoke("page_read", {}, id + ":fallback");
+      last = {
+        ...read,
+        text: last.text + "\n\n" + read.text,
+        observation: "read",
+        canFinish: false,
+      };
+    }
     if (op === "read") last.explicitRead = true;
     if (op === "extract") last.text = extractFields(s.text, last.text);
     return last.text;
