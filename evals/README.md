@@ -590,3 +590,32 @@ scenario and falls back to ordinary settling on uncertainty. The fixtures can pr
 heading, and the record arrives with it. Ordinary pages may do neither. The experiment
 cannot attribute gains to either change separately or establish real-site performance.
 It does not change the browser service or benchmark drivers.
+
+### Local click reaction
+
+Run `mise exec -- bun --no-env-file evals/src/realtime.ts` from the repository root for
+six scripted checks. With an approved budget, append `--live --max-spend-usd=<cap>`
+to use Terra 6.1 priority with reasoning set to none through the metered proxy.
+Only the model is live. Headless Chromium intercepts the fixture locally and blocks other
+page requests. The deterministic action check is specific to these inert buttons.
+
+The page measures time to its click event from instruction dispatch on an open page
+or from revealing a button after the first wait response. The latter excludes the
+initial wait request. Each trial uses a new context. The first model call is included.
+The final decision's first text delta and complete command are timed from model invocation.
+Each changed frame considered for inference starts a new request with the latest JPEG
+and a fresh accessibility read. An unchanged frame after wait costs no requests.
+Continuous animation can invalidate every decision until the request limit is reached.
+
+Two six-trial batches on 2026-12-17 produced these DOM times in milliseconds, rounded.
+The second batch added current-page ref validation and stream timing.
+
+| Trigger | First batch | Second batch | Pooled median |
+| --- | --- | --- | --- |
+| Instruction | 1097, 1398, 765 | 797, 1179, 848 | 973 |
+| Reveal | 1042, 1197, 1008 | 850, 2847, 721 | 1025 |
+
+All twelve clicks were correct. The 18 requests cost an estimated $0.01863 with no
+reported cache hits. In the second batch the median time to first text was 767 ms,
+with another 4 ms median to a complete command. These are small local diagnostics
+with no paired baseline. They do not measure multi-step task speed or success.
