@@ -18,6 +18,7 @@ import type {
 import type { PageChecks } from "../page-checks";
 import { createBrowserAgent, type BrowserAgentModel, type BrowserAgentOptions } from "./agent";
 import type { PageOpen } from "./page-session";
+import { realtimeDecision } from "./realtime";
 import { systemPrompt } from "./prompt";
 import type { BrowserAgentEvent } from "./tools";
 
@@ -3746,3 +3747,32 @@ for (const truncate of [false, true])
       assert.deepEqual(site.submissions, truncate ? [] : ["Tea"]);
     },
   );
+
+test("realtime decisions can use refs alone on a shared socket or include visual context", async () => {
+  const { model, prompts } = scripted([]);
+  const transports: string[] = [];
+  const access = {
+    ...model,
+    sessionId: "shared",
+    transport: "websocket" as const,
+    streamFn: ((entry, context, options) => {
+      assert.equal(options?.sessionId, "shared");
+      transports.push(options?.transport ?? "");
+      return model.streamFn(entry, context, options);
+    }) satisfies StreamFn,
+  };
+  for (const jpeg of [undefined, "test-frame"]) {
+    const decision = realtimeDecision(
+      access,
+      "Click Maple",
+      'button "Maple" [ref=k1:e2]',
+      jpeg,
+      new AbortController().signal,
+    );
+    await decision.next();
+  }
+  assert.deepEqual(transports, ["websocket", "websocket"]);
+  assert.match(prompts[0]!, /k1:e2/);
+  assert.doesNotMatch(prompts[0]!, /image/);
+  assert.match(prompts[1]!, /test-frame/);
+});

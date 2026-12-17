@@ -96,12 +96,15 @@ export function realtimePage(kit: BrowserToolkit) {
   };
 }
 
-/** Stream one decision for a trusted host's goal and the current untrusted page. */
+/**
+ * Omit the JPEG when the goal can be resolved from accessible names alone.
+ * For providers with native socket support, reuse a sessionId across decisions.
+ */
 export async function* realtimeDecision(
-  access: BrowserAgentModel,
+  access: BrowserAgentModel & { transport?: "websocket" | "sse" },
   task: string,
   refs: string,
-  jpeg: string,
+  jpeg: string | undefined,
   signal: AbortSignal,
 ) {
   const events = await access.streamFn(
@@ -115,7 +118,7 @@ export async function* realtimeDecision(
           timestamp: Date.now(),
           content: [
             { type: "text", text: task + "\n" + refs },
-            { type: "image", mimeType: "image/jpeg", data: jpeg },
+            ...(jpeg ? [{ type: "image" as const, mimeType: "image/jpeg", data: jpeg }] : []),
           ],
         },
       ],
@@ -123,6 +126,7 @@ export async function* realtimeDecision(
     {
       signal,
       sessionId: access.sessionId,
+      ...(access.transport ? { transport: access.transport } : {}),
       ...(access.thinkingLevel && access.thinkingLevel !== "off"
         ? { reasoning: access.thinkingLevel }
         : {}),
