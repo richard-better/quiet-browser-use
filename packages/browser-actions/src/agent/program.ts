@@ -132,6 +132,27 @@ function action(s: Step) {
   };
 }
 
+/** Speculate only on a complete unconditional first action. */
+export function firstProgramAction(raw: unknown) {
+  const parsed = step.safeParse(raw);
+  if (parsed.success && !parsed.data.ifShown) return action(parsed.data);
+}
+
+function formLength(steps: Step[], start: number) {
+  let end = start;
+  for (; end < steps.length; end++) {
+    const next = steps[end]!;
+    if (next.ifShown || ("optional" in next && next.optional)) break;
+    if (next.op === "click") {
+      if (!next.holdMs && end > start) end++;
+      break;
+    }
+    if (next.op === "fill" && next.submit) break;
+    if (!["fill", "select", "check"].includes(next.op)) break;
+  }
+  return Math.max(1, end - start);
+}
+
 // Only defer calls whose result cannot be inspected. QuickJS still parses and executes
 // the original source. Any expression, branch, read or return uses the ordinary step path.
 function literalFormLength(code: string) {
@@ -272,7 +293,14 @@ export async function executeProgram(
   try {
     if ("steps" in input) {
       if (input.batch) await run(input.steps);
-      else for (const s of input.steps) await run([s]);
+      else {
+        for (let i = 0; i < input.steps.length;) {
+          const n =
+            batchForms && input.batch !== false && !input.finish ? formLength(input.steps, i) : 1;
+          await run(input.steps.slice(i, i + n));
+          i += n;
+        }
+      }
     } else {
       const { ScriptRuntime } = await import("@quietlabs/browser-sandbox");
       const runtime = new ScriptRuntime(facade(mode), { cpuMs: 500, timeoutMs: 60000 });

@@ -18,7 +18,13 @@ import { browserAction, type ActResult, type BatchStep, type BrowserAction } fro
 import { snapshotRef } from "../page";
 import type { PageSession, Report } from "./page-session";
 import { program, queries, runPage } from "./page-run";
-import { executeProgram, jsProgram, jsonProgram, type ToolMode } from "./program";
+import {
+  executeProgram,
+  firstProgramAction,
+  jsProgram,
+  jsonProgram,
+  type ToolMode,
+} from "./program";
 import { REPORT_TOOL } from "./prompt";
 import { FirstAction, StreamedCall } from "./streamed-call";
 
@@ -213,6 +219,7 @@ export function agentTools(options: {
   attempted(report: Report): void;
   onEvent?(event: BrowserAgentEvent): void;
 }) {
+  let delivered = false;
   let pending: StreamedCall<Outcome> | undefined;
   let prefix: FirstAction | undefined;
   let preview:
@@ -240,6 +247,10 @@ export function agentTools(options: {
     pending?.cancel();
     pending = undefined;
   }
+  const mode = options.toolMode ?? "json";
+  function previewAction(name: string, raw: unknown) {
+    return batchAction.safeParse(name === "page_run" ? firstProgramAction(raw) : raw);
+  }
   function streaming(available: AgentTool<object, PageToolDetails>[]) {
     return {
       tools: available,
@@ -253,14 +264,14 @@ export function agentTools(options: {
           preview ||
           guard.stopped ||
           signal.aborted ||
-          call.name !== "page_act" ||
+          (call.name !== "page_act" && !(call.name === "page_run" && mode === "json")) ||
           !available.some((tool) => tool.name === call.name)
         )
           return;
-        prefix ??= new FirstAction();
+        prefix ??= new FirstAction(call.name === "page_run" ? "steps" : "actions");
         const raw = prefix.append(chunk);
         if (!raw) return;
-        const first = batchAction.safeParse(raw);
+        const first = previewAction(call.name, raw);
         if (!first.success) return;
         const controller = new AbortController();
         const started = performance.now();
@@ -268,9 +279,10 @@ export function agentTools(options: {
         if (check) preview = { id: call.id, first: first.data, controller, started, check };
       },
       start(call: ToolCall, signal: AbortSignal) {
-        if (call.name !== "page_act" || preview?.id !== call.id) clearPrefix();
+        if (preview?.id !== call.id) clearPrefix();
         if (pending || guard.stopped || signal.aborted || !page.latestSnapshot()) return;
         if (
+          !(call.name === "page_run" && mode === "json") &&
           !["page_read", "page_find", "page_screenshot", "page_act", REPORT_TOOL].includes(
             call.name,
           )
@@ -281,8 +293,8 @@ export function agentTools(options: {
         try {
           const args = validateToolCall(available, call);
           if (preview) {
-            const actions = (args as { actions?: unknown[] }).actions;
-            const first = batchAction.safeParse(actions?.[0]);
+            const field = call.name === "page_run" ? "steps" : "actions";
+            const first = previewAction(call.name, (args as Record<string, unknown[]>)[field]?.[0]);
             if (!first.success || !isDeepStrictEqual(first.data, preview.first)) clearPrefix();
           }
           pending = new StreamedCall(structuredClone(call), args, signal, (current, confirmed) =>
@@ -440,6 +452,7 @@ export function agentTools(options: {
       return { text: checked.retry, ok: false };
     }
     options.deliver(checked.report);
+    delivered = true;
     options.onEvent?.({ type: "report", input: report, outcome: "delivered" });
     return { text: "Delivered.", ok: true };
   }
@@ -734,8 +747,7 @@ export function agentTools(options: {
     ),
   ];
 
-  if (!options.toolMode || options.toolMode === "mixed") return streaming(tools);
-  const mode = options.toolMode;
+  if (mode === "mixed") return streaming(tools);
   const js = mode !== "json";
   const run = tool(
     "page_run",
@@ -746,12 +758,24 @@ export function agentTools(options: {
         : "Run browser steps in order. Only the last result comes back. An ifShown condition skips a step when the current snapshot lacks that text.",
     (js ? jsProgram : jsonProgram).extend({ finish: finishInput }),
     async (input, id, signal) => {
-      guard.stop();
+      const scope = page.tool.getStore();
+      const first = "steps" in input ? input.steps[0] : undefined;
+      // The capability holds observation results until dispatch. Writes and the
+      // turn guard must also wait for confirmation, even for a complete program.
+      const reading =
+        first && !first.ifShown && ["read", "find", "extract", "screenshot"].includes(first.op);
+      if (scope?.confirmed && !reading) {
+        const action = previewAction("page_run", first);
+        if (action.success) scope.firstCheck ??= checkFirst(action.data, signal);
+        await scope.confirmed();
+      }
+      if (!reading) guard.stop();
       const outcome = await executeProgram(
         page,
         id,
         signal,
         (name, args, stepId) => {
+          if (delivered) throw new Error("The program already delivered its report.");
           const handle = handlers.get(name);
           if (!handle || name === "page_run" || name === REPORT_TOOL)
             throw new Error("Unknown page operation.");
@@ -761,6 +785,10 @@ export function agentTools(options: {
         mode,
         options.batchForms,
       );
+      if (reading) {
+        await scope?.confirmed?.();
+        guard.stop();
+      }
       if (
         outcome.ok &&
         !outcome.explicitRead &&
@@ -768,7 +796,7 @@ export function agentTools(options: {
         !outcome.text.startsWith("Program output")
       )
         outcome.text = page.compact(outcome.text);
-      return finishAction(outcome, input.finish, signal);
+      return delivered ? outcome : finishAction(outcome, input.finish, signal);
     },
   );
   return streaming([run, tools.find((t) => t.name === REPORT_TOOL)!]);

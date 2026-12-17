@@ -61,7 +61,7 @@ const WORKFLOW = `Large snapshots are excerpts. Missing items may be omitted. Us
 - await page.filters({"In stock":true,"Used":false}) sets named checkboxes. Verify the resulting selections.
 - return await page.table(8) reads up to eight rows including headers with evidence refs.`;
 
-const JSON_STEPS = `Write steps as JSON. Examples:
+const JSON_STEPS = `Write one JSON program per turn. Continue with live names after navigation. Wait for alternative outcomes with {"op":"wait","text":["Results","No matches"]} and branch with ifShown. Examples:
 - One step: {"steps":[{"op":"click","target":"k3:e12"}]}
 - Search with Enter: {"steps":[{"op":"fill","target":"Search","text":"Oslo","submit":true},{"op":"find","text":["Price","Duration"]}]}
 - Form: {"batch":true,"steps":[{"op":"fill","target":"City","text":"Oslo"},{"op":"click","target":"Search"}]}
@@ -117,7 +117,7 @@ export function systemPrompt(options: {
   /** The owner's values the agent may type, as a description by name; never the values. */
   variables?: Record<string, string>;
 }) {
-  const mode = options.toolMode ?? "mixed";
+  const mode = options.toolMode ?? "json";
   const mixed = mode === "mixed";
   const adapt = (text: string) => {
     if (mixed) return text;

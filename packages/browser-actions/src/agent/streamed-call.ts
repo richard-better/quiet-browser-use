@@ -55,9 +55,10 @@ export class StreamedCall<T> {
   }
 }
 
-/** page_act entries are flat objects. Stop at the first unquoted closing brace and
+/** Action and program entries are flat objects. Stop at the first unquoted closing brace and
  * parse once, even when a field contains thousands of braces or escapes. */
 export class FirstAction {
+  constructor(private readonly field: "actions" | "steps" = "actions") {}
   private text = "";
   private quoted = false;
   private escaped = false;
@@ -75,7 +76,7 @@ export class FirstAction {
       else if (!this.quoted && c === "}") {
         this.done = true;
         try {
-          return JSON.parse(this.text.slice(0, i + 1) + "]}").actions?.[0];
+          return JSON.parse(this.text.slice(0, i + 1) + "]}")[this.field]?.[0];
         } catch {
           return;
         }

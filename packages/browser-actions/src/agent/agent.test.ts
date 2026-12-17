@@ -314,6 +314,7 @@ function agent(
     task: "Find the kettle's price on shop.test.",
     access: "public",
     checks: checks().checks,
+    toolMode: "mixed",
     ...options,
   });
 }
@@ -3665,3 +3666,83 @@ test("page_run branches on alternatives and applies live checkbox and select tar
   );
   assert.deepEqual(site.submissions, []);
 });
+
+test("the default offers programs, groups form edits and branches on their result", async () => {
+  const site = shop();
+  const { model } = scripted([
+    ({ tools }) => {
+      assert.deepEqual(tools, ["page_run", "report"]);
+      return {
+        calls: [
+          call("page_run", {
+            steps: [
+              { op: "fill", target: "k1:e2", text: "A" },
+              { op: "fill", target: "Reference", text: "Tea" },
+              { op: "click", target: "Blue kettle", ifShown: "Tea" },
+            ],
+          }),
+        ],
+      };
+    },
+    ({ results }) => {
+      assert.match(results.at(-1)!, /24 EUR/);
+      return { calls: [report("24 EUR", ["k1:e2"])] };
+    },
+  ]);
+  const result = await agent({
+    model,
+    toolMode: undefined,
+    browser: site.capability,
+    start: { url: "https://shop.test/" },
+  }).run().result;
+  assert.equal(result.status, "done", result.error);
+  assert.equal(site.calls.filter((c) => c.name === "browser_batch").length, 1);
+  assert.equal(site.acts().length, 1);
+});
+
+for (const truncate of [false, true])
+  test(
+    "default program checks a streamed prefix without early dispatch, truncated=" + truncate,
+    async () => {
+      const site = shop();
+      const judge = checks({ keeps: 0 });
+      const steps = [
+        { op: "fill", target: "k1:e2", text: "Tea" },
+        { op: "click", target: "k1:e3" },
+      ];
+      const raw = JSON.stringify({ steps });
+      const boundary = raw.indexOf("},{") + 1;
+      const seen: number[][] = [];
+      const sample = () => seen.push([judge.asked.commit.length, site.acts().length]);
+      const { model } = scripted([
+        () => ({
+          calls: [call("page_run", { steps })],
+          chunks: [
+            [raw.slice(0, boundary), sample],
+            [raw.slice(boundary), sample],
+          ],
+          streaming(m) {
+            sample();
+            if (truncate) m.stopReason = "length";
+          },
+        }),
+        () => ({ calls: [report("Stopped", [], "blocked")] }),
+      ]);
+      await agent({
+        model,
+        toolMode: undefined,
+        browser: site.capability,
+        start: { url: "https://shop.test/" },
+        access: "owner",
+        approveStep: async () => assert.fail(),
+        checks: judge.checks,
+      }).run().result;
+      assert.deepEqual(seen, [
+        [1, 0],
+        [1, 0],
+        [1, 0],
+      ]);
+      assert.equal(judge.asked.commit.length, truncate ? 1 : 2);
+      assert.deepEqual(site.submissions, truncate ? [] : ["Tea"]);
+    },
+  );

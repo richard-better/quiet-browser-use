@@ -69,7 +69,7 @@ export function approveOn(origin: string) {
 }
 
 const agentNames = {
-  mixed: "quiet-agent",
+  default: "quiet-agent",
   json: "quiet-agent-json",
   javascript: "quiet-agent-js",
   workflow: "quiet-agent-workflow",
@@ -79,13 +79,15 @@ const agentNames = {
   forms: "quiet-agent-forms",
   recovery: "quiet-agent-recovery",
 } as const;
-export const quietAgentArm = agentArm("mixed");
+export const quietAgentArm = agentArm("default");
 export function agentArm(variant: keyof typeof agentNames): Arm {
   const name = agentNames[variant];
   const toolMode =
-    variant === "path" || variant === "mixed" || variant === "json" || variant === "workflow"
-      ? variant
-      : "javascript";
+    variant === "default"
+      ? undefined
+      : variant === "path" || variant === "json" || variant === "workflow"
+        ? variant
+        : "javascript";
   return {
     name,
     async version() {
@@ -150,7 +152,7 @@ export function agentArm(variant: keyof typeof agentNames): Arm {
         const agent = createBrowserAgent({
           toolMode: variant === "recovery" ? "workflow" : toolMode,
           visualRecovery: variant === "recovery",
-          batchForms: variant === "forms",
+          batchForms: variant === "default" || variant === "forms",
           leanObservations: variant === "lean" || variant === "path",
           model: quietAgentModel({
             ...endpoint,

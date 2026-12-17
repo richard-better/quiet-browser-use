@@ -17,11 +17,13 @@ It started as a copy of Quiet's browser packages, taken from the Quiet monorepo 
 
 ## Choosing an agent interface
 
-`createBrowserAgent` and `browserToolkit` accept an optional `toolMode`. The default, `"mixed"`,
-offers the individual page tools alongside the existing short `page_run` format.
-Three experimental modes expose only `page_run` and `report`. The agent prompt includes examples
-for the selected mode. For example, to search and find evidence in one call, use these
-`page_run` arguments with `toolMode: "json"`.
+`createBrowserAgent` and `browserToolkit` accept an optional `toolMode`. By default the model
+gets structured `page_run` programs and `report`. Programs can combine up to 12 operations
+and branch on the observed page using `ifShown`. Consecutive unconditional form edits and a
+following click can share one observation when the browser's action checks allow it.
+Use `batch: false` for intermediate observations or `toolMode: "mixed"` to restore individual
+tools and the short program syntax. Explicit `toolMode: "json"` leaves automatic batching off
+unless `batchForms` is enabled. Here is a search and lookup in one call.
 
 ```json
 {
@@ -107,7 +109,7 @@ typed; a public agent's variables need them.
 
 On an open page, `createBrowserAgent` can start the first tool call while the model is still
 responding. A complete `page_read`, `page_find` or `page_screenshot` starts the observation.
-A complete `report` can start the finish check. For `page_act`, the agent can start the step
+A complete `report` can start the finish check. For structured `page_run` or mixed-mode `page_act`, the agent can start the step
 check as soon as the first action with a known ref is complete, while the model writes the
 rest of the batch. Later steps use the page left by the preceding step.
 

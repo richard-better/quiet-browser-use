@@ -55,7 +55,7 @@ export type BrowserAgentVariable = { value: string; description: string; origins
 
 export type BrowserToolkitOptions = {
   browser: BrowserCapability;
-  /** Default mixed tools, or only page_run and report. */
+  /** Structured page_run and report by default. Use mixed for individual tools. */
   toolMode?: ToolMode;
   /** Remove empty layout wrappers in model-facing snapshots. */
   leanObservations?: boolean;
@@ -214,7 +214,7 @@ export function browserToolkit(options: BrowserToolkitOptions): BrowserToolkit {
 
   const streamed = agentTools({
     toolMode: options.toolMode,
-    batchForms: options.batchForms,
+    batchForms: options.batchForms ?? options.toolMode === undefined,
     page,
     guard,
     finalTurn: () => maxSteps - steps <= 3 || finalTurn(),

@@ -218,7 +218,8 @@ export function createBrowserAgent(options: BrowserAgentOptions): BrowserAgent {
       )
         return;
       if (update.type === "toolcall_end") toolkit.stream.start(call, signal);
-      else if (call.name === "page_act") toolkit.stream.delta(call, update.delta, signal);
+      else if (call.name === "page_act" || call.name === "page_run")
+        toolkit.stream.delta(call, update.delta, signal);
     }
     if (event.type !== "message_end") return;
     if (event.message.role !== "assistant") {
