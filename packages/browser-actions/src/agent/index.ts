@@ -38,3 +38,4 @@ export {
   newestPageHistory,
   requestHistory,
 } from "./history";
+export { reactToFrames, realtimeDecision, realtimePage } from "./realtime";
