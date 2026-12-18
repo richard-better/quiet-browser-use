@@ -99,8 +99,10 @@ export function agentArm(variant: keyof typeof agentNames): Arm {
       await writeFile(tracePath, "", { mode: 0o600 });
       // Appended in order, so the trace reads as the run went.
       let writes = Promise.resolve();
-      const record = (entry: unknown) => {
-        writes = writes.then(() => appendFile(tracePath, JSON.stringify(entry) + "\n"));
+      const record = (entry: object) => {
+        // Timestamp at emission, before asynchronous trace writes can queue up.
+        const event = { ...entry, atMs: Date.now() };
+        writes = writes.then(() => appendFile(tracePath, JSON.stringify(event) + "\n"));
       };
       // The agent's spans and the browser's own (each tool and its stages: settle, observation,
       // action) go to the trace alike, so a run shows where a step's time went.
@@ -114,12 +116,20 @@ export function agentArm(variant: keyof typeof agentNames): Arm {
               values = { ...values, ...more };
             },
             end(status) {
-              record({ type: "span", name, status, ms: Date.now() - started, ...values });
+              record({
+                type: "span",
+                name,
+                status,
+                startedAtMs: started,
+                ms: Date.now() - started,
+                ...values,
+              });
             },
           };
         },
         withRemoteParent: (_traceparent, operation) => operation(),
       };
+      record({ type: "service-start" });
       const service = await startTestBrowserService({
         tracer,
         stateDirectory: run.directory,
@@ -176,6 +186,7 @@ export function agentArm(variant: keyof typeof agentNames): Arm {
           onEvent: record,
           tracer,
         });
+        record({ type: "agent-start" });
         const result = await agent.run({ signal: run.signal }).result;
         record({ type: "result", ...result });
         // The run's result is in; a browser that cannot finish, such as one a dialog still holds,

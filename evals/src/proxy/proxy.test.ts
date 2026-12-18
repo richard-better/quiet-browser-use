@@ -335,6 +335,9 @@ test("a scope can use its own model, priced as that model, and looks before each
   expect(looked).toEqual([2]);
   const entry = (await ledger()).find((line) => line.outcome === "ok")!;
   expect(entry).toMatchObject({ arm: "judge", model: "gpt-6-luna", inputTokens: 26 });
+  expect(entry.observerMs).toBeGreaterThanOrEqual(0);
+  expect(entry.dispatchedAtMs!).toBeGreaterThanOrEqual(entry.receivedAtMs!);
+  expect(Date.parse(entry.at)).toBeGreaterThanOrEqual(entry.dispatchedAtMs!);
   // gpt-6-luna's list price: $0.10 input and $0.50 output per million.
   expect(entry.usd).toBeCloseTo((26 * 0.1 + 5 * 0.5) / 1_000_000, 12);
   // The recorded reply is a message, not a tool call: no actions.

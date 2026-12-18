@@ -54,6 +54,11 @@ export type RunIdentity = { run: string; arm: string; scenario: string; repetiti
 
 /** One line of the ledger: a request the proxy received and what came of it. */
 type ResponseTiming = {
+  /** Unix milliseconds for alignment with browser spans, including streamed tool overlap. */
+  receivedAtMs?: number;
+  dispatchedAtMs?: number;
+  observerStartedAtMs?: number;
+  observerMs?: number;
   transport?: "websocket" | "http";
   firstDeltaMs?: number;
   check?: boolean;
@@ -330,7 +335,12 @@ export async function startProxy(options: {
     const price = priceOf(metered) ?? scope.price;
     const tier = serviceTier ? { serviceTier } : {};
     if (effort) scope.summary.efforts.add(effort);
-    await scope.beforeForward?.(number).catch(() => {});
+    if (scope.beforeForward) {
+      const observerStartedAtMs = Date.now();
+      const observing = performance.now();
+      await scope.beforeForward(number).catch(() => {});
+      call.timing = { observerStartedAtMs, observerMs: performance.now() - observing };
+    }
     const model = join(scope.traceDirectory, "model");
     mkdirSync(model, { recursive: true, mode: 0o700 });
     writeFileSync(join(model, `${number}-request.json`), upstreamText, { mode: 0o600 });
@@ -609,6 +619,7 @@ export async function startProxy(options: {
     const number = call.number;
 
     let upstream: Response;
+    call.timing = { ...call.timing, receivedAtMs: call.started, dispatchedAtMs: Date.now(), check };
     const dispatched = performance.now();
     options.onResponseStage?.("sent");
     try {
@@ -616,7 +627,7 @@ export async function startProxy(options: {
         !check && scope.agentSocket
           ? await scope.agentSocket(upstreamText, abort.signal)
           : undefined;
-      call.timing = { transport: socketResponse ? "websocket" : "http", check };
+      call.timing.transport = socketResponse ? "websocket" : "http";
       upstream =
         socketResponse ??
         (await fetch(`${options.upstream}/responses`, {
