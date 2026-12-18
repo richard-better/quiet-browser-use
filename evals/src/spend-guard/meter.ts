@@ -170,12 +170,14 @@ export class SpendMeter {
       inputTokens: 0,
       cachedInputTokens: 0,
       outputTokens: 0,
+      audioOutputTokens: 0,
     };
     entry.calls += 1;
     if (metered) entry.metered += 1;
     entry.inputTokens += usage.inputTokens;
     entry.cachedInputTokens += Math.min(usage.cachedInputTokens ?? 0, usage.inputTokens);
     entry.outputTokens += usage.outputTokens;
+    entry.audioOutputTokens += usage.audioOutputTokens ?? 0;
     entry.usd += usdOf(model, usage);
     this.#models.set(model, entry);
   }

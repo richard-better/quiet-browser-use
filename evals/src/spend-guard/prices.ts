@@ -1,5 +1,6 @@
 /** USD per million tokens. */
 type Rates = {
+  audioOutputUsdPerMillion?: number;
   inputUsdPerMillion: number;
   outputUsdPerMillion: number;
   /** For input tokens read from the provider's prompt cache; the input rate when absent. */
@@ -32,6 +33,14 @@ function neuronsPerThousandTokens(neurons: number) {
 
 /** Keys are model ids without a provider prefix (see `normalizeModel`). */
 const MODEL_PRICES = {
+  "gemini-live-1": {
+    provider: "google",
+    inputUsdPerMillion: 0.75,
+    cachedInputUsdPerMillion: 0.0375,
+    outputUsdPerMillion: 4.5,
+    audioOutputUsdPerMillion: 12,
+    source: "https://aistudio.google.com/docs/pricing#gemini-live-1 (2026-12-18)",
+  },
   "@cf/cloudflare/clef": {
     provider: "workers-ai",
     // Observed on the owner's bill for 2026-10-14: 2.04M neurons for 93.3M input tokens, about
@@ -352,6 +361,9 @@ function scaled(rates: Rates, by: number): Rates {
   return {
     inputUsdPerMillion: rates.inputUsdPerMillion * by,
     outputUsdPerMillion: rates.outputUsdPerMillion * by,
+    ...(rates.audioOutputUsdPerMillion === undefined
+      ? {}
+      : { audioOutputUsdPerMillion: rates.audioOutputUsdPerMillion * by }),
     ...(rates.cachedInputUsdPerMillion === undefined
       ? {}
       : { cachedInputUsdPerMillion: rates.cachedInputUsdPerMillion * by }),
@@ -395,6 +407,7 @@ export function priceOf(model: string): ModelPrice | undefined {
 }
 
 export type TokenUsage = {
+  audioOutputTokens?: number;
   inputTokens: number;
   outputTokens: number;
   /** How many of `inputTokens` were read from the provider's prompt cache. */
@@ -414,7 +427,10 @@ export function costOf(price: ModelPrice, usage: TokenUsage): number {
   return (
     ((usage.inputTokens - cached) * rates.inputUsdPerMillion +
       cached * (rates.cachedInputUsdPerMillion ?? rates.inputUsdPerMillion) +
-      usage.outputTokens * rates.outputUsdPerMillion) /
+      usage.outputTokens * rates.outputUsdPerMillion +
+      (usage.audioOutputTokens ?? 0) *
+        ((rates.audioOutputUsdPerMillion ?? rates.outputUsdPerMillion) -
+          rates.outputUsdPerMillion)) /
     1_000_000
   );
 }

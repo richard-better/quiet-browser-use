@@ -26,3 +26,14 @@ test("gpt-6.2-sol's ultrafast tier, which no source prices, is metered above pri
   expect(priceOf(meteredModel("gpt-6.2-sol", "ultrafast"))!.uncertain).toBe(true);
   expect(meteredModel("gpt-6.2-sol", "flex")).toBe("gpt-6.2-sol");
 });
+
+test("Gemini Live counts audio as a subset of output and discounts cached text", () => {
+  expect(
+    costOf(priceOf("gemini-live-1")!, {
+      inputTokens: 110,
+      cachedInputTokens: 10,
+      outputTokens: 20,
+      audioOutputTokens: 5,
+    }),
+  ).toBeCloseTo((100 * 0.75 + 10 * 0.0375 + 15 * 4.5 + 5 * 12) / 1e6, 12);
+});

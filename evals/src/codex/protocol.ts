@@ -136,9 +136,15 @@ const TERMINAL = new Set(["response.completed", "response.incomplete", "response
 const reportedUsage = z.object({
   input_tokens: z.number(),
   output_tokens: z.number(),
+  output_tokens_details: z.object({ audio_tokens: z.number().optional() }).nullish(),
   input_tokens_details: z.object({ cached_tokens: z.number().optional() }).nullish(),
 });
-export type Usage = { inputTokens: number; cachedInputTokens: number; outputTokens: number };
+export type Usage = {
+  audioOutputTokens?: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+};
 
 /**
  * Follows one Codex reply: what it billed, its final response, and the events an api.openai.com
@@ -174,6 +180,9 @@ export class ResponseStream {
         inputTokens: usage.data.input_tokens,
         cachedInputTokens: usage.data.input_tokens_details?.cached_tokens ?? 0,
         outputTokens: usage.data.output_tokens,
+        ...(usage.data.output_tokens_details?.audio_tokens
+          ? { audioOutputTokens: usage.data.output_tokens_details.audio_tokens }
+          : {}),
       };
     const output = z.array(json).safeParse(event.response.output);
     const response =
