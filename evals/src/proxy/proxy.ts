@@ -20,6 +20,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import { z } from "zod";
+import { LIVE_MODEL, type openLive } from "../gemini-live";
 import type { SocketTiming } from "../codex/realtime-socket";
 import {
   costOf,
@@ -55,6 +56,7 @@ export type RunIdentity = { run: string; arm: string; scenario: string; repetiti
 
 /** One line of the ledger: a request the proxy received and what came of it. */
 type ResponseTiming = Partial<SocketTiming> & {
+  fallbackReason?: string;
   /** Unix milliseconds for alignment with browser spans, including streamed tool overlap. */
   receivedAtMs?: number;
   dispatchedAtMs?: number;
@@ -84,6 +86,7 @@ export type LedgerEntry = RunIdentity &
      * spend cap counts the call at `unmeteredUsd` instead.
      */
     usageReported: boolean;
+    audioOutputTokens?: number;
     /** What the call cost by the usage its reply reported; 0 when it reported none. */
     usd: number;
     /**
@@ -134,6 +137,7 @@ export type ProxyScope = {
 
 /** What a scope may change about how its requests are handled. */
 export type ScopeOptions = {
+  live?: ReturnType<typeof openLive>;
   /** Exclusive to this run's acting model. Checks and grading keep their own transport. */
   agentSocket?: (
     body: string,
@@ -156,6 +160,7 @@ export type ScopeOptions = {
 };
 
 type Scope = {
+  live?: ScopeOptions["live"];
   agentSocket?: ScopeOptions["agentSocket"];
   identity: RunIdentity;
   traceDirectory: string;
@@ -333,10 +338,11 @@ export async function startProxy(options: {
     upstreamText: string,
     check: boolean,
     serviceTier: string | null = null,
+    providerModel = call.scope.model,
   ) {
     const { scope, route, number, started, requestBytes } = call;
     // A call that asks for a paid service tier is metered at its price; the ledger says so.
-    const metered = meteredModel(scope.model, serviceTier);
+    const metered = meteredModel(providerModel, serviceTier);
     const price = priceOf(metered) ?? scope.price;
     const tier = serviceTier ? { serviceTier } : {};
     if (effort) scope.summary.efforts.add(effort);
@@ -350,7 +356,10 @@ export async function startProxy(options: {
     mkdirSync(model, { recursive: true, mode: 0o700 });
     writeFileSync(join(model, `${number}-request.json`), upstreamText, { mode: 0o600 });
 
-    const bound = boundOf(metered, Buffer.byteLength(upstreamText));
+    const bound =
+      providerModel === LIVE_MODEL
+        ? { inputTokens: 131072, outputTokens: 1024, audioOutputTokens: 1024 }
+        : boundOf(metered, Buffer.byteLength(upstreamText));
     let reservation: Awaited<ReturnType<SpendMeter["reserve"]>>;
     try {
       reservation = await options.meter.reserve(metered, bound);
@@ -360,7 +369,7 @@ export async function startProxy(options: {
       ledger(scope, {
         sequence: number,
         route,
-        model: scope.model,
+        model: providerModel,
         effort,
         ...tier,
         outcome: "refused-cap",
@@ -401,6 +410,7 @@ export async function startProxy(options: {
       // A reply without usage is held at its bound against the cap, which must stay
       // conservative, and reported as unmetered rather than as the arm's cost.
       const worst = {
+        ...bound,
         inputTokens: bound.inputTokens,
         cachedInputTokens: 0,
         outputTokens: outcome === "upstream-error" ? REFUSED_OUTPUT_TOKENS : bound.outputTokens,
@@ -410,7 +420,7 @@ export async function startProxy(options: {
       ledger(scope, {
         sequence: number,
         route,
-        model: scope.model,
+        model: providerModel,
         effort,
         ...tier,
         outcome,
@@ -578,7 +588,12 @@ export async function startProxy(options: {
   }
 
   /** A Responses request, rewritten for Codex, or a Codex request forwarded as sent. */
-  async function forwardCodex(call: Call, text: string, check: boolean, request: IncomingMessage) {
+  async function forwardCodex(
+    call: Call,
+    text: string,
+    check: boolean,
+    request: IncomingMessage,
+  ): Promise<void> {
     const { scope, route, response } = call;
     const credential = options.credential;
     if (!credential) {
@@ -618,7 +633,10 @@ export async function startProxy(options: {
     const serviceTier =
       z.object({ service_tier: z.string() }).safeParse(body).data?.service_tier ?? null;
     if (!check) for (const text of environmentText(body)) scope.summary.environment.add(text);
-    const admitted = await admit(call, effort, upstreamText, check, serviceTier);
+    const live = !check && scope.live?.active ? scope.live : undefined;
+    const admitted = live
+      ? await admit(call, null, upstreamText, false, null, LIVE_MODEL)
+      : await admit(call, effort, upstreamText, check, serviceTier);
     if (!admitted) return;
     const { model, abort, settle, keep } = admitted;
     const number = call.number;
@@ -628,12 +646,30 @@ export async function startProxy(options: {
     const dispatched = performance.now();
     options.onResponseStage?.("sent");
     try {
+      let candidate: Response | undefined;
+      if (live) {
+        call.timing.transport = "websocket";
+        const proposal = await live.propose(upstreamText, abort.signal);
+        candidate = proposal.response;
+        if (!candidate) {
+          call.timing.fallbackReason = proposal.reason;
+          settle("ok", 200, proposal.usage);
+          if (abort.signal.aborted) return;
+          return forwardCodex(
+            { ...call, number: ++sequence, started: Date.now(), timing: undefined },
+            text,
+            check,
+            request,
+          );
+        }
+      }
       const socketResponse =
-        !check && scope.agentSocket
+        candidate ??
+        (!check && scope.agentSocket
           ? await scope.agentSocket(upstreamText, abort.signal, (timing) =>
               Object.assign(call.timing!, timing),
             )
-          : undefined;
+          : undefined);
       call.timing.transport = socketResponse ? "websocket" : "http";
       upstream =
         socketResponse ??
@@ -782,6 +818,7 @@ export async function startProxy(options: {
         model,
         price: model === options.model ? defaultPrice : listedPrice(model),
         agentSocket: scopeOptions.agentSocket,
+        live: scopeOptions.live,
         ...(scopeOptions.beforeForward ? { beforeForward: scopeOptions.beforeForward } : {}),
         ...(scopeOptions.serviceTier ? { serviceTier: scopeOptions.serviceTier } : {}),
         summary: {

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { createOpenAI } from "@ai-sdk/openai";
 import { generateText } from "ai";
 import { z } from "zod";
+import { asResponse } from "../gemini-live";
 import { SpendMeter } from "../spend-guard";
 import { RECORDED_SSE_EVENTS } from "../fake-codex/server";
 import { startProxy, type LedgerEntry, type ScopeOptions } from "./proxy";
@@ -526,4 +527,70 @@ test("only acting calls use a run's socket and the ledger times visible output",
   const rows = await ledger();
   expect(rows.map((r) => r.transport)).toEqual(["websocket", "http"]);
   expect(rows.every((r) => r.usageReported && r.firstDeltaMs !== undefined)).toBe(true);
+});
+
+test("a rejected Live proposal incurs its own cost and the original turn goes to Terra once", async () => {
+  const codex = await upstream();
+  let active = true;
+  const { scope, ledger } = await proxyFor(codex.url, 5, {
+    live: {
+      get active() {
+        return active;
+      },
+      close() {
+        active = false;
+      },
+      async propose() {
+        active = false;
+        return {
+          reason: "invalid command",
+          usage: { inputTokens: 500, outputTokens: 20, cachedInputTokens: 0, audioOutputTokens: 5 },
+        };
+      },
+    },
+  });
+  const response = await ask(scope.responsesUrl, scope.token, {
+    model: "gpt-6.1-sol",
+    input: "Reply OK",
+  });
+  expect(response.status).toBe(200);
+  await response.text();
+  expect(codex.received).toHaveLength(1);
+  const rows = await ledger();
+  expect(rows.map((r) => r.model)).toEqual(["gemini-live-1", "gpt-6.1-sol"]);
+  expect(rows[0]?.fallbackReason).toBe("invalid command");
+  expect(rows[0]?.usd).toBeCloseTo((500 * 0.75 + 15 * 4.5 + 5 * 12) / 1e6, 10);
+  expect(scope.close().calls).toBe(2);
+});
+
+test("Live supplies the acting command while the independent check stays on Codex", async () => {
+  const codex = await upstream();
+  const usage = { inputTokens: 110, cachedInputTokens: 50, outputTokens: 20 };
+  const { scope, ledger } = await proxyFor(codex.url, 5, {
+    live: {
+      active: true,
+      close() {},
+      async propose() {
+        return { response: asResponse({ name: "report", args: { answer: "ok" } }, usage), usage };
+      },
+    },
+  });
+  for (const check of [false, true]) {
+    const response = await fetch(scope.responsesUrl + "/responses", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + scope.token,
+        "content-type": "application/json",
+        ...(check ? { "x-bench-purpose": "check" } : {}),
+      },
+      body: JSON.stringify({ model: "gpt-6.1-sol", input: "Reply OK", stream: true }),
+    });
+    const body = await response.text();
+    expect(body.includes("response.function_call_arguments.delta")).toBe(!check);
+  }
+  expect(codex.received).toHaveLength(1);
+  const rows = await ledger();
+  expect(rows.map((r) => r.model)).toEqual(["gemini-live-1", "gpt-6.1-sol"]);
+  expect(rows[0]?.usd).toBeCloseTo((60 * 0.75 + 50 * 0.0375 + 20 * 4.5) / 1e6, 10);
+  expect(scope.close().calls).toBe(2);
 });

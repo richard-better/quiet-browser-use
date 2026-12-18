@@ -649,6 +649,24 @@ repeats six labels, so provider routing and correlation can affect the estimates
 Neither individual comparison established a reliable gain. The 141 requests across
 all four batches reported zero cached tokens and cost an estimated $0.1131.
 
+### Gemini Live with Codex fallback
+
+For a paid run, pipe the Gemini API key on standard input and use
+`--arms=quiet-agent --agent-socket --agent-gemini-live --model=gpt-6.1-terra --service-tier=priority --effort=low`
+with the suite, repetitions and approved cap. Omit the cap for a free plan.
+Each task opens fresh sockets during browser startup. Gemini Live 1 receives
+the initial text and subsequent tool results on the same connection. The agent
+validates each complete command against the original tool schema before execution.
+An invalid command, missing tool call, timeout or unsupported observation switches
+the rest of the task to the configured Codex model, starting with the unanswered
+turn. Step checks, finish checks and WebJudge keep their usual models.
+
+Treat this as a hybrid run. See `actingModel` and `fallbackModel` in the manifest
+and the actual provider model and `fallbackReason` in the ledger. A rejected
+proposal and its replacement are separate calls. The proxy reserves both against
+the same budget and holds the full reservation for missing usage. The Gemini
+first delta marks a validated command. A Codex delta can be a partial argument.
+
 ### Online-Mind2Web transport comparison
 
 For an approved live comparison, add `--agent-socket` to a paired

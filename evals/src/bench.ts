@@ -16,7 +16,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { appendFile, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { join } from "node:path";
@@ -30,6 +30,7 @@ import {
   spendCapOption,
   startPaidRun,
 } from "./spend-guard";
+import { openLive, LIVE_MODEL } from "./gemini-live";
 import { ARMS, DEFAULT_ARMS, type Arm, type ArmName, type ArmResult } from "./arms/arm";
 import { stopLeftovers } from "./arms/child";
 import { writeChromiumWrapper } from "./chromium";
@@ -128,6 +129,7 @@ const { values } = parseArgs({
     "service-tier": { type: "string", default: "default" },
     "max-steps": { type: "string" },
     "agent-continuation": { type: "boolean", default: false },
+    "agent-gemini-live": { type: "boolean", default: false },
     "agent-socket": { type: "boolean", default: false },
     headed: { type: "boolean", default: false },
     upstream: { type: "string", default: "live" },
@@ -216,6 +218,7 @@ const options = z
       .max(100)
       .default(suite === "online-mind2web" ? ONLINE_MAX_STEPS : 25),
     "agent-continuation": z.boolean(),
+    "agent-gemini-live": z.boolean(),
     "agent-socket": z.boolean(),
     headed: z.boolean(),
     upstream: z.enum(["live", "fake"]),
@@ -242,6 +245,13 @@ if (selection)
 
 /** How the agents' model is reached: Chat Completions on OpenCode Go, or Responses on Codex. */
 const dialect = dialectOf(options.model);
+if (
+  options["agent-gemini-live"] &&
+  (!options["agent-socket"] || options["agent-continuation"] || options.arms.length !== 1)
+)
+  throw Error(
+    "--agent-gemini-live requires --agent-socket with quiet-agent alone, without continuation",
+  );
 if (options["agent-continuation"] && !options["agent-socket"])
   throw Error("--agent-continuation requires --agent-socket");
 if (
@@ -402,7 +412,17 @@ if (suite === "online-mind2web")
 let spendSummary = () => "No model calls were made.";
 const paidRun = startPaidRun({
   name: `Browser benchmark (${runs.length} runs${options.upstream === "fake" ? ", fake backend" : ""})`,
-  plan,
+  plan: options["agent-gemini-live"]
+    ? [
+        ...plan,
+        {
+          model: LIVE_MODEL,
+          calls: runs.length * maxSteps,
+          inputTokens: plan[0]!.inputTokens,
+          outputTokens: 1024,
+        },
+      ]
+    : plan,
   // The proxy meters every arm's calls, including those of processes this one starts.
   managed: {
     install: () => () => {},
@@ -433,6 +453,10 @@ async function ownerCredential(): Promise<CodexCredential> {
   return credential;
 }
 
+if (options["agent-gemini-live"] && process.stdin.isTTY)
+  throw Error("Pipe the Gemini API key on stdin from a secret manager.");
+const liveKey = options["agent-gemini-live"] ? readFileSync(0, "utf8").trim() : undefined;
+if (options["agent-gemini-live"] && !liveKey) throw Error("Supply a Gemini API key on stdin");
 const fakeCredential = { access: randomBytes(24).toString("base64url"), accountId: "fake-account" };
 const fake =
   options.upstream === "fake"
@@ -501,6 +525,7 @@ await writeFile(
     {
       startedAt,
       revision: git("rev-parse", "HEAD"),
+      ...(liveKey ? { actingModel: LIVE_MODEL, fallbackModel: options.model } : {}),
       ...(options["agent-socket"] ? { agentSocket: "quiet-agent" } : {}),
       ...(options["agent-continuation"]
         ? { agentContinuation: true, baseSocket: options.arms.includes("quiet-agent-base") }
@@ -665,11 +690,13 @@ async function runOne(planned: PlannedRun) {
     options["agent-socket"] &&
     (planned.arm === "quiet-agent" ||
       (options["agent-continuation"] && planned.arm === "quiet-agent-base"));
+  const live = liveKey ? openLive(liveKey) : undefined;
   let socket: ReturnType<typeof connectRealtime> | undefined;
   const scope = proxy.open(
     { run, arm: planned.arm, scenario: planned.scenario, repetition: planned.repetition },
     traceDirectory,
     {
+      live,
       ...(useSocket
         ? {
             agentSocket: async (body, signal, sent) => {
@@ -719,6 +746,7 @@ async function runOne(planned: PlannedRun) {
     };
   }
   const milliseconds = Date.now() - started;
+  live?.close();
   await socket?.then(
     (s) => s.close(),
     () => {},
