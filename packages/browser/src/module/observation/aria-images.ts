@@ -9,9 +9,8 @@
  * `/src:` line; icons and spacers do not, so a page's snapshot grows by a line per picture.
  */
 import type { AriaElement } from "@quietlabs/browser-contract";
-import type { Page } from "patchright";
 import { z } from "zod";
-import { evaluateIsolated } from "./isolated";
+import type { SnapshotReads } from "./isolated";
 
 /** The least width and height, in CSS pixels, of an image shown as content rather than an icon. */
 const CONTENT_SIZE = 100;
@@ -20,14 +19,14 @@ const MAX_IMAGES = 40;
 const sourcesSchema = z.record(z.string(), z.string());
 
 /** Addresses of content images by snapshot ref. */
-export async function contentImageSources(page: Page, elements: readonly AriaElement[]) {
+export async function contentImageSources(reads: SnapshotReads, elements: readonly AriaElement[]) {
   const refs = elements.filter((element) => element.role === "img").map((element) => element.ref);
   if (!refs.length) return new Map<string, string>();
   const frames = await Promise.all(
-    page.frames().map(async (frame) => {
+    reads.frames.map(async (read) => {
       try {
         return sourcesSchema.parse(
-          await evaluateIsolated(frame, imageSources, {
+          await read(imageSources, {
             refs,
             size: CONTENT_SIZE,
             limit: MAX_IMAGES,

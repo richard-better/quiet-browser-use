@@ -8,21 +8,18 @@
  * Each such element whose nearest shown ancestor is on the page gets an `[offscreen]` attribute
  * after its ref; its descendants are off the page with it.
  */
-import type { Page } from "patchright";
 import { z } from "zod";
-import { evaluateIsolated } from "./isolated";
+import type { SnapshotReads } from "./isolated";
 
 /** Elements scanned per page, so a huge document costs a bounded amount of layout reads. */
 const MAX_ELEMENTS = 30_000;
 const offscreenSchema = z.array(z.string());
 
-export async function readOffscreen(page: Page, refs: string[]) {
+export async function readOffscreen(reads: SnapshotReads, refs: string[]) {
   if (!refs.length) return new Set<string>();
   const input = { refs, maxElements: MAX_ELEMENTS };
   try {
-    const found = offscreenSchema.parse(
-      await evaluateIsolated(page.mainFrame(), offscreenRefs, input),
-    );
+    const found = offscreenSchema.parse(await reads.main(offscreenRefs, input));
     return new Set(found);
   } catch {
     return new Set<string>();

@@ -1,4 +1,4 @@
-import type { Frame } from "patchright";
+import type { Frame, Page } from "patchright";
 
 /**
  * Runs `script(input)` in `frame`'s isolated world, where Playwright keeps each element's snapshot
@@ -15,4 +15,32 @@ export function evaluateIsolated<Input>(
 ): Promise<unknown> {
   const program = `(() => { const __name = (f) => f; return (${script})(${JSON.stringify(input) ?? "undefined"}); })()`;
   return frame.evaluate(program, undefined, undefined, true);
+}
+
+/** One queue per frame and snapshot. Only synchronous, read-only annotation scripts belong here. */
+export function snapshotReads(page: Page) {
+  const main = frameReads(page.mainFrame());
+  return {
+    main,
+    frames: page.frames().map((frame) => (frame === page.mainFrame() ? main : frameReads(frame))),
+  };
+}
+export type SnapshotReads = ReturnType<typeof snapshotReads>;
+
+function frameReads(frame: Frame) {
+  const scripts: string[] = [];
+  let pending: Promise<unknown[]> | undefined;
+  async function flush(): Promise<unknown[]> {
+    pending = undefined;
+    // A throwing reader must not discard the other annotations in this frame.
+    const program = `(() => { const __name = (f) => f; return [${scripts.splice(0).join(",")}].map(read => { try { return read(); } catch { return null; } }); })()`;
+    const values: unknown = await frame.evaluate(program, undefined, undefined, true);
+    if (!Array.isArray(values)) throw new Error("Invalid snapshot annotations");
+    return values;
+  }
+  return async <Input>(script: (input: Input) => unknown, input: Input): Promise<unknown> => {
+    const index = scripts.push(`() => (${script})(${JSON.stringify(input) ?? "undefined"})`) - 1;
+    pending ??= Promise.resolve().then(flush);
+    return (await pending)[index];
+  };
 }

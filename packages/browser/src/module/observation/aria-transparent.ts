@@ -8,11 +8,10 @@
  * ignores opacity too. Such an element's lines leave the default view, unless they hold a control:
  * a site lays a transparent native checkbox or file input over the styled one a person clicks.
  */
-import type { Page } from "patchright";
 import { z } from "zod";
 import { CONTROL_ROLES } from "./aria-compact";
 import { parseAriaLine } from "@quietlabs/browser-contract";
-import { evaluateIsolated } from "./isolated";
+import type { SnapshotReads } from "./isolated";
 
 /** Elements scanned per frame, so a huge document costs a bounded amount of style reads. */
 const MAX_ELEMENTS = 30_000;
@@ -20,14 +19,12 @@ const REF = /\[ref=([^\]\s]+)\]/;
 const refsSchema = z.array(z.string());
 
 /** The shown refs of elements drawn fully transparent; empty when the page cannot be read. */
-export async function transparentRefs(page: Page, refs: readonly string[]) {
+export async function transparentRefs(reads: SnapshotReads, refs: readonly string[]) {
   if (!refs.length) return new Set<string>();
   const frames = await Promise.all(
-    page.frames().map(async (frame) => {
+    reads.frames.map(async (read) => {
       try {
-        return refsSchema.parse(
-          await evaluateIsolated(frame, transparent, { refs, maxElements: MAX_ELEMENTS }),
-        );
+        return refsSchema.parse(await read(transparent, { refs, maxElements: MAX_ELEMENTS }));
       } catch {
         return [];
       }

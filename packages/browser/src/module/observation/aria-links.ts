@@ -1,19 +1,18 @@
 import type { AriaElement } from "@quietlabs/browser-contract";
-import type { Page } from "patchright";
 import { z } from "zod";
-import { evaluateIsolated } from "./isolated";
+import type { SnapshotReads } from "./isolated";
 
 const destinationsSchema = z.record(z.string(), z.string());
 
 /** Anchors keep their destinations even when ARIA gives them a button or menu role. */
-export async function linkDestinations(page: Page, elements: readonly AriaElement[]) {
+export async function linkDestinations(reads: SnapshotReads, elements: readonly AriaElement[]) {
   const refs = elements.filter((element) => element.role !== "link").map((element) => element.ref);
   if (!refs.length) return new Map<string, string>();
   // One walk of each frame rather than resolving each ref.
   const frames = await Promise.all(
-    page.frames().map(async (frame) => {
+    reads.frames.map(async (read) => {
       try {
-        return destinationsSchema.parse(await evaluateIsolated(frame, anchorDestinations, refs));
+        return destinationsSchema.parse(await read(anchorDestinations, refs));
       } catch {
         return {};
       }

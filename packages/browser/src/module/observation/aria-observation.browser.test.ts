@@ -3,7 +3,9 @@ import { createServer } from "node:http";
 import { test } from "node:test";
 import { chromium } from "patchright";
 import { z } from "zod";
-import { pageSnapshot } from "./aria-observation";
+import { snapshotReads } from "./isolated";
+import { browserTools } from "@quietlabs/browser-contract";
+import { ariaObservation, pageSnapshot } from "./aria-observation";
 
 test("observing a newly committed document waits for its parser-blocked body", async () => {
   const requested = Promise.withResolvers<void>();
@@ -45,5 +47,48 @@ test("observing a newly committed document waits for its parser-blocked body", a
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve())),
     );
+  }
+});
+
+test("snapshot annotations use one isolated evaluation per frame", async (t) => {
+  const browser = await chromium.launch({
+    channel: "chromium",
+    headless: true,
+    executablePath: process.env.QUIET_TEST_CHROME,
+  });
+  try {
+    const page = await browser.newPage();
+    await page.setContent(
+      `<button>Open</button><h2 style="opacity:0">Hidden text</h2><iframe srcdoc="<button>Nested</button>"></iframe>`,
+    );
+    const calls = page.frames().map((frame) => t.mock.method(frame, "evaluate"));
+    const snapshot = await ariaObservation(
+      page,
+      browserTools.browser_observe.schema.parse({ tab: "k1" }),
+      undefined,
+      (value) => value,
+    );
+    assert.match(snapshot.text, /Open/);
+    assert.match(snapshot.text, /Nested/);
+    assert.doesNotMatch(snapshot.text, /Hidden text/);
+    assert.deepEqual(
+      calls.map((call) => call.mock.callCount()),
+      [1, 1],
+    );
+    const { main } = snapshotReads(page);
+    const reads = await Promise.all([
+      main(() => {
+        throw new Error("unavailable");
+      }, undefined),
+      main((value) => value, "ok"),
+    ]);
+    assert.deepEqual(reads, [null, "ok"]);
+    assert.equal(
+      await main(() => document.querySelector("button")?.textContent, undefined),
+      "Open",
+    );
+    assert.equal(calls[0]!.mock.callCount(), 3);
+  } finally {
+    await browser.close();
   }
 });

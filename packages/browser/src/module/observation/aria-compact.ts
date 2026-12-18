@@ -11,9 +11,8 @@
  * reads the snapshot as the page gives it.
  */
 import { parseAriaLine, type AriaLine } from "@quietlabs/browser-contract";
-import type { Page } from "patchright";
 import { z } from "zod";
-import { evaluateIsolated } from "./isolated";
+import type { SnapshotReads } from "./isolated";
 
 /** Roles that only group what they hold, which give way to the one element they hold. */
 const WRAPPERS = new Set([
@@ -282,14 +281,15 @@ const MAX_ELEMENTS = 30_000;
 const refsSchema = z.array(z.string());
 
 /** The refs of elements that scroll their own content, which a scroll targets by ref. */
-export async function scrollingRefs(page: Page, refs: readonly string[]): Promise<Set<string>> {
+export async function scrollingRefs(
+  reads: SnapshotReads,
+  refs: readonly string[],
+): Promise<Set<string>> {
   if (!refs.length) return new Set();
   const frames = await Promise.all(
-    page.frames().map(async (frame) => {
+    reads.frames.map(async (read) => {
       try {
-        return refsSchema.parse(
-          await evaluateIsolated(frame, scrollers, { refs, maxElements: MAX_ELEMENTS }),
-        );
+        return refsSchema.parse(await read(scrollers, { refs, maxElements: MAX_ELEMENTS }));
       } catch {
         return [];
       }

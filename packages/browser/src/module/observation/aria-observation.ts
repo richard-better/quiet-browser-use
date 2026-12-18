@@ -15,6 +15,7 @@ import {
   type BrowserObserveOptions,
 } from "@quietlabs/browser-contract";
 import type { Page } from "patchright";
+import { snapshotReads } from "./isolated";
 import { readColumns } from "./aria-columns";
 import { compactAria, CONTROL_ROLES, scrollingRefs } from "./aria-compact";
 import { readHints } from "./aria-hints";
@@ -150,15 +151,16 @@ export async function ariaObservation(
   const base = await pageSnapshot(page);
   const elements = ariaElements(base);
   const ids = elements.map((element) => element.ref);
+  const reads = snapshotReads(page);
   const [columns, offscreen, links, images, hints, scrolling, modals, hidden] = await Promise.all([
-    readColumns(page, ids),
-    readOffscreen(page, ids),
-    linkDestinations(page, elements),
-    contentImageSources(page, elements),
-    readHints(page, elements, redact),
-    scrollingRefs(page, ids),
-    readModals(page, ids),
-    transparentRefs(page, ids),
+    readColumns(reads, ids),
+    readOffscreen(reads, ids),
+    linkDestinations(reads, elements),
+    contentImageSources(reads, elements),
+    readHints(reads, elements, redact),
+    scrollingRefs(reads, ids),
+    readModals(reads, ids),
+    transparentRefs(reads, ids),
   ]);
   const blocking = new Set(modals.filter((entry) => entry.blocking).map((entry) => entry.ref));
   const read = annotateSnapshot(base, {

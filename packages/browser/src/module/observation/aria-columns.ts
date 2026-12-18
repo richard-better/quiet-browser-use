@@ -9,22 +9,19 @@
  * element gets a `[column=3/7 "09.30 Sze"]` attribute after its ref. Rows that read correctly
  * in order get nothing, so ordinary pages keep their snapshot unchanged.
  */
-import type { Page } from "patchright";
 import { z } from "zod";
-import { evaluateIsolated } from "./isolated";
+import type { SnapshotReads } from "./isolated";
 
 /** Elements scanned per page, so a huge document costs a bounded amount of layout reads. */
 const MAX_ELEMENTS = 30_000;
 const LABEL_CHARACTERS = 40;
 const columnLabelsSchema = z.record(z.string(), z.string());
 
-export async function readColumns(page: Page, refs: string[]) {
+export async function readColumns(reads: SnapshotReads, refs: string[]) {
   if (!refs.length) return new Map<string, string>();
   const input = { refs, maxElements: MAX_ELEMENTS, labelCharacters: LABEL_CHARACTERS };
   try {
-    const found = columnLabelsSchema.parse(
-      await evaluateIsolated(page.mainFrame(), columnLabels, input),
-    );
+    const found = columnLabelsSchema.parse(await reads.main(columnLabels, input));
     return new Map(Object.entries(found));
   } catch {
     return new Map<string, string>();

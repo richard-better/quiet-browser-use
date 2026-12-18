@@ -15,19 +15,18 @@
  * part (batch 2026-12-08T07-53-23.663Z). A layer found only by covering the window stays with the
  * page, which it may not block.
  */
-import type { Page } from "patchright";
 import { z } from "zod";
-import { evaluateIsolated } from "./isolated";
+import type { SnapshotReads } from "./isolated";
 
 const REF = /\[ref=([^\]\s]+)\]/;
 const MODAL = " [modal]";
 const modalsSchema = z.array(z.object({ ref: z.string(), blocking: z.boolean() }));
 
 /** The outermost overlays and dialogs, with whether each blocks the page behind it. */
-export async function readModals(page: Page, refs: string[]) {
+export async function readModals(reads: SnapshotReads, refs: string[]) {
   if (!refs.length) return [];
   try {
-    return modalsSchema.parse(await evaluateIsolated(page.mainFrame(), modalRefs, refs));
+    return modalsSchema.parse(await reads.main(modalRefs, refs));
   } catch {
     return [];
   }

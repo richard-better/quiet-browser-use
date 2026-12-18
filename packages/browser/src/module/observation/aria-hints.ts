@@ -16,10 +16,9 @@
  * too long to send whole is not used.
  */
 import type { AriaElement } from "@quietlabs/browser-contract";
-import type { Page } from "patchright";
 import { z } from "zod";
 import { CONTROL_ROLES } from "./aria-compact";
-import { evaluateIsolated } from "./isolated";
+import type { SnapshotReads } from "./isolated";
 
 /** Hinted controls per page, so a page of hundreds of "Add" buttons costs a bounded number. */
 const MAX_HINTS = 60;
@@ -45,7 +44,7 @@ const normal = (text: string) => text.toLowerCase().replace(/\s+/gu, " ").trim()
 
 /** Hints keyed by the snapshot refs of unnamed and same-named controls. */
 export async function readHints(
-  page: Page,
+  reads: SnapshotReads,
   elements: readonly AriaElement[],
   redact: (value: string) => string,
 ) {
@@ -53,11 +52,9 @@ export async function readHints(
   if (!targets.length) return new Map<string, string>();
   const refs = targets.map((target) => target.ref);
   const frames = await Promise.all(
-    page.frames().map(async (frame) => {
+    reads.frames.map(async (read) => {
       try {
-        return framesSchema.parse(
-          await evaluateIsolated(frame, hintParts, { refs, characters: SAMPLE_CHARACTERS }),
-        );
+        return framesSchema.parse(await read(hintParts, { refs, characters: SAMPLE_CHARACTERS }));
       } catch {
         return {};
       }
