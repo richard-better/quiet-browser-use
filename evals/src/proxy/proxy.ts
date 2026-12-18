@@ -20,6 +20,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import { z } from "zod";
+import type { SocketTiming } from "../codex/realtime-socket";
 import {
   costOf,
   meteredModel,
@@ -53,7 +54,7 @@ const QUOTA_SPENT = /usage limit|quota|billing/iu;
 export type RunIdentity = { run: string; arm: string; scenario: string; repetition: number };
 
 /** One line of the ledger: a request the proxy received and what came of it. */
-type ResponseTiming = {
+type ResponseTiming = Partial<SocketTiming> & {
   /** Unix milliseconds for alignment with browser spans, including streamed tool overlap. */
   receivedAtMs?: number;
   dispatchedAtMs?: number;
@@ -134,7 +135,11 @@ export type ProxyScope = {
 /** What a scope may change about how its requests are handled. */
 export type ScopeOptions = {
   /** Exclusive to this run's acting model. Checks and grading keep their own transport. */
-  agentSocket?: (body: string, signal: AbortSignal) => Promise<Response | undefined>;
+  agentSocket?: (
+    body: string,
+    signal: AbortSignal,
+    sent: (timing: SocketTiming) => void,
+  ) => Promise<Response | undefined>;
   /** The one model this scope may ask for; the proxy's own by default. */
   model?: string;
   /**
@@ -625,7 +630,9 @@ export async function startProxy(options: {
     try {
       const socketResponse =
         !check && scope.agentSocket
-          ? await scope.agentSocket(upstreamText, abort.signal)
+          ? await scope.agentSocket(upstreamText, abort.signal, (timing) =>
+              Object.assign(call.timing!, timing),
+            )
           : undefined;
       call.timing.transport = socketResponse ? "websocket" : "http";
       upstream =

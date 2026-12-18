@@ -127,6 +127,7 @@ const { values } = parseArgs({
     effort: { type: "string" },
     "service-tier": { type: "string", default: "default" },
     "max-steps": { type: "string" },
+    "agent-continuation": { type: "boolean", default: false },
     "agent-socket": { type: "boolean", default: false },
     headed: { type: "boolean", default: false },
     upstream: { type: "string", default: "live" },
@@ -214,6 +215,7 @@ const options = z
       .min(2)
       .max(100)
       .default(suite === "online-mind2web" ? ONLINE_MAX_STEPS : 25),
+    "agent-continuation": z.boolean(),
     "agent-socket": z.boolean(),
     headed: z.boolean(),
     upstream: z.enum(["live", "fake"]),
@@ -240,6 +242,8 @@ if (selection)
 
 /** How the agents' model is reached: Chat Completions on OpenCode Go, or Responses on Codex. */
 const dialect = dialectOf(options.model);
+if (options["agent-continuation"] && !options["agent-socket"])
+  throw Error("--agent-continuation requires --agent-socket");
 if (
   options["agent-socket"] &&
   (dialect !== "responses" || options.upstream !== "live" || !options.arms.includes("quiet-agent"))
@@ -498,6 +502,9 @@ await writeFile(
       startedAt,
       revision: git("rev-parse", "HEAD"),
       ...(options["agent-socket"] ? { agentSocket: "quiet-agent" } : {}),
+      ...(options["agent-continuation"]
+        ? { agentContinuation: true, baseSocket: options.arms.includes("quiet-agent-base") }
+        : {}),
       dirty: Boolean(git("status", "--porcelain", "--", ".")),
       suite,
       upstream: fake ? "fake" : agentUpstream,
@@ -653,7 +660,11 @@ async function runOne(planned: PlannedRun) {
     ? new BrowserObserver(wrapper.launchLog, traceDirectory)
     : undefined;
   await observer?.start();
-  const useSocket = options["agent-socket"] && planned.arm === "quiet-agent";
+  const incremental = options["agent-continuation"] && planned.arm === "quiet-agent";
+  const useSocket =
+    options["agent-socket"] &&
+    (planned.arm === "quiet-agent" ||
+      (options["agent-continuation"] && planned.arm === "quiet-agent-base"));
   let socket: ReturnType<typeof connectRealtime> | undefined;
   const scope = proxy.open(
     { run, arm: planned.arm, scenario: planned.scenario, repetition: planned.repetition },
@@ -661,9 +672,9 @@ async function runOne(planned: PlannedRun) {
     {
       ...(useSocket
         ? {
-            agentSocket: async (body: string, signal: AbortSignal) => {
+            agentSocket: async (body, signal, sent) => {
               const connection = await socket;
-              return connection?.request(body, signal);
+              return connection?.request(body, signal, sent);
             },
           }
         : {}),
@@ -677,7 +688,7 @@ async function runOne(planned: PlannedRun) {
   let result: ArmResult;
   try {
     if (useSocket && credential) {
-      socket = connectRealtime(credential, crypto.randomUUID());
+      socket = connectRealtime(credential, crypto.randomUUID(), incremental);
       void socket.catch(() => {});
     }
     result = await arms[planned.arm].run({

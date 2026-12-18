@@ -659,6 +659,15 @@ screenshots. The proxy ledger records the transport, check flag and milliseconds
 from upstream dispatch to the first nonempty text or tool argument delta. This
 excludes the observer and budget queue. Wall time includes agent startup.
 
+To isolate incremental input, combine `--agent-socket --agent-continuation` with
+`--arms=quiet-agent,quiet-agent-base --base=HEAD`. Both acting models then use
+persistent sockets. Only the current arm sends `previous_response_id` and the
+new items when its input exactly extends the previous completed turn. Rewritten
+history, including compacted observations, starts a new chain. Checks and grading
+keep HTTP. The ledger records `continuation` (full, delta or fallback) and
+`socketBytes` for JSON sent over the socket, including any rejected continuation.
+The proxy still reserves against the full request and meters reported token usage.
+
 The 2026-12-17 batch `2026-12-17T22-47-50.930Z` compared `f427302` with `23ef2ba`
 on 15 reviewed tasks, two interleaved repetitions, concurrency 3, Terra 6.1
 priority at low effort. All 579 acting requests returned a timed delta.

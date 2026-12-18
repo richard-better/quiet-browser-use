@@ -1,7 +1,12 @@
+import { isDeepStrictEqual } from "node:util";
 import { CODEX_BASE_URL, sseFrame, type CodexCredential } from "./protocol";
 
 /** One serialized benchmark session. Admission and usage settlement stay in the proxy. */
-export async function connectRealtime(credential: CodexCredential, session: string) {
+export async function connectRealtime(
+  credential: CodexCredential,
+  session: string,
+  incremental = false,
+) {
   // The DOM constructor type omits Bun's authenticated handshake overload.
   const Socket = WebSocket as typeof WebSocket & {
     new (url: string, options: Bun.WebSocketOptions): WebSocket;
@@ -30,17 +35,45 @@ export async function connectRealtime(credential: CodexCredential, session: stri
   } finally {
     clearTimeout(timer);
   }
-  return realtimeTransport(ws);
+  return realtimeTransport(ws, incremental);
 }
 
-export function realtimeTransport(ws: WebSocket) {
+export type SocketTiming = { socketBytes: number; continuation: "full" | "delta" | "fallback" };
+
+export function realtimeTransport(ws: WebSocket, incremental = false) {
+  let previous: { id: string; model: string; history: unknown[] } | undefined;
   let busy = false;
   return {
     close: () => ws.close(),
-    request(body: string, signal: AbortSignal) {
+    request(body: string, signal: AbortSignal, sent?: (timing: SocketTiming) => void) {
       signal.throwIfAborted();
       if (busy || ws.readyState !== WebSocket.OPEN) throw Error("Realtime socket unavailable");
       const encoder = new TextEncoder();
+      const full = { ...JSON.parse(body), type: "response.create" };
+      const prior = previous;
+      previous = undefined;
+      // The agent compacts old observations. Continuing across an edit would restore stale data.
+      const delta =
+        prior &&
+        full.model === prior.model &&
+        !full.previous_response_id &&
+        Array.isArray(full.input) &&
+        full.input.length > prior.history.length &&
+        isDeepStrictEqual(full.input.slice(0, prior.history.length), prior.history)
+          ? {
+              ...full,
+              previous_response_id: prior.id,
+              input: full.input.slice(prior.history.length),
+            }
+          : undefined;
+      let bytes = 0;
+      function send(mode: SocketTiming["continuation"]) {
+        const payload = JSON.stringify(mode === "delta" ? delta : full);
+        ws.send(payload);
+        bytes += Buffer.byteLength(payload);
+        sent?.({ socketBytes: bytes, continuation: mode });
+      }
+      let canRetry = !!delta;
       return new Response(
         new ReadableStream<Uint8Array>({
           start(controller) {
@@ -63,7 +96,40 @@ export function realtimeTransport(ws: WebSocket) {
             ws.onmessage = ({ data }) => {
               try {
                 const text = typeof data === "string" ? data : new TextDecoder().decode(data);
-                const { type } = JSON.parse(text);
+                const { type, response, error } = JSON.parse(text);
+                // Only an explicit rejection before streaming can safely be replayed.
+                if (
+                  canRetry &&
+                  type === "error" &&
+                  (error?.code === "previous_response_not_found" ||
+                    error?.param === "previous_response_id")
+                ) {
+                  canRetry = false;
+                  send("fallback");
+                  return;
+                }
+                canRetry = false;
+                if (
+                  incremental &&
+                  type === "response.completed" &&
+                  typeof response?.id === "string" &&
+                  response.id &&
+                  !full.previous_response_id &&
+                  Array.isArray(full.input) &&
+                  Array.isArray(response.output)
+                ) {
+                  // Pi replays completed function calls without the response-only status field.
+                  const output = response.output.map((item: Record<string, unknown>) => {
+                    if (item?.type !== "function_call" || item.status !== "completed") return item;
+                    const { status: _, ...call } = item;
+                    return call;
+                  });
+                  previous = {
+                    id: response.id,
+                    model: full.model,
+                    history: [...full.input, ...output],
+                  };
+                }
                 controller.enqueue(encoder.encode(sseFrame(text)));
                 if (
                   [
@@ -79,7 +145,7 @@ export function realtimeTransport(ws: WebSocket) {
               }
             };
             try {
-              ws.send(JSON.stringify({ ...JSON.parse(body), type: "response.create" }));
+              send(delta ? "delta" : "full");
             } catch {
               finish(Error("Realtime send failed"));
             }
