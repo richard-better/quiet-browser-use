@@ -19,8 +19,8 @@
 ## Tooling
 
 - Run pinned tools through mise: `mise exec -- <command>`, `mise run <task>`.
-- Commit as `Kes Agent <kestrel@richardb.me>`, unsigned, Conventional Commits, no co-author
-  trailers. Do not push unless the owner asks.
+- Commit with the owner's configured Git identity; never override the author or committer. Use
+  Conventional Commits, no co-author trailers. Do not push unless the owner asks.
 - Stop processes you start by PID, never by name (`pkill`, `killall`): other agents share this
   machine.
 - Benchmark runs are paid: see `evals/README.md` before running one.
