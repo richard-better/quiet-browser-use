@@ -686,7 +686,7 @@ keep HTTP. The ledger records `continuation` (full, delta or fallback) and
 `socketBytes` for JSON sent over the socket, including any rejected continuation.
 The proxy still reserves against the full request and meters reported token usage.
 
-The 2026-12-17 batch `2026-12-17T22-47-50.930Z` compared `f427302` with `23ef2ba`
+The 2026-12-17 batch `2026-12-17T22-47-50.930Z` compared `2f902c8` with `59673f9`
 on 15 reviewed tasks, two interleaved repetitions, concurrency 3, Terra 6.1
 priority at low effort. All 579 acting requests returned a timed delta.
 Both arms succeeded 25 times. HTTP had 3 failures and 2 blocked runs, the socket
